@@ -68,6 +68,10 @@ export class Tile {
  private talkButton=this.tool('开始通话','microphone',()=>{void this.page.toggleTalk();});
  private talkGlyph=element('span','camera-talk-glyph');
  private qualityButton=button('流畅','monitor-tile-button monitor-quality-button',()=>{if(!this.qualityMenu.hidden){this.hideQuality();return;}this.qualityMenu.hidden=false;this.renderQuality();this.closeQualityListeners=dismissOutsideMenu(this.tools,this.qualityMenu,()=>this.hideQuality());this.qualityMenu.querySelector<HTMLButtonElement>('[aria-checked=true]')?.focus();});
+ /** 上一次的花名册在线状态：离线直接拆了流，恢复在线要自己重连一次。 */
+ private deviceOnline?:boolean;
+ private wasUnavailable=false;
+ private lastReconnectAt=0;
  private testButton=button('测试','monitor-tile-button monitor-test-button',()=>showCameraDiagnostics(this.root,this.device.did,this.actions.label??this.device.name));
  constructor(public device:Device,private reconnect:()=>void,private decoderFailed:()=>void,private actions:MonitorTileActions){
   this.recoveryQuality=actions.initialQuality;
@@ -124,6 +128,21 @@ export class Tile {
   this.armStall();
  }
  private tool(label:string,glyph:CameraOutlineIcon,run:()=>void):HTMLButtonElement{return monitorTool(label,glyph,run);}
+ /** 花名册刷新：摄像头重新上线时主动重连，否则格子会一直停在「摄像机离线」。 */
+ setDevice(device:Device):void{
+  const recovered=(this.deviceOnline??this.device.online)===false&&device.online;
+  this.deviceOnline=device.online;
+  this.device=device;
+  if(recovered)this.reconnectSoon();
+ }
+ /** 同一波刷新可能同时命中两条恢复路径，三秒内只重连一次。 */
+ private reconnectSoon():void{
+  if(this.disposed||this.failed)return;
+  const now=performance.now();
+  if(now-this.lastReconnectAt<3000)return;
+  this.lastReconnectAt=now;
+  this.reconnect();
+ }
  /** A tile whose stream stopped delivering frames reconnects itself instead of spinning until the wall is reopened. */
  private armStall(delay=20000):void{
   if(this.disposed)return;
@@ -247,8 +266,11 @@ export class Tile {
    this.label.textContent=this.actions.label??this.device.name;this.root.dataset.revision=String(row.revision);this.root.dataset.state=row.state;this.lastError=row.error;
   if(row.timings)this.root.dataset.startupTimings=JSON.stringify(row.timings);
   const unavailable=['offline','closed','error'].includes(row.state),context=this.actions.context??{homeId:'monitor',generation:1,did:this.device.did};
+  const recoveredRow=this.wasUnavailable&&!unavailable;this.wasUnavailable=unavailable;
   const viewKey=JSON.stringify([this.revision,this.device.name,this.device.online,unavailable]);if(this.viewKey!==viewKey){this.viewKey=viewKey;this.page.update(context,this.device,{loading:unavailable});}this.page.syncControls(this.quality,this.recording);
   if(unavailable){this.disposePlayer();this.page.unavailable(row.state);this.status(row.state);return;}
+  // 离线时播放器已经拆掉，恢复在线后必须重新起一次流，不然一直停在「摄像机离线」。
+  if(recoveredRow){this.reconnectSoon();return;}
   if(this.failed)return;
   const cloud=this.page.controls.mode==='cloud';
   if(cloud)this.events.length=0;

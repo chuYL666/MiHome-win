@@ -23,7 +23,8 @@ const frameTitle=document.querySelector<HTMLElement>('.desktop-title-drag>span')
 if(frameTitle)frameTitle.textContent='米家监控';
 window.addEventListener('monitor-exit',()=>exit());
 
-const REFRESH_MS=60000;
+/** 花名册 15 秒对一次：摄像头掉线/恢复能在十几秒内反应，不用等一分钟。 */
+const REFRESH_MS=15000;
 const host=document.getElementById('app')!;
 const notice=document.createElement('p');
 notice.className='monitor-window-notice';

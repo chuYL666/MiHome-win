@@ -132,7 +132,7 @@ export class MonitorWall {
     this.connection.open(this.context,devices.map(d=>d.did));
    }
    this.reveal();
-  }else for(const device of devices){const tile=this.tiles.get(device.did);if(tile)tile.device=device;}
+  }else for(const device of devices){const tile=this.tiles.get(device.did);if(tile)tile.setDevice(device);}
   this.updatePagination();this.updateSplitMenu();this.layout();
  }
  private pageBusy():boolean{return this.detailOpening||!!this.detail||[...this.tiles.values()].some(tile=>tile.protectedWork);}
