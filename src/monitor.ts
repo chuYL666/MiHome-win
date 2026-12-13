@@ -26,7 +26,7 @@ export function monitorEligible(device:Device):boolean {
 }
 export function monitorRetryDelay(error:AppError|undefined,state:string,attempt:number):number|undefined {
  if(state==='closed')return 30000;
- if(state!=='error'||error&&(!error.retryable||['unsupported','videoUnsupported','videoProtocolUnsupported','videoAuthRejected','forbidden','permission','permissionDenied','readOnly','authExpired'].includes(error.kind)))return undefined;
+ if(state!=='error'||error&&(!error.retryable||['unsupported','videoUnsupported','videoProtocolUnsupported','videoNeedsLocalNetwork','videoAuthRejected','forbidden','permission','permissionDenied','readOnly','authExpired'].includes(error.kind)))return undefined;
  return [5000,15000,30000,60000][Math.min(Math.max(0,attempt),3)];
 }
 

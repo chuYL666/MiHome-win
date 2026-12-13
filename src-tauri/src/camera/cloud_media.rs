@@ -202,15 +202,28 @@ pub(crate) fn asset_url(
     } else {
         format!("{region}.app.processor.smartcamera.api.io.mi.com")
     };
-    // Segment files are not named consistently across models: most playlists point at
-    // `/common/app/play/v1/video`, while some (cloud pan-tilt 2K among them) sign
-    // `/common/app/play/v1/file.mp4`. Both come from the same playback endpoint, so the
-    // allow-list has to name every known spelling instead of failing the whole clip
-    // with "unrecognised data format".
+    // Playback URLs differ by firmware generation in two independent ways, and both
+    // spellings come from the same processor endpoint we already pin by host:
+    //   * prefix: newer models sign `/common/app/play/v1/...`, the legacy 1080p family
+    //     (chuangmi.camera.ipc019 and peers on the TUTK stack) signs
+    //     `/miot/camera/app/play/v1/...`;
+    //   * file name: most playlists use `video`, some sign `file.mp4` (cloud pan-tilt
+    //     2K among them).
+    // The allow-list names every known combination instead of failing a perfectly
+    // valid clip with "unrecognised data format"; the `did` check below still binds
+    // the request to the device that owns it.
     let paths: &[&str] = if key {
-        &["/common/app/play/v1/key"]
+        &[
+            "/common/app/play/v1/key",
+            "/miot/camera/app/play/v1/key",
+        ]
     } else {
-        &["/common/app/play/v1/video", "/common/app/play/v1/file.mp4"]
+        &[
+            "/common/app/play/v1/video",
+            "/common/app/play/v1/file.mp4",
+            "/miot/camera/app/play/v1/video",
+            "/miot/camera/app/play/v1/video/file.mp4",
+        ]
     };
     if url.scheme() != "https"
         || url.host_str() != Some(&host)
@@ -468,6 +481,33 @@ mod tests {
             good.replace(".tech/", ".tech:444/"),
         ] {
             assert!(asset_url("cn", "mijia", &device, &bad, true).is_err());
+        }
+    }
+    #[test]
+    fn legacy_models_may_sign_the_miot_playback_prefix() {
+        let device:Device=serde_json::from_value(json!({"did":"fixture-device","name":"camera","model":"chuangmi.camera.ipc019","online":true,"roomId":"","roomName":""})).unwrap();
+        let host = "https://app.processor.smartcamera.api.mijia.tech/miot/camera/app/play/v1";
+        for good in [
+            format!("{host}/key?did=fixture-device&keyInfo=fixture&yetAnotherServiceToken=fixture"),
+        ] {
+            assert!(asset_url("cn", "mijia", &device, &good, true).is_ok());
+        }
+        for good in [
+            format!("{host}/video?did=fixture-device&fileId=fixture"),
+            format!("{host}/video/file.mp4?did=fixture-device&fileId=fixture"),
+        ] {
+            assert!(asset_url("cn", "mijia", &device, &good, false).is_ok());
+        }
+        // The relaxed prefix must not loosen anything else: another device, a
+        // traversal segment, or a key path used as a segment still fails.
+        for bad in [
+            format!("{host}/key?did=another"),
+            format!("{host}/video/file.mp4?did=another"),
+            "https://app.processor.smartcamera.api.mijia.tech/miot/camera/app/play/v1/key/../../key?did=fixture-device".to_owned(),
+            format!("{host}/video/file.mp4?did=fixture-device&fileId=fixture"),
+        ] {
+            let as_key = bad.ends_with("&fileId=fixture");
+            assert!(asset_url("cn", "mijia", &device, &bad, as_key).is_err());
         }
     }
     #[test]

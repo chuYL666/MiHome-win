@@ -39,9 +39,9 @@ export function routerPage(p:Props):HTMLElement {
  if(p.device.online&&!r&&s.loading&&!p.panel){body.append(deviceWait(p.artwork,p.device.name,false));return deviceSurfaces(stage);}
  const report=p.device.online&&!s.error&&r?.did===p.device.did&&r.model===p.device.model?r:undefined;
  const panel=p.device.online&&p.panel?.did===p.device.did&&p.panel.model===p.device.model?p.panel:undefined;
- const normal=report?.network==='ok'&&report?.connected!==false;
+ const normal=report?.network==='ok'&&report?.internet!=='down';
  const hero=element('section','router-hero router-hero-compact',
-  element('h1',`router-network${normal?' normal':''}`,!p.device.online?'路由器已离线':normal?'网络连接正常':'路由器在线'));
+  element('h1',`router-network${normal?' normal':''}`,!p.device.online?'路由器已离线':normal?'网络连接正常':report?.internet==='down'?'未连接互联网':'路由器在线'));
  const speeds=element('div','router-speeds');
  for(const [kind,value] of [['up',report?.uploadBps],['down',report?.downloadBps]] as const){
    const speed=routerSpeed(value??routerPublicSpeed(panel,kind)),digits=element('strong','router-speed-value');
@@ -67,7 +67,10 @@ export function routerPage(p:Props):HTMLElement {
 
  if(report){
   const cards:HTMLElement[]=[];
-  if(typeof report.clientCount==='number')cards.push(meterCard('在线设备',`${report.clientCount} 台`));
+  // 副标说明口径：总数来自路由器终端列表，里面含已离线但仍在列表中的历史终端，
+  // 不写清楚会让「在线 9 台 / 共 19 台」看起来像数字打架。
+  if(typeof report.clientCount==='number')cards.push(meterCard('在线设备',`${report.clientCount} 台`,
+   typeof report.clientTotal==='number'&&report.clientTotal>report.clientCount?`共 ${report.clientTotal} 台（含离线）`:(report.clientCount===0?'当前无设备连接':null)));
   if(typeof report.uptimeSec==='number')cards.push(meterCard('运行时长',uptimeText(report.uptimeSec)));
   if(typeof report.memoryUsage==='number')cards.push(meterCard('内存占用',percentText(report.memoryUsage),report.memoryTotal?`共 ${report.memoryTotal}`:null,report.memoryUsage));
   if(typeof report.cpuLoad==='number'){
@@ -83,10 +86,40 @@ export function routerPage(p:Props):HTMLElement {
   }
   const facts:string[]=[];
   if(report.hardware)facts.push(`型号 ${report.hardware}`);
-  if(report.connected===true)facts.push('已连接互联网');
-  else if(report.connected===false)facts.push('未连接互联网');
+  // 只在真正确认断网时才这么写：单看 init.connect 会把二级路由误报成没网。
+  if(report.internet==='ok')facts.push('已连接互联网');
+  else if(report.internet==='down')facts.push('未连接互联网');
   if(report.countryCode)facts.push(report.countryCode);
   if(facts.length)body.append(element('p','router-facts',facts.join(' · ')));
+  const clients=report.clients??[];
+  const onlineClients=clients.filter(client=>client.online);
+  if(clients.length){
+   // 在线的排在前面，离线的留在后面并压暗：手机 App 只显示在线的那几台，
+   // 桌面版把历史终端也列出来，但要一眼能分清。
+   const list=element('ul','router-clients');
+   for(const client of [...onlineClients,...clients.filter(item=>!item.online)]){
+    const label=client.name??(client.mac?`未知设备 · ${client.mac.slice(-5)}`:'未知设备');
+    const avatar=element('span','router-client-icon');
+    if(client.icon){
+     const image=element('img','router-client-image');
+     image.src=client.icon;image.alt='';image.loading='lazy';image.referrerPolicy='no-referrer';
+     image.addEventListener('error',()=>{
+      image.remove();avatar.classList.add('is-fallback');avatar.textContent=label.slice(0,1);
+     });
+     avatar.append(image);
+    }else{
+     avatar.classList.add('is-fallback');avatar.textContent=label.slice(0,1);
+    }
+    const meta=[client.ip,client.band,client.company].filter(Boolean).join(' · ');
+    const item=element('li',`router-client${client.online?'':' offline'}`,avatar,
+     element('div','router-client-text',element('strong','router-client-name',label),
+      meta?element('span','router-client-meta',meta):null));
+    if(!client.online)item.append(element('span','router-client-tag','离线'));
+    list.append(item);
+   }
+   body.append(element('section','router-panel',
+    element('h3','router-panel-title','连接设备',element('span','router-panel-count',`${onlineClients.length} 台在线`)),list));
+  }
   const nodes=report.nodes.filter(node=>node.name||node.hardware||node.romVersion);
   if(nodes.length){
    const list=element('ul','router-nodes');

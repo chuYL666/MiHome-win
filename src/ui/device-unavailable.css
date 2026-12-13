@@ -1,12 +1,68 @@
 .device-unavailable-content .category-product h1 {
   font-weight: 600;
 }
-.device-unavailable-content .device-unavailable-card {
+
+/* 基础信息：状态、房间、型号。空白页最大的问题是没有任何信息，先把确定的事实摆出来。 */
+.device-unavailable-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 4px 0 12px;
+  padding: 0 var(--device-control-inset, 23px);
+}
+
+.device-unavailable-fact {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 32px;
+  font-size: var(--device-label-size, 16px);
+  line-height: 24px;
+}
+
+.device-unavailable-key {
+  flex: none;
+  opacity: 0.62;
+}
+
+.device-unavailable-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+.device-unavailable-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--device-label-size, 16px);
+}
+
+.device-unavailable-state::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.45;
+}
+
+.device-unavailable-state.is-online::before {
+  background: #2fbf71;
+  opacity: 1;
+}
+
+.device-unavailable-content .device-unavailable-card {
+  display: block;
   min-height: 72px;
   padding: 16px var(--device-control-inset, 23px);
   font-size: var(--device-label-size, 16px);
   line-height: 24px;
   overflow-wrap: anywhere;
+}
+
+.device-unavailable-content .device-unavailable-card p {
+  margin: 0;
+  opacity: 0.78;
 }

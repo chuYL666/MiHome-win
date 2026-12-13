@@ -14,10 +14,11 @@ const METRICS:readonly HistoryMetric[]=['temperature','humidity'];
 const FIELD_LABEL:Record<DashboardMetric,string>={temperature:'温度',humidity:'湿度',power:'功率',tds:'水质',weight:'体重',water:'用水量'};
 const FIELD_UNIT:Record<DashboardMetric,string>={temperature:'°C',humidity:'%',power:'W',tds:'ppm',weight:'kg',water:'L'};
 const STORAGE_KEY='mijia.desktop.dashboard.v1';
-/** 2 分钟一个采样点：切回首页立刻能看到当前值，趋势也不用等太久。 */
+/** 2 分钟一个采样点：切回首页立刻能看到当前值，趋势也不用等太久。
+ *  只留 3 天（2160 个桶）+ 余量，曲线用不到更早的点，存着只占配额。 */
 const BUCKET=2*60*1000;
-const RETENTION=7*24*60*60*1000;
-const MAX_POINTS=5000;
+const RETENTION=3*24*60*60*1000;
+const MAX_POINTS=2200;
 
 type Stored={[homeId:string]:DashboardPoint[]};
 
@@ -66,7 +67,7 @@ export function clearPoints(homeId:string):void{
 
 /** 后端按指标各返回一条云端时序（时间戳是秒）。 */
 export interface DashboardSample{at:number;value:number}
-export interface DashboardEnergyUsage{did:string;name:string;model:string;today?:number|null;yesterday?:number|null;month?:number|null}
+export interface DashboardEnergyUsage{did:string;name:string;model:string;today?:number|null;yesterday?:number|null;month?:number|null;/** 此刻的功率（W），拿不到就不填。 */power?:number|null}
 /** 单台用水设备的今日/当月用量（升）。 */
 export interface DashboardWaterDevice{did:string;name:string;model:string;today?:number|null;month?:number|null}
 export interface DashboardHistory{
@@ -87,6 +88,8 @@ export interface DashboardHistory{
  /** 全屋用电：今日 / 近 30 天合计（kWh）与每台设备分项。 */
  energyToday?:number|null;
  energyMonth?:number|null;
+ /** 全屋此刻的实时功率合计（W）。 */
+ energyPower?:number|null;
  energyDays:DashboardSample[];
  energy:DashboardEnergyUsage[];
  warnings:string[];
@@ -160,6 +163,26 @@ export function metricSamples(points:DashboardPoint[],metric:DashboardMetric,lim
  }
  return samples.slice(-limit);
 }
+/** 曲线用的聚合粒度：采样是 2 分钟一个点，画之前按 30 分钟取平均，
+ *  3 天正好 144 个点——看得出日内节律，又不会把折线挤成一团毛刺。 */
+export const CHART_BUCKET=30*60*1000;
+export const CHART_WINDOW=3*24*60*60*1000;
+/** 温湿度曲线：最近 3 天，每 30 分钟一个点（桶内取平均，保留一位小数）。 */
+export function chartSamples(points:DashboardPoint[],metric:DashboardMetric,now=Date.now()):{value:number;at:number}[]{
+ const buckets=new Map<number,{sum:number;count:number}>();
+ for(const point of points){
+  if(point.at<now-CHART_WINDOW||point.at>now)continue;
+  const value=point[metric];
+  if(!valid(value))continue;
+  const key=Math.floor(point.at/CHART_BUCKET)*CHART_BUCKET;
+  const cell=buckets.get(key)??{sum:0,count:0};
+  cell.sum+=value;cell.count+=1;
+  buckets.set(key,cell);
+ }
+ return [...buckets.entries()]
+  .sort((a,b)=>a[0]-b[0])
+  .map(([at,cell])=>({at,value:Math.round(cell.sum/cell.count*10)/10}));
+}
 export function latestValue(points:DashboardPoint[],metric:DashboardMetric):number|undefined{
  return latestSample(points,metric)?.value;
 }
@@ -187,9 +210,17 @@ export function overviewCounts(devices:Device[],monitorCount:number){
  };
 }
 
-/** 趋势柱：每根柱子带自己的数值和时间，鼠标停上去就显示。
- *  `daily` 用于按天统计的序列，横轴提示改成「月/日」而不是「时:分」。 */
-function sparkline(samples:{value:number;at:number}[],unit='',daily=false,hint?:string):HTMLElement{
+const SVG_NS='http://www.w3.org/2000/svg';
+let sparkSeq=0;
+
+/** 趋势曲线：折线 + 面积渐变 + 起点白点。
+ *  温度/湿度的纵轴是自适应的，`minWindow` 决定最小可视窗口——温度给 0.1℃、
+ *  湿度给 1%，一个刻度的起伏就能吃掉大半画面，不会缩成一条直线；
+ *  上下留白只取 0.52 倍窗口，绘制区再从 5..95 铺到接近满高，
+ *  让曲线铺得更满、起伏更抓眼；
+ *  用电/用水按天统计，纵轴从 0 起，避免把几度电的差异放大成剧烈波动。
+ *  每个采样点仍可 hover 出具体数值。 */
+function sparkline(samples:{value:number;at:number}[],unit='',daily=false,hint?:string,minWindow=0):HTMLElement{
  const chart=element('div','dashboard-spark');
  if(samples.length<2){
   chart.dataset.empty='true';
@@ -198,25 +229,88 @@ function sparkline(samples:{value:number;at:number}[],unit='',daily=false,hint?:
   return chart;
  }
  const values=samples.map(sample=>sample.value);
- const max=Math.max(...values),min=Math.min(...values),span=Math.max(max-min,0.0001);
+ let low=Math.min(...values),high=Math.max(...values);
+ if(daily){
+  low=0;
+  high=Math.max(high,0.0001);
+ }else{
+  // 以数据中点为轴撑开最小窗口，再留一点余量，让曲线不贴上下边。
+  const window=Math.max(high-low,minWindow,1e-4);
+  const middle=(high+low)/2;
+  low=middle-window*0.52;
+  high=middle+window*0.52;
+ }
+ const span=Math.max(high-low,1e-6);
+ const x=(index:number)=>2+index/(samples.length-1)*96;
+ const y=(value:number)=>5+(1-(value-low)/span)*90;
+ const points=values.map((value,index)=>[x(index),y(value)] as const);
+ let line=`M ${points[0][0].toFixed(2)} ${points[0][1].toFixed(2)}`;
+ for(let i=0;i<points.length-1;i+=1){
+  const before=points[i-1]??points[i],from=points[i],to=points[i+1],after=points[i+2]??to;
+  // Catmull-Rom 转三次贝塞尔：曲线经过每个采样点，又不会出现折线拐角。
+  const c1x=from[0]+(to[0]-before[0])/6,c1y=from[1]+(to[1]-before[1])/6;
+  const c2x=to[0]-(after[0]-from[0])/6,c2y=to[1]-(after[1]-from[1])/6;
+  line+=` C ${c1x.toFixed(2)} ${c1y.toFixed(2)} ${c2x.toFixed(2)} ${c2y.toFixed(2)} ${to[0].toFixed(2)} ${to[1].toFixed(2)}`;
+ }
+ // 渐变 id 必须全局唯一，否则同页多张卡片会抢同一个 defs。
+ // 渐变从曲线最高点开始向下铺：若从卡片顶端起，半透明色会盖在线上，线就发虚。
+ const topY=Math.min(...points.map(point=>point[1]));
+ const id=`dashboard-spark-${(sparkSeq+=1)}`;
+ const svg=document.createElementNS(SVG_NS,'svg');
+ svg.setAttribute('viewBox','0 0 100 100');
+ svg.setAttribute('preserveAspectRatio','none');
+ svg.setAttribute('class','dashboard-spark-curve');
+ svg.setAttribute('aria-hidden','true');
+ const defs=document.createElementNS(SVG_NS,'defs');
+ const gradient=document.createElementNS(SVG_NS,'linearGradient');
+ gradient.setAttribute('id',id);
+ gradient.setAttribute('gradientUnits','userSpaceOnUse');
+ gradient.setAttribute('x1','0');gradient.setAttribute('y1',`${Math.max(topY-2,0).toFixed(2)}`);
+ gradient.setAttribute('x2','0');gradient.setAttribute('y2','100');
+ for(const [offset,opacity] of [['0','0.5'],['0.65','0.14'],['1','0']] as const){
+  const stop=document.createElementNS(SVG_NS,'stop');
+  stop.setAttribute('offset',offset);
+  stop.setAttribute('stop-color','currentColor');
+  stop.setAttribute('stop-opacity',opacity);
+  gradient.append(stop);
+ }
+ defs.append(gradient);
+ const area=document.createElementNS(SVG_NS,'path');
+ area.setAttribute('d',`${line} L 98 100 L 2 100 Z`);
+ area.setAttribute('fill',`url(#${id})`);
+ const stroke=document.createElementNS(SVG_NS,'path');
+ stroke.setAttribute('d',line);
+ stroke.setAttribute('class','dashboard-spark-line');
+ svg.append(defs,area,stroke);
  const tip=element('span','dashboard-spark-tip');
  tip.hidden=true;
- for(const sample of samples){
-  const bar=element('i','dashboard-spark-bar');
-  bar.style.height=`${Math.max(6,Math.round((sample.value-min)/span*100))}%`;
-  const text=`${sample.value}${unit} · ${daily?day(sample.at):clock(sample.at)}`;
-  bar.dataset.tip=text;
-  bar.title=text;
-  bar.addEventListener('mouseenter',()=>{
+ const step=96/Math.max(samples.length-1,1);
+ // 跨度超过两天就带上日期，否则 7 天里同一时刻的点会分不清是哪一天。
+ const spanning=samples[samples.length-1].at-samples[0].at>2*24*60*60*1000;
+ samples.forEach((sample,index)=>{
+  const text=`${sample.value}${unit} · ${daily||spanning?stamp(sample.at):clock(sample.at)}`;
+  const hit=document.createElementNS(SVG_NS,'rect');
+  hit.setAttribute('x',(x(index)-step/2).toFixed(2));
+  hit.setAttribute('y','0');
+  hit.setAttribute('width',step.toFixed(2));
+  hit.setAttribute('height','100');
+  hit.setAttribute('fill','transparent');
+  hit.addEventListener('mouseenter',()=>{
    tip.textContent=text;
    tip.hidden=false;
+   tip.style.left=`${x(index)}%`;
   });
-  bar.addEventListener('mouseleave',()=>{
+  hit.addEventListener('mouseleave',()=>{
    tip.hidden=true;
   });
-  chart.append(bar);
- }
- chart.append(tip);
+  svg.append(hit);
+ });
+ chart.append(svg);
+ // 起点白点用 DOM 定位：SVG 被横向拉伸，画在里面的圆会变成椭圆。
+ const point=element('i','dashboard-spark-point');
+ point.style.left=`${points[0][0]}%`;
+ point.style.top=`${points[0][1]}%`;
+ chart.append(point,tip);
  return chart;
 }
 
@@ -249,7 +343,7 @@ function reading(value:number):string{
 }
 
 /** 用水统计卡：今日为读数，本月在下方，柱状图是每天的用量。 */
-function waterCard(water:DashboardWater|undefined,onOpen?:((did:string)=>void)):HTMLElement{
+export function waterCard(water:DashboardWater|undefined,onOpen?:((did:string)=>void)):HTMLElement{
  const card=element('article','dashboard-card');
  card.dataset.metric='water';
  const devices=water?.devices??[];
@@ -292,10 +386,10 @@ function waterCard(water:DashboardWater|undefined,onOpen?:((did:string)=>void)):
  return card;
 }
 
-function metricCard(metric:DashboardMetric,points:DashboardPoint[],climate?:{device?:string;manual?:boolean}):HTMLElement{
+export function metricCard(metric:DashboardMetric,points:DashboardPoint[],climate?:{device?:string;manual?:boolean}):HTMLElement{
  const latest=latestSample(points,metric);
  const value=latest?.value;
- const series=metricSamples(points,metric);
+ const series=chartSamples(points,metric);
  const card=element('article','dashboard-card');
  card.dataset.metric=metric;
  const head=element('header','dashboard-card-head',element('span','dashboard-card-label',FIELD_LABEL[metric]));
@@ -315,7 +409,8 @@ function metricCard(metric:DashboardMetric,points:DashboardPoint[],climate?:{dev
  card.append(element('p','dashboard-card-value',
   element('strong','',value===undefined?'--':reading(value)),
   element('span','dashboard-card-unit',value===undefined?'':FIELD_UNIT[metric])));
- card.append(sparkline(series,FIELD_UNIT[metric]));
+ // 温度窗口 0.1℃、湿度 1%：0.1℃ / 1% 的起伏也要看得出来。
+ card.append(sparkline(series,FIELD_UNIT[metric],false,undefined,metric==='temperature'?0.1:1));
  return card;
 }
 
@@ -324,6 +419,8 @@ export interface DashboardEnergy{
  devices:DashboardEnergyUsage[];
  today?:number|null;
  month?:number|null;
+ /** 全屋此刻的实时功率合计（W）。 */
+ power?:number|null;
  /** 近 14 天的全屋日用电量（kWh）。 */
  days:{at:number;value:number}[];
 }
@@ -334,9 +431,16 @@ function kwh(value:number):string{
  if(value>=10)return value.toFixed(1);
  return value.toFixed(2);
 }
+/** 功率按量级换单位：上千瓦用 kW，三位数不留小数，小功率保留一位。 */
+function powerText(value:number):{text:string;unit:string}{
+ if(!Number.isFinite(value)||value<0)return {text:'--',unit:''};
+ if(value>=1000)return {text:(value/1000).toFixed(2),unit:'kW'};
+ if(value>=100)return {text:String(Math.round(value)),unit:'W'};
+ return {text:value.toFixed(1),unit:'W'};
+}
 
 /** 用电统计卡：默认只显示今日/本月，逐台明细收在右上角「N 台设备」里。 */
-function energyCard(energy:DashboardEnergy|undefined,onOpen?:((did:string)=>void)):HTMLElement{
+export function energyCard(energy:DashboardEnergy|undefined,onOpen?:((did:string)=>void)):HTMLElement{
  const card=element('article','dashboard-card dashboard-energy');
  card.dataset.metric='energy';
  const devices=energy?.devices??[];
@@ -360,24 +464,29 @@ function energyCard(energy:DashboardEnergy|undefined,onOpen?:((did:string)=>void
   head.append(toggle);
  }else head.append(element('span','dashboard-card-when','暂无计量设备'));
  card.append(head);
- const today=energy?.today;
- const has=typeof today==='number';
+ const today=typeof energy?.today==='number'?energy.today:undefined;
+ const month=typeof energy?.month==='number'?energy.month:undefined;
+ // 主数值是「此刻所有计量设备在跑的功率之和」，电量是累计值，放副标。
+ const power=typeof energy?.power==='number'&&Number.isFinite(energy.power)?energy.power:undefined;
+ const watts=power===undefined?undefined:powerText(power);
  card.append(element('p','dashboard-card-value',
-  element('strong','',has?kwh(today):'--'),
-  element('span','dashboard-card-unit',has?'kWh 今日':'')));
- if(typeof energy?.month==='number')card.append(element('p','dashboard-energy-sub',`本月 ${kwh(energy.month)} kWh`));
+  element('strong','',watts?watts.text:today===undefined?'--':kwh(today)),
+  element('span','dashboard-card-unit',watts?`${watts.unit} 当前功率`:today===undefined?'':'kWh 今日')));
+ const facts=[today===undefined?null:`今日 ${kwh(today)} kWh`,month===undefined?null:`本月 ${kwh(month)} kWh`].filter(Boolean).join(' · ');
+ if(facts)card.append(element('p','dashboard-energy-sub',facts));
  if(list){
   for(const device of devices.slice(0,6)){
    const row=element(onOpen?'button':'div',`dashboard-energy-row${onOpen?' dashboard-energy-row-link':''}`);
    if(onOpen)(row as HTMLButtonElement).type='button';
    row.append(element('span','dashboard-energy-name',device.name||device.model),
-    element('span','dashboard-energy-value',typeof device.today==='number'?`${kwh(device.today)} kWh`:'--'));
+    element('span','dashboard-energy-value',typeof device.power==='number'?`${powerText(device.power).text} ${powerText(device.power).unit} · ${typeof device.today==='number'?kwh(device.today):'--'} kWh`:typeof device.today==='number'?`${kwh(device.today)} kWh`:'--'));
    if(onOpen)row.addEventListener('click',()=>onOpen(device.did));
    list.append(row);
   }
   card.append(list);
  }
- card.append(sparkline(energy?.days??[],' kWh'));
+ // 每日总用电量：纵轴从 0 起，长度就是当天的总量，14 天连着看趋势。
+ card.append(sparkline(energy?.days??[],' kWh',true,'近 14 天每日用电'));
  return card;
 }
 
@@ -589,6 +698,11 @@ function day(at:number|undefined):string{
  if(!at)return '';
  const date=new Date(at);
  return `${date.getMonth()+1}/${date.getDate()}`;
+}
+/** 跨多天的曲线：只写时刻会分不清是哪一天，补上月/日。 */
+function stamp(at:number|undefined):string{
+ if(!at)return '';
+ return `${day(at)} ${clock(at)}`;
 }
 
 /** 概览数字的悬停提示：自己画一个，跟卡片同一套观感，也不用等系统气泡那一秒延迟。 */

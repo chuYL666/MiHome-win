@@ -1,5 +1,5 @@
 import {beforeEach,expect,it} from 'vitest';
-import {appendPoint,cardPowerText,clearPoints,collectMetrics,dashboardCardsKey,latestSample,latestValue,loadPoints,mergeHistory,metricSeries,overviewCounts,readDashboardCards,writeDashboardCards} from './dashboard';
+import {appendPoint,CHART_BUCKET,cardPowerText,chartSamples,clearPoints,collectMetrics,dashboardCardsKey,latestSample,latestValue,loadPoints,mergeHistory,metricSeries,overviewCounts,readDashboardCards,writeDashboardCards} from './dashboard';
 import type {Device,HomeCardStatus} from './types';
 
 function stubStorage(){
@@ -111,6 +111,29 @@ it('reports the latest value and a bounded series',()=>{
  expect(latestValue(points,'power')).toBe(3);
  expect(latestValue(points,'humidity')).toBeUndefined();
  expect(metricSeries(points,'temperature',1)).toEqual([21]);
+});
+it('draws the temperature curve in half-hour buckets across three days',()=>{
+ const now=Date.now(),step=15*60*1000;
+ const points=[];
+ // 3 天、每 15 分钟一条：聚合后应当正好是 48 点/天。
+ for(let index=0;index<3*24*4;index+=1){
+  points.push({at:now-3*24*60*60*1000+index*step,temperature:20+(index%2?0.4:0)});
+ }
+ const series=chartSamples(points,'temperature',now);
+ expect(series.length).toBeGreaterThanOrEqual(142);
+ expect(series.length).toBeLessThanOrEqual(145);
+ expect(series.every(sample=>sample.at%CHART_BUCKET===0)).toBe(true);
+ // 同一桶里两个点取平均：20 与 20.4 → 20.2。
+ expect(series.some(sample=>sample.value===20.2)).toBe(true);
+});
+it('drops samples older than the three-day window',()=>{
+ const now=Date.now();
+ const series=chartSamples([
+  {at:now-4*24*60*60*1000,humidity:90},
+  {at:now-2*60*60*1000,humidity:40},
+ ],'humidity',now);
+ expect(series).toHaveLength(1);
+ expect(series[0].value).toBe(40);
 });
 it('counts only devices that actually exist',()=>{
  const devices=[

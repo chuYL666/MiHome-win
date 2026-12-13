@@ -46,6 +46,23 @@ pub fn gateway_id(device: &Device) -> Result<&str> {
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct RouterClient {
+    pub name: Option<String>,
+    pub ip: Option<String>,
+    pub mac: Option<String>,
+    pub online: bool,
+    pub signal: Option<i64>,
+    pub band: Option<String>,
+    pub connection: Option<String>,
+    pub company: Option<String>,
+    pub model: Option<String>,
+    /// The router publishes a product picture per client; only http(s) URLs are
+    /// passed through so the page never builds a file or data URL from cloud data.
+    pub icon: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RouterNode {
     pub name: Option<String>,
     pub hardware: Option<String>,
@@ -62,6 +79,9 @@ pub struct RouterReport {
     pub model: String,
     pub fetched_at: u64,
     pub network: String,
+    /// 归一化后的外网状态：`ok` 已连接、`down` 确认断网、`unknown` 无足够信息。
+    /// 与 `connected` 的区别在于它会把「终端在线 / WAN 有流量」也算作连通。
+    pub internet: String,
     pub connected: Option<bool>,
     pub upload_bps: Option<u64>,
     pub download_bps: Option<u64>,
@@ -81,6 +101,8 @@ pub struct RouterReport {
     pub cpu_core: Option<u64>,
     pub temperature: Option<i64>,
     pub client_count: Option<u64>,
+    pub client_total: Option<u64>,
+    pub clients: Vec<RouterClient>,
     pub nodes: Vec<RouterNode>,
     pub warnings: Vec<String>,
 }
@@ -99,6 +121,42 @@ fn text(v: &Value) -> Option<String> {
         .map(str::trim)
         .filter(|s| !s.is_empty() && s.len() <= 120 && !s.chars().any(char::is_control))
         .map(str::to_owned)
+}
+/// Product pictures arrive as absolute URLs. Anything else is dropped rather
+/// than handed to the page as a relative or non-http resource.
+fn url_text(v: &Value) -> Option<String> {
+    v.as_str()
+        .map(str::trim)
+        .filter(|s| {
+            s.len() <= 512
+                && !s.chars().any(char::is_control)
+                && (s.starts_with("https://") || s.starts_with("http://"))
+        })
+        .map(str::to_owned)
+}
+/// The router's `device_list` mixes connected and stale clients in one array,
+/// which is why the phone app shows 10 while counting the array gives 19.
+/// Keep the whole list for display and let the caller decide what to count.
+fn decode_clients(value: &Value) -> Vec<RouterClient> {
+    value["devices"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .take(64)
+        .map(|d| RouterClient {
+            name: text(&d["name"]).or_else(|| text(&d["originName"])),
+            ip: text(&d["ip"]),
+            mac: text(&d["mac"]),
+            online: binary(&d["online"]).unwrap_or(false),
+            signal: d["signal"].as_i64(),
+            band: text(&d["wifiprotocol"]),
+            connection: text(&d["connectionType"]),
+            company: text(&d["company"]),
+            model: text(&d["model"]),
+            icon: url_text(&d["iconUrl"]).or_else(|| url_text(&d["bigIconUrl"])),
+        })
+        .collect()
 }
 fn number(v: &Value) -> Option<f64> {
     let value = match v {
@@ -265,20 +323,53 @@ fn decode(
         .and_then(|v| v["deviceList"].as_array())
         .and_then(|v| v.iter().find(|r| r["id"].as_str() == Some(id)));
     let traffic = accept(traffic, "网络速度", &mut warnings)?;
-    let client_count = traffic
+    let clients = traffic.as_ref().map(decode_clients).unwrap_or_default();
+    // 在线数要数「列表里 online 为真的终端」，不能数数组长度，也不能信
+    // status.count.online：
+    //   * 数组里混着历史终端（实测 26 条中 13 条在线），数长度会把离线设备算进来；
+    //   * 这个固件（Redmi AX5 / 平台 R3P，2.16.29）的 count.online 恒为 0，
+    //     手机 App 显示 9 台时它照样返回 0，完全不能当数据源。
+    // 实测设备列表的在线条数与手机 App 逐台对得上，所以以列表为准，
+    // 只有列表整体缺失时才退回云端计数。
+    let listed = traffic.as_ref().filter(|v| v["devices"].is_array());
+    let client_count = match listed {
+        Some(_) => Some(clients.iter().filter(|c| c.online).count() as u64),
+        None => status
+            .as_ref()
+            .and_then(|v| v["count"]["online"].as_u64()),
+    };
+    // 总数同样以列表条数为准，保证「N 台 / 共 M 台」和下面的连接设备列表一致。
+    let client_total = match listed {
+        Some(_) => Some(clients.len() as u64),
+        None => status.as_ref().and_then(|v| v["count"]["all"].as_u64()),
+    };
+    // init.connect 只代表 WAN 口的拨号结果，接在上游路由下面的二级路由、中继、
+    // AP 模式会一直报 0（实测 R3P 2.16.29 上报 connect=0，但终端列表里有 9 台在线，
+    // status.wan 也在累计收发字节）。此时说「未连接互联网」就是误报，所以还要看
+    // 终端在不在线、WAN 有没有流量：有任意一项就说明这条链路是通的。
+    let wan_active = status
         .as_ref()
-        .and_then(|v| v["devices"].as_array())
-        .map(|v| v.len() as u64)
-        .or_else(|| {
-            status
-                .as_ref()
-                .and_then(|v| v["count"]["online"].as_u64())
-        });
+        .and_then(|v| v.get("wan"))
+        .map(|wan| {
+            ["download", "upload", "downspeed", "upspeed"]
+                .iter()
+                .any(|key| number(&wan[key]).is_some_and(|value| value > 0.0))
+        })
+        .unwrap_or(false);
+    let has_terminal = client_count.is_some_and(|count| count > 0);
+    let internet = match init.as_ref().and_then(|v| binary(&v["connect"])) {
+        Some(true) => "ok",
+        Some(false) if wan_active || has_terminal => "ok",
+        Some(false) => "down",
+        None if wan_active => "ok",
+        None => "unknown",
+    };
     Ok(RouterReport {
         did: device.did.clone(),
         model: device.model.clone(),
         fetched_at: epoch_secs(),
         network: if init.is_some() { "ok" } else { "unknown" }.into(),
+        internet: internet.into(),
         connected: init.as_ref().and_then(|v| binary(&v["connect"])),
         upload_bps: traffic.as_ref().and_then(|v| integer(&v["wanTX"])),
         download_bps: traffic.as_ref().and_then(|v| integer(&v["wanRX"])),
@@ -314,6 +405,8 @@ fn decode(
             .filter(|v| *v > 0.0 && *v < 200.0)
             .map(|v| v as i64),
         client_count,
+        client_total,
+        clients,
         nodes: init
             .as_ref()
             .map(|v| nodes(v, None))
@@ -339,18 +432,117 @@ mod tests {
         Ok(json!({"code":0,"upTime":"86400.5","mem":{"usage":0.38,"total":"512 M"},"cpu":{"load":0.126,"core":4,"hz":"1.2GHz"},"temperature":57,"count":{"online":7,"all":9}}))
     }
     #[test]
-    fn reports_network_and_aggregate_rates_without_client_or_password_data() {
-        let report=decode(&device(),"fixture",init(),status(),routers(),Ok(json!({"code":0,"wanTX":0,"wanRX":2510000,"devices":[{"mac":"AA:BB:CC:DD:EE:FF","password":"private"}]}))).unwrap();
+    fn reports_network_and_aggregate_rates_and_only_http_client_icons() {
+        let report=decode(&device(),"fixture",init(),status(),routers(),Ok(json!({"code":0,"wanTX":0,"wanRX":2510000,"devices":[{"name":"热水器","mac":"AA:BB:CC:DD:EE:FF","online":1,"password":"private"}]}))).unwrap();
         assert_eq!(report.network, "ok");
         assert_eq!(report.upload_bps, Some(0));
         assert_eq!(report.download_bps, Some(2510000));
         assert_eq!(report.wifi7, Some(true));
+        // 在线数以列表里 online 为真的终端为准；数组长度不能当在线数。
         assert_eq!(report.client_count, Some(1));
+        assert_eq!(report.client_total, Some(1));
+        assert_eq!(report.clients.len(), 1);
+        assert_eq!(report.clients[0].name.as_deref(), Some("热水器"));
         let value = serde_json::to_value(report).unwrap();
-        assert!(value.get("clients").is_none());
-        assert!(value.get("filteredClients").is_none());
         assert!(!value.to_string().contains("private"));
-        assert!(!value.to_string().contains("AA:BB:CC:DD:EE:FF"));
+    }
+    #[test]
+    fn a_second_hop_router_reporting_connect_zero_is_not_called_offline() {
+        // 实测 R3P（2.16.29）接在上游路由下面：init.connect=0，但终端列表里有
+        // 9 台在线、WAN 也在累计字节。这种情况绝不能显示「未连接互联网」。
+        let init = Ok(json!({"code":0,"routerId":"fixture","connect":0,"hardware":"R3P"}));
+        let wan_status = Ok(json!({"code":0,"count":{"all":19,"online":0},
+            "wan":{"devname":"eth1","download":"17083","upload":"7563","downspeed":"0","upspeed":"0"}}));
+        let traffic = Ok(json!({"code":0,"wanTX":0,"wanRX":0,"devices":[
+            {"name":"米家洗衣机","online":1},{"name":"床头灯","online":1},{"name":"小度","online":1}
+        ]}));
+        let r = decode(&device(),"fixture",init,wan_status,routers(),traffic).unwrap();
+        assert_eq!(r.connected, Some(false), "原始字段照旧透出，方便排查");
+        assert_eq!(r.internet, "ok");
+        assert_eq!(r.client_count, Some(3));
+    }
+    #[test]
+    fn only_without_dialup_terminals_or_wan_traffic_is_the_internet_really_down() {
+        let init = Ok(json!({"code":0,"routerId":"fixture","connect":0}));
+        let idle = Ok(json!({"code":0,"count":{"all":4,"online":0},
+            "wan":{"devname":"nil","download":"0","upload":"0","downspeed":"0","upspeed":"0"}}));
+        let none = Ok(json!({"code":0,"devices":[]}));
+        let r = decode(&device(),"fixture",init,idle,routers(),none).unwrap();
+        assert_eq!(r.internet, "down");
+    }
+    #[test]
+    fn connect_one_is_online_and_missing_status_stays_unknown() {
+        let up = decode(
+            &device(),
+            "fixture",
+            Ok(json!({"code":0,"routerId":"fixture","connect":1})),
+            status(),
+            routers(),
+            Ok(json!({"code":0,"devices":[]})),
+        )
+        .unwrap();
+        assert_eq!(up.internet, "ok");
+        let unknown = decode(
+            &device(),
+            "fixture",
+            Err(AppError::new("cloud", "down", true)),
+            Err(AppError::new("cloud", "down", true)),
+            routers(),
+            Err(AppError::new("cloud", "down", true)),
+        )
+        .unwrap();
+        assert_eq!(unknown.internet, "unknown");
+    }
+    #[test]
+    fn offline_clients_are_listed_but_never_counted_as_online() {
+        let traffic = Ok(json!({"code":0,"wanTX":1,"wanRX":2,"devices":[
+            {"name":"海尔热水器","mac":"AA:00:00:00:00:01","ip":"192.168.31.161","online":1,
+             "iconUrl":"https://cdn.example/x.png","company":"haier","model":"haier.waterheater.x","wifiprotocol":"2.4G","signal":-46},
+            {"name":"iPhone","mac":"AA:00:00:00:00:02","online":0,"iconUrl":"javascript:alert(1)"},
+            {"name":"","mac":"AA:00:00:00:00:03","online":1}
+        ]}));
+        let r = decode(&device(),"fixture",init(),status(),routers(),traffic).unwrap();
+        assert_eq!(r.client_count, Some(2));
+        assert_eq!(r.client_total, Some(3));
+        assert_eq!(r.clients.len(), 3);
+        assert_eq!(r.clients[0].ip.as_deref(), Some("192.168.31.161"));
+        assert_eq!(r.clients[0].band.as_deref(), Some("2.4G"));
+        assert_eq!(r.clients[0].signal, Some(-46));
+        assert_eq!(r.clients[0].icon.as_deref(), Some("https://cdn.example/x.png"));
+        assert!(!r.clients[1].online);
+        assert!(r.clients[1].icon.is_none(), "非 http(s) 的图标地址必须丢弃");
+        assert!(r.clients[2].name.is_none());
+    }
+    #[test]
+    fn zero_count_online_must_not_hide_the_terminals_that_are_actually_up() {
+        // Redmi AX5 / platform R3P（2.16.29）的 status.count.online 恒为 0，
+        // 手机 App 显示 9 台时它照样返回 0；在线数只能从列表里数出来。
+        let traffic = Ok(json!({"code":0,"wanTX":0,"wanRX":0,"devices":[
+            {"name":"米家洗衣机","online":1},
+            {"name":"床头灯","online":1},
+            {"name":"二楼摄像头","online":1},
+            {"name":"强劲风1.5匹","online":1},
+            {"name":"看娃小蚁摄像机","online":1},
+            {"name":"室外双头摄像机","online":1},
+            {"name":"海尔热水器","online":1},
+            {"name":"小度","online":1},
+            {"name":"小米净水器","online":1},
+            {"name":"老婆 iPhone","online":0},
+            {"name":"我的电视","online":0}
+        ]}));
+        let zero = Ok(json!({"code":0,"upTime":"1771.66","count":{"all":47,"online":0}}));
+        let r = decode(&device(),"fixture",init(),zero,routers(),traffic).unwrap();
+        assert_eq!(r.client_count, Some(9));
+        assert_eq!(r.client_total, Some(11));
+    }
+    #[test]
+    fn without_router_status_the_online_clients_are_counted_directly() {
+        let traffic = Ok(json!({"code":0,"wanTX":1,"wanRX":2,"devices":[
+            {"online":1},{"online":1},{"online":0}
+        ]}));
+        let r = decode(&device(),"fixture",init(),Err(AppError::new("cloud","down",true)),routers(),traffic).unwrap();
+        assert_eq!(r.client_count, Some(2));
+        assert_eq!(r.client_total, Some(3));
     }
     #[test]
     fn hardware_firmware_and_runtime_details_come_from_the_gateway() {

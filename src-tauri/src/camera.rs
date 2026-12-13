@@ -21,6 +21,7 @@ pub mod saved_media;
 pub mod startup;
 mod transport;
 mod ts;
+mod tutk;
 use crate::{
     cloud::Cloud,
     error::{AppError, Result},
@@ -75,6 +76,9 @@ pub struct Config {
     public: String,
     sign: Zeroizing<String>,
     startup: Option<startup::Startup>,
+    /// Set for vendor=1 firmware. Those cameras speak TUTK, not CS2, so the
+    /// worker runs a different session loop instead of the media-control path.
+    tutk: Option<tutk::Endpoint>,
 }
 fn battery_wake_method(model: &str) -> Option<&'static str> {
     if model == "madv.cateye.mi3iot" {
@@ -200,16 +204,7 @@ pub(crate) async fn negotiate_with_host(
             json!({"app_pubkey":public,"did":device.did,"support_vendors":"TUTK_CS2_MTP"}),
         )
         .await?;
-    if response["vendor"]["vendor"] != 4 {
-        // vendor=1 是老 TUTK P2P 协议（如 chuangmi.camera.ipc019），与本项目的
-        // CS2/MTP（vendor=4）实时通道完全不同，重试也没有用。明确告知用户，
-        // 并引导到云端「看家助手」录像——那部分走云端接口，老设备同样能看。
-        return Err(AppError::new(
-            "videoProtocolUnsupported",
-            "这台是旧款摄像头，暂不支持实时画面，请在「看家助手」查看云端录像。",
-            false,
-        ));
-    }
+    let vendor = response["vendor"]["vendor"].as_u64().unwrap_or(0);
     let raw = response["public_key"]
         .as_str()
         .ok_or_else(AppError::protocol)?;
@@ -238,6 +233,45 @@ pub(crate) async fn negotiate_with_host(
         .as_str()
         .filter(|s| !s.is_empty() && s.len() < 64)
         .map(|s| Zeroizing::new(s.to_owned()));
+    if vendor == 1 {
+        // 旧款 TUTK 固件（chuangmi.camera.ipc019 等）。它不跑 CS2，握手、
+        // 帧封装、控制命令都是另一套协议，所以这里不返回 CS2 配置，而是
+        // 交给 tutk 会话。地址未知时留空，由 TUTK 局域网搜索自己发现。
+        let uid = uid.ok_or_else(|| {
+            AppError::new(
+                "videoTransportUnavailable",
+                "小米云未返回这台摄像机的局域网标识。",
+                true,
+            )
+        })?;
+        return Ok(Config {
+            model: device.model.clone(),
+            firmware: device.firmware_version.clone(),
+            quality: 0,
+            host,
+            uid: Some(Zeroizing::new(uid.to_string())),
+            servers: Vec::new(),
+            key: shared.clone(),
+            public: public.clone(),
+            sign: Zeroizing::new(sign.to_owned()),
+            startup: None,
+            tutk: Some(tutk::Endpoint {
+                host,
+                uid: uid.to_string(),
+                sign: sign.to_owned(),
+                public: public.clone(),
+                key: *shared,
+                model: device.model.clone(),
+            }),
+        });
+    }
+    if vendor != 4 {
+        return Err(AppError::new(
+            "videoProtocolUnsupported",
+            "这台摄像机的视频协议尚未接入，请在「看家助手」查看云端录像。",
+            false,
+        ));
+    }
     if host.is_none() && uid.is_none() {
         return Err(err(
             "videoTransportUnavailable",
@@ -259,8 +293,122 @@ pub(crate) async fn negotiate_with_host(
         public,
         sign: Zeroizing::new(sign.to_owned()),
         startup: None,
+        tutk: None,
     })
 }
+/// Live loop for vendor=1 firmware. TUTK has no media-control channel, no
+/// recording handshake and no talk path, so this runs its own small loop and
+/// only speaks the shared event vocabulary the players already understand.
+fn tutk_live(
+    endpoint: &tutk::Endpoint,
+    config: &Config,
+    tx: &queue::Sender,
+    stop: &Arc<AtomicBool>,
+    authenticated_at: &Arc<AtomicU64>,
+    last_frame: &Arc<AtomicU64>,
+    started: Instant,
+) -> Result<()> {
+    let mut session = tutk::Session::connect(endpoint, true)?;
+    crate::monitor_log::write(
+        "worker",
+        format!(
+            "did-tutk model={} route=local uidParts={}",
+            endpoint.model,
+            endpoint.uid.len()
+        ),
+    );
+    if let Some(monitor) = config.startup.as_ref() {
+        monitor.mark(|t, ms| {
+            t.connected_ms = Some(ms);
+            t.route = Some("local");
+        });
+    }
+    let _ = tx.try_send(Event::state("authenticated"));
+    authenticated_at.store(started.elapsed().as_millis() as u64, Ordering::Release);
+    if let Some(monitor) = config.startup.as_ref() {
+        monitor.mark(|t, ms| t.authenticated_ms = Some(ms));
+    }
+    let quality = if config
+        .startup
+        .as_ref()
+        .is_some_and(|m| m.background.load(Ordering::Acquire))
+    {
+        "sd"
+    } else {
+        "hd"
+    };
+    session.start_media(quality)?;
+    let _ = tx.try_send(Event::state("waiting-frame"));
+    let mut mux = ts::Mux::default();
+    let mut revision = 0u64;
+    let mut announced = false;
+    let mut idle = Instant::now();
+    let mut last_ping = Instant::now();
+    let mut fallback = 0usize;
+    while !stop.load(Ordering::Acquire) {
+        let got = session.poll()?;
+        if got {
+            idle = Instant::now();
+        }
+        // No picture after the first arm attempt: this firmware may want a
+        // different start sequence. Try the next one before giving up.
+        if !announced && idle.elapsed() >= Duration::from_secs(5) && fallback < 2 {
+            fallback += 1;
+            session.start_media_fallback(fallback)?;
+            idle = Instant::now();
+        }
+        for packet in session.take_frames() {
+            let codec = if packet.codec == tutk::CODEC_H264 { 4 } else { 5 };
+            let keyframe = packet.keyframe || mp4::has_keyframe(codec, &packet.payload);
+            let time = session.elapsed_ms();
+            let bytes = match mux.video(codec, time, &packet.payload, keyframe) {
+                Ok(bytes) => bytes,
+                Err(_) => continue,
+            };
+            if !announced {
+                announced = true;
+                revision = revision.wrapping_add(1);
+            }
+            last_frame.store(started.elapsed().as_millis() as u64, Ordering::Release);
+            if let Some(monitor) = config.startup.as_ref() {
+                monitor.mark(|t, ms| {
+                    t.first_packet_ms.get_or_insert(ms);
+                });
+            }
+            let event = Event {
+                media_generation: revision,
+                keyframe: Some(keyframe),
+                stream_revision: revision,
+                codec: Some(if codec == 4 { "h264" } else { "hevc" }),
+                data: Some(STANDARD.encode(bytes)),
+                timestamp: Some(time),
+                ..Event::state("media")
+            };
+            match tx.try_send_video(event, false) {
+                Ok(()) => {}
+                Err(queue::SendError::Disconnected) => return Err(AppError::stale()),
+                Err(_) => {
+                    mux = ts::Mux::default();
+                }
+            }
+        }
+        // A TUTK session that authenticates but never sends a frame is wedged.
+        // Keep the socket warm: the camera drops idle clients after ~30 s.
+        if idle.elapsed() >= Duration::from_secs(18) {
+            return Err(err(
+                "videoFrameTimeout",
+                "已连接摄像机，但没有收到画面，请稍后重试。",
+            ));
+        }
+        if last_ping.elapsed() >= Duration::from_secs(4) {
+            session.start_media(quality)?;
+            last_ping = Instant::now();
+        }
+    }
+    session.stop_media();
+    Ok(())
+}
+
 fn authenticate(
     connection: &mut transport::Connection,
     config: &Config,
@@ -625,6 +773,17 @@ impl Sessions {
         let log_did = did.clone();
         std::thread::spawn(move || {
             let result = (|| -> Result<()> {
+                if let Some(endpoint) = config.tutk.clone() {
+                    return tutk_live(
+                        &endpoint,
+                        &config,
+                        &tx,
+                        &worker_stop,
+                        &worker_authenticated,
+                        &worker_frame,
+                        started,
+                    );
+                }
                 let remote = || -> Result<transport::Connection> {
                     let uid = config.uid.as_deref().map(|s| s.as_str()).ok_or_else(|| {
                         err("videoTransportUnavailable", "云端未提供远程视频标识。")
@@ -1295,6 +1454,7 @@ mod tests {
             public: String::new(),
             sign: Zeroizing::new(String::new()),
             startup: None,
+            tutk: None,
         };
         assert!(sessions
             .start_reserved("h".into(), 1, "d".into(), config, first)

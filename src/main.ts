@@ -109,7 +109,7 @@ import {securityCategory,securityReadings} from './security-readings';
 import {sensorDetailCategory,sensorDetailReadings} from './sensor-presentation';
 import {FridgeCommands,fridgeModel,fridgeProfile,fridgeCurrent} from './fridge';
 import {fridgePage,standardFridgePage} from './ui/fridge-page';
-import {applianceDetailCategory,cardSwitchPower,matchingPanel,simpleLivingDetail,unavailableApplianceDetail} from './appliance-details';
+import {applianceDetailCategory,bluetoothOnlyDetail,cardSwitchPower,matchingPanel,simpleLivingDetail,unavailableApplianceDetail} from './appliance-details';
 import {curtainBindings,curtainExplicitlyPaused,curtainFeedback,curtainJourney,curtainMotorMeaning,curtainOpeningChoices,curtainOpeningLabels,curtainStatus} from './curtain-detail';
 import {clothesDryerPower} from './living-details';
 import {livingDetailPage} from './ui/living-detail-page';
@@ -1705,7 +1705,8 @@ export class App {
     this.dashboardHistoryFor=key;
     this.dashboardHistoryLoading=true;
     try{
-      const history=await api.dashboardHistory(snapshot.homeId,snapshot.generation,24);
+      // 温湿度曲线按半小时聚合、铺满最近 3 天，所以云端也补 3 天的时序。
+      const history=await api.dashboardHistory(snapshot.homeId,snapshot.generation,72);
       if(this.disposed||this.snapshot?.homeId!==snapshot.homeId||this.snapshot.generation!==snapshot.generation)return;
       this.dashboardPoints=mergeHistory(snapshot.homeId,history);
       this.dashboardClimate={device:history.climateDevice,manual:history.climateManual===true};
@@ -1713,6 +1714,7 @@ export class App {
         devices:history.energy??[],
         today:history.energyToday,
         month:history.energyMonth,
+        power:history.energyPower,
         days:(history.energyDays??[]).map(sample=>({at:sample.at*1000,value:sample.value})),
       };
       this.dashboardWater={
@@ -2322,7 +2324,7 @@ export class App {
     this.context = context; this.panelLoading = true;
     this.propertyOps.setActive(true);
     const detail=applianceDetailCategory(device);
-    if(unavailableApplianceDetail(detail,device.model)){this.panelLoading=false;this.render();return;}
+    if(unavailableApplianceDetail(detail,device.model)||bluetoothOnlyDetail(device)){this.panelLoading=false;this.render();return;}
     if(detail==='scale')this.openScale(context,device.model);
     if(isIrRemote(device.model)){this.panelLoading=false;this.deviceOpening.begin();this.irRemote.bind(context,device.model,JSON.stringify([this.session?.region,this.session?.userId]));void this.irRemote.read();this.render();return;}
     if(device.model===vacuumModel){this.panelLoading=false;this.deviceOpening.begin();this.vacuum.bind(context,JSON.stringify([this.session?.region,this.session?.userId]));void this.vacuum.read();this.render();return;}
@@ -2560,7 +2562,7 @@ export class App {
     const panel=washer?matchingPanel(washer,this.panel):undefined;
     const appliance=washer&&applianceDetailCategory(washer,panel);
     const environment=washer&&environmentCategory(washer,panel);
-    if(washer&&unavailableApplianceDetail(appliance,washer.model))
+    if(washer&&(unavailableApplianceDetail(appliance,washer.model)||bluetoothOnlyDetail(washer)))
       return this.withUiResourceMetadata(deviceUnavailablePage(washer,()=>this.closePanel()));
     if(washer&&!this.deviceOpening.waiting&&routerPageEligible(washer,panel))
       return this.withUiResourceMetadata(routerPage({device:washer,state:this.router,panel:this.panelIsCached||this.panelError?undefined:panel,artwork,back:()=>this.closePanel()}));

@@ -46,8 +46,8 @@ const unavailableApplianceCategories=new Set([
   'gateway','nas','intercom',
   ...Object.values(petAndPlantCategories),
   // 运动健康
-  'ab-wheel','analyzer','bracelet','cup','dumbbell','foot-bath','jump-rope','massage','massager',
-  'moxibustion','shoes','sleep-monitor','sphygmomanometer','stationary-bicycle','thermometer','treadmill','walking-pad','watch',
+  'ab-wheel','analyzer','bracelet','cup','dumbbell','foot-bath','jump-rope','massage',
+  'shoes','sleep-monitor','sphygmomanometer','stationary-bicycle','thermometer','treadmill','walking-pad','watch',
   // 出行车载
   'bike','car-air-purifier','carlight','charging-pile','driving-recorder','electric-power',
   'head-up-display','rearview-mirror','safety-seat','scooter','suitcase',
@@ -59,8 +59,8 @@ const unavailableApplianceCategories=new Set([
 
 // Model types used in these four groups also identify devices whose account has no usable Spec.
 const unavailableGroupModelTypes=new Set([
-  'abwheel','ajh','analyzer','bleshoes','bp','bpm','bracelet','cup','db','exbike',
-  'foot_bath','jmprope','lunar','magic_touch','massage','ro_skates','thermo','treadmill','walkingpad','watch',
+  'abwheel','analyzer','bleshoes','bp','bpm','bracelet','cup','db','exbike',
+  'foot_bath','jmprope','lunar','massage','ro_skates','thermo','treadmill','walkingpad','watch',
   'bike','carairpuri','cardvr','carlight','carseat','enstor','evc','hud','rv_mirror','scooter',
   'chair','desk','laptop','printer','sxb',
   'etool','fitting','intercom','ir','pump',
@@ -69,6 +69,12 @@ const unavailableGroupModelTypes=new Set([
 export function unavailableApplianceDetail(category:string|undefined,model:string):boolean {
   return unavailableApplianceCategories.has(category??'')||
     unavailableGroupModelTypes.has(model.split('.')[1])||personalOtherModels.has(model);
+}
+
+/** 蓝牙直连设备（did 形如 blt.3.xxx）没有云端 Spec，PC 端也没有 BLE 能力：
+ * 请求面板注定失败，直接给设备信息页，省掉一次等待和一条错误提示。 */
+export function bluetoothOnlyDetail(device:Device):boolean {
+  return !device.specType&&(device.did.startsWith('blt.')||/^bluetooth\./.test(device.model));
 }
 
 export function simpleLivingDetail(category:string|undefined):category is 'mosquito-dispeller'|'mirror'|'electric-blanket'|'sofa' {
@@ -90,6 +96,8 @@ const applianceReadingCategories=new Set([
   'toothbrush','shaver','hair-drier','oral-irrigator','beauty-instrument',
   // 生活电器
   'mattress','bed','pillow','window-opener','electronic-valve','motor-controller','roller-shutter',
+  // 健康护理：艾灸器有完整的云端描述（开关/温度/剩余时间），数据面就是这些读数本身。
+  'moxibustion',
 ]);
 
 export function applianceReadingPage(category:string|undefined):boolean {

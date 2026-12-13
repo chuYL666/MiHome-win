@@ -2,9 +2,12 @@ import {afterEach,describe,expect,it,vi} from 'vitest';
 import {routerModel,routerPageEligible,routerPublicSpeed,routerSpeed,RouterState} from './router';
 import type {Device,DeviceContext,DevicePanel,Property,RouterReport} from './types';
 const context:DeviceContext={homeId:'home',generation:1,did:'router-fixture'};
-const report:RouterReport={did:context.did,model:routerModel,fetchedAt:1,network:'ok',connected:true,uploadBps:0,downloadBps:1918,wifi7:true,
+const report:RouterReport={did:context.did,model:routerModel,fetchedAt:1,network:'ok',internet:'ok',connected:true,uploadBps:0,downloadBps:1918,wifi7:true,
  displayName:'Xiaomi路由器BE6500 Pro',hardware:'RD08',romVersion:'1.1.26',redmi:false,support160m:true,meshSupport:true,countryCode:'CN',
- uptimeSec:86400,memoryUsage:.38,memoryTotal:'512 M',cpuLoad:.126,cpuHz:'1.2GHz',cpuCore:4,temperature:57,clientCount:7,nodes:[],warnings:[]};
+ uptimeSec:86400,memoryUsage:.38,memoryTotal:'512 M',cpuLoad:.126,cpuHz:'1.2GHz',cpuCore:4,temperature:57,clientCount:7,clientTotal:9,
+ clients:[{name:'海尔热水器',ip:'192.168.31.161',mac:'34:29:EF:FF:1A:84',online:true,signal:-46,band:'2.4G',connection:null,company:'haier',model:'haier.waterheater.x',icon:'https://cdn.example/x.png'},
+  {name:'iPhone',ip:'192.168.31.194',mac:'CC:3F:36:16:A4:05',online:false,signal:null,band:'5G',connection:null,company:null,model:null,icon:null}],
+ nodes:[],warnings:[]};
 afterEach(()=>{vi.useRealTimers();});
 describe('verified router projection and read lifecycle',()=>{
  it('routes unlisted router models without treating repeaters as routers',()=>{

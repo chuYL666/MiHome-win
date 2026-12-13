@@ -75,15 +75,21 @@ export interface HomeCardEntry {
 export interface HomeCardStatus {did:string;text:string;revision?:number;readStartedAt?:number;fields?:HomeCardStatusField[]}
 export interface HomeCardStatusField {id:string;value:Json|null;text:string;writable:boolean;visible:boolean;live:boolean;liveAt?:number;format:{kind:'boolean'|'enum'|'number'|'position'|'raw';label:string;options:{value:Json;text:string}[];unit:string;precision:number|null;min:number|null;max:number|null;integral:boolean;percentage:boolean};gates:{enable:{field:string;value:Json|null}[]|null;disable:{field:string;value:Json|null}[]|null;unknown:boolean}[]}
 export interface RouterNode {name:string|null;hardware:string|null;romVersion:string|null;online:boolean|null;redmi:boolean|null;mesh:boolean|null}
+/** 路由器自己上报的联网终端。`online` 区分当前连接与历史终端：
+ * 数组里混着离线设备，所以在线数要用 clientCount，不能数数组长度。 */
+export interface RouterClient {name:string|null;ip:string|null;mac:string|null;online:boolean;signal:number|null;band:string|null;connection:string|null;company:string|null;model:string|null;icon:string|null}
 export interface RouterReport {
-  did:string;model:string;fetchedAt:number;network:'ok'|'unknown';
+  did:string;model:string;fetchedAt:number;  network:'ok'|'unknown';
+  /** 归一化后的外网状态。`ok` 已连接、`down` 确认断网、`unknown` 信息不足。
+   *  不能直接看 connected：二级路由/中继模式下它恒为 0，但链路其实是通的。 */
+  internet:'ok'|'down'|'unknown';
   connected:boolean|null;
   uploadBps:number|null;downloadBps:number|null;wifi7:boolean|null;
   displayName:string|null;hardware:string|null;romVersion:string|null;
   redmi:boolean|null;support160m:boolean|null;meshSupport:boolean|null;countryCode:string|null;
   uptimeSec:number|null;memoryUsage:number|null;memoryTotal:string|null;
   cpuLoad:number|null;cpuHz:string|null;cpuCore:number|null;temperature:number|null;
-  clientCount:number|null;nodes:RouterNode[];warnings:string[];
+  clientCount:number|null;clientTotal:number|null;clients:RouterClient[];nodes:RouterNode[];warnings:string[];
 }
 export interface RouterRates {did:string;fetchedAt:number;uploadBps:number|null;downloadBps:number|null}
 export interface HomeCardReport {homeId:string;generation:number;cards:HomeCardEntry[];statuses?:HomeCardStatus[];presentations?:HomeCardPresentation[]}

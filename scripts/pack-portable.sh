@@ -17,6 +17,18 @@ EXE="$ROOT/src-tauri/target/x86_64-pc-windows-gnu/release/mijia-desktop.exe"
 [ -f "$EXE" ] || { echo "缺少构建产物：$EXE（先跑 tauri build）" >&2; exit 1; }
 [ -d "$PKG" ] || { echo "缺少便携包目录：$PKG" >&2; exit 1; }
 
+# 用 `cargo build --release` 直接编译时不会带上 tauri/custom-protocol，
+# 产物里没有内嵌前端，跑起来只会去连 devUrl（localhost:1420）然后白屏报
+# 「无法访问此页面」。这里用 dist 里带哈希的入口文件名做自检：内嵌资源表
+# 一定含有这些文件名，方舟包一定会缺。
+ENTRY="$(basename "$(ls "$ROOT"/dist/assets/main-*.js | head -1)")"
+[ -n "$ENTRY" ] || { echo "缺少前端产物：$ROOT/dist（先跑 npm run build）" >&2; exit 1; }
+grep -aq "$ENTRY" "$EXE" || {
+  echo "构建产物没有内嵌前端（缺 tauri/custom-protocol），打包会得到一个打不开的包。" >&2
+  echo "请改用：cargo build --release --bin mijia-desktop --features tauri/custom-protocol" >&2
+  exit 1
+}
+
 cp "$EXE" "$PKG/mijia-desktop.exe"
 rm -f "$ZIP"
 

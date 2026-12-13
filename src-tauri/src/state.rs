@@ -4172,6 +4172,8 @@ mod tests {
             selected: Some("a".into()),
             homes: vec![],
             devices: vec![],
+            shared_devices: vec![],
+            shared_homes: vec![],
             panels: HashMap::new(),
             panel_updated_at: HashMap::new(),
             state_revision: 0,

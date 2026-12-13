@@ -61,14 +61,61 @@ pub(crate) fn card_power<'a>(
     }
     let property = meter_property(panel, "electric-power")
         .filter(|p| p.unit.as_deref() == Some("watt"))?;
-    // Same model table as the statistics page; see `outletPowerDivisor` in
-    // src/energy.ts. chuangmi.plug.212a01 labels 0.01 W, cp1m reports 0.1 W.
-    let divisor = match device.model.as_str() {
+    Some((property, power_divisor(&device.model)))
+}
+/// 各型号功率读数的单位修正：APK 的插件按型号覆盖声明单位，所以这张表
+/// 优先于 `unit`。见 `src/energy.ts` 里的 `outletPowerDivisor`。
+/// chuangmi.plug.212a01 标的是 0.01 W，cp1m 报的是 0.1 W。
+pub(crate) fn power_divisor(model: &str) -> f64 {
+    match model {
         "cuco.plug.cp1m" | "cuco.plug.cp1md" | "cuco.plug.cp2" | "cuco.plug.cp2d" => 10.0,
         "zimi.plug.zncz01" | "chuangmi.plug.212a01" => 100.0,
         _ => 1.0,
-    };
-    Some((property, divisor))
+    }
+}
+/// 看板「当前功率」优先取标准计量服务里的 `electric-power`（插座、空调伴侣
+/// 都在这条路径上），拿不到再退回整张功能集里唯一的瓦特属性。
+/// cuco.plug.v3 这类面板上会同时出现两个瓦特字段，只按「唯一瓦特属性」找
+/// 会直接放弃，所以标准服务必须排在最前面。
+pub(crate) fn live_power_property(panel: &DevicePanel) -> Option<&crate::models::Property> {
+    meter_property(panel, "electric-power").or_else(|| any_power_property(panel))
+}
+/// 看板「当前功率」用：任何设备上唯一一个以 `watt` 为单位的可读数值属性。
+/// 不限定插座类别——洗衣机、净水器也有自己的功率属性；但整个功能集里出现
+/// 两个以上瓦特属性就不猜，宁可这张卡退回用电量。
+pub(crate) fn any_power_property(panel: &DevicePanel) -> Option<&crate::models::Property> {
+    if panel.unsupported_reason.is_some() {
+        return None;
+    }
+    let mut found: Option<&crate::models::Property> = None;
+    for service in &panel.services {
+        for property in &service.properties {
+            if property.unit.as_deref() != Some("watt")
+                || property.unsupported_reason.is_some()
+                || !property.access.iter().any(|a| a == "read")
+                || !matches!(
+                    property.format.as_str(),
+                    "uint8"
+                        | "uint16"
+                        | "uint32"
+                        | "uint64"
+                        | "int8"
+                        | "int16"
+                        | "int32"
+                        | "int64"
+                        | "float"
+                        | "double"
+                )
+            {
+                continue;
+            }
+            if found.is_some() {
+                return None;
+            }
+            found = Some(property);
+        }
+    }
+    found
 }
 fn scale(device: &Device, panel: &DevicePanel) -> Option<f64> {
     if device.model == "lumi.acpartner.mcn02" {

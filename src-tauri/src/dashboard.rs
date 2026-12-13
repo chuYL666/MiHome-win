@@ -70,6 +70,7 @@ pub struct Sample {
 }
 
 /// 单台设备的用电量（kWh）。`today`/`yesterday` 取当天/前一天的日统计。
+/// `power` 是这台设备此刻的功率（W），拿不到就不填。
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EnergyUsage {
@@ -79,6 +80,7 @@ pub struct EnergyUsage {
     pub today: Option<f64>,
     pub yesterday: Option<f64>,
     pub month: Option<f64>,
+    pub power: Option<f64>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -102,6 +104,8 @@ pub struct History {
     /// 全屋合计（今日 / 近 30 天），单位 kWh。
     pub energy_today: Option<f64>,
     pub energy_month: Option<f64>,
+    /// 全屋此刻的实时功率合计（W），只有设备上报过功率才有。
+    pub energy_power: Option<f64>,
     /// 近 14 天的全屋日用电量，用来画柱状趋势。
     pub energy_days: Vec<Sample>,
     pub energy: Vec<EnergyUsage>,
@@ -275,6 +279,20 @@ fn samples(rows: &[Value]) -> Vec<Sample> {
     out
 }
 
+/// 把长区间切成若干段：云端单次最多回 1000 行，7 天一次拉会被截断，
+/// 切段后每段都够放下，合并时再按时戳去重。
+fn segments(start: u64, end: u64) -> Vec<(u64, u64)> {
+    const SPAN: u64 = 3 * 86400;
+    let mut out = Vec::new();
+    let mut from = start;
+    while from < end {
+        let to = (from + SPAN).min(end);
+        out.push((from, to));
+        from = to;
+    }
+    out
+}
+
 /// 按属性键读历史；蓝牙 mesh 子设备的日志可能挂在网关 did 下，两种都试。
 async fn read(
     cloud: &Cloud,
@@ -289,14 +307,19 @@ async fn read(
         dids.push(device.control_did());
     }
     for did in dids {
-        let Ok(rows) = cloud
-            .history_page_for(did, &device.model, owner, key, start, end, 1000)
-            .await
-        else {
-            continue;
-        };
-        let points = samples(&rows);
+        let mut points: Vec<Sample> = Vec::new();
+        for (from, to) in segments(start, end) {
+            let Ok(rows) = cloud
+                .history_page_for(did, &device.model, owner, key, from, to, 1000)
+                .await
+            else {
+                continue;
+            };
+            points.extend(samples(&rows));
+        }
         if !points.is_empty() {
+            points.sort_by_key(|sample| sample.at);
+            points.dedup_by_key(|sample| sample.at);
             return points;
         }
     }
@@ -456,6 +479,13 @@ async fn panel_for(
     };
     cache.insert(device.did.clone(), panel.clone());
     panel
+}
+
+/// 读一台设备此刻的功率（W）。单位按型号修正表换算，读不到就返回 `None`。
+async fn live_power(cloud: &Cloud, device: &Device, panel: &DevicePanel) -> Option<f64> {
+    let property = crate::energy::live_power_property(panel)?;
+    let sample = current(cloud, panel, property).await?;
+    (sample.value >= 0.0).then(|| round1(sample.value / crate::energy::power_divisor(&device.model)))
 }
 
 /// 历史为空时补一次当前读数，至少让卡片显示实时值而不是「--」。
@@ -692,6 +722,8 @@ pub async fn load(
         let today = pick(today_start, end);
         let yesterday = pick(yesterday_start, today_start);
         let month = round3(rows.iter().map(|(_, value)| *value).sum());
+        // 电量是云端按天汇总的，卡面上的「当前功率」得单独读一次实时属性。
+        let power = live_power(cloud, device, &panel).await;
         for (at, value) in &rows {
             *day_totals.entry(*at).or_default() += *value;
         }
@@ -702,6 +734,7 @@ pub async fn load(
             today,
             yesterday,
             month: Some(month),
+            power,
         });
     }
     history
@@ -712,6 +745,8 @@ pub async fn load(
     };
     history.energy_today = total(history.energy.iter().filter_map(|entry| entry.today).collect());
     history.energy_month = total(history.energy.iter().filter_map(|entry| entry.month).collect());
+    history.energy_power =
+        total(history.energy.iter().filter_map(|entry| entry.power).collect());
     let mut days: Vec<Sample> = day_totals
         .into_iter()
         .map(|(at, value)| Sample {

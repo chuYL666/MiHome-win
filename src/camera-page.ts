@@ -508,8 +508,9 @@ private ensureSecondary(lensId?:number,label?:string):void{
  dispose():void{this.resourceResume=undefined;this.backgrounded=false;this.monitorPreviewPaused=false;++this.monitorPreviewVersion;this.leaveLensFullscreen();this.activatePower(false);this.stop();if(this.qualityHost)this.qualityHost.append(this.qualityPanel);this.secondary?.dispose();this.secondary?.viewport.remove();this.secondary=undefined;this.secondaryTools=undefined;this.qualityReturn=undefined;++this.auxiliaryVersion;this.auxiliaryBusy=false;this.care.clear();this.careStrip.clear();this.context=undefined;this.featureLoad=undefined;this.autoAttempted=false;window.removeEventListener('blur',this.blur);document.removeEventListener('fullscreenchange',this.fullscreenChanged);this.mounted=false;}
  private fail(message:string,kind?:string):void{
   this.cleanup();
-  // 老 TUTK 等未接入的实时协议：重试无用，明确说明并引导到云端录像入口。
-  if(kind==='videoProtocolUnsupported'){
+  // 老 TUTK 固件：要么协议未接入，要么电脑不在摄像机所在局域网。两种都不该原地重试，
+  // 明确说明原因并引导到云端录像入口。
+  if(kind==='videoProtocolUnsupported'||kind==='videoNeedsLocalNetwork'){
    this.protocolUnsupported=true;
    this.setState('error',message);
    this.retry.hidden=false;this.retry.disabled=false;this.retry.textContent='看云端录像';
