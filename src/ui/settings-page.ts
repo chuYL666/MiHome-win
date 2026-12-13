@@ -36,7 +36,6 @@ export function createSettingsViewState(category:SettingsCategory='application')
 }
 interface SettingsOwner{view:SettingsViewState;category:SettingsCategory;panel:SettingsPanelState}
 const owners=new WeakMap<HTMLElement,SettingsOwner>();
-const STAR_HINT_KEY='mijia.desktop.github-star-hint';
 const STAR_PATH='M12 3.1l2.7 5.5 6 .9-4.4 4.2 1.1 6-5.4-2.9-5.4 2.9 1.1-6L3.3 9.5l6-.9z';
 const GITHUB_PATH='M12 2C6.5 2 2 6.6 2 12.2c0 4.5 2.9 8.3 6.8 9.6.5.1.7-.2.7-.5v-1.7c-2.8.6-3.4-1.4-3.4-1.4-.5-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.6 2.4 1.1 3 .9.1-.7.4-1.1.6-1.4-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.7 1 .8-.2 1.6-.3 2.5-.3s1.7.1 2.5.3c1.9-1.3 2.7-1 2.7-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.3 4.7-4.6 5 .4.3.7.9.7 1.9v2.8c0 .3.2.6.7.5 3.9-1.3 6.8-5.1 6.8-9.6C22 6.6 17.5 2 12 2z';
 function svgShape(path:string,className:string):SVGSVGElement{
@@ -44,16 +43,13 @@ function svgShape(path:string,className:string):SVGSVGElement{
  node.setAttribute('viewBox','0 0 24 24');node.setAttribute('aria-hidden','true');node.setAttribute('class',className);
  shape.setAttribute('d',path);shape.setAttribute('fill','currentColor');node.append(shape);return node;
 }
-function starHintHidden():boolean{try{return localStorage.getItem(STAR_HINT_KEY)==='1';}catch{return false;}}
-/** 设置页最下面那条「去点 Star」：关掉后写本地标记，之后不再打扰。 */
+/** 「关于」页关于卡片下面那条「去点 Star」：常驻显示，不给关，免得哪天又不见了。 */
 function starHint():HTMLElement{
  const bar=element('aside','settings-star');bar.setAttribute('role','note');
  const text=element('p','settings-star-text','如果该软件有帮到你，欢迎到GitHub上点个Star。');
  const go=button('','settings-star-action',()=>{void api.openAppProject('github').catch(()=>{});});
  go.append(svgShape(GITHUB_PATH,'settings-star-github'),element('span','','去点 Star'));
- const close=button('','settings-star-close',()=>{try{localStorage.setItem(STAR_HINT_KEY,'1');}catch{/* 隐私模式下只是关不掉下次 */}bar.remove();});
- close.append(icon('close'));close.setAttribute('aria-label','不再显示这条提示');close.title='不再显示';
- bar.append(svgShape(STAR_PATH,'settings-star-mark'),text,go,close);return bar;
+ bar.append(svgShape(STAR_PATH,'settings-star-mark'),text,go);return bar;
 }
 function rememberSettingsFocus(page:HTMLElement,owner:SettingsOwner):void{
  const active=document.activeElement;if(!(active instanceof HTMLElement)||!page.contains(active)||!active.dataset.focusKey)return;
@@ -110,7 +106,6 @@ export function settingsPage(props:SettingsProps):HTMLElement{
  });
  scroll.id=`settings-panel-${category}`;scroll.dataset.settingsCategory=category;scroll.setAttribute('role','tabpanel');scroll.setAttribute('aria-labelledby',`settings-nav-${category}`);scroll.tabIndex=-1;
  page.append(element('div','settings-layout',sidebar,scroll));
- if(!starHintHidden())page.append(starHint());
  scroll.addEventListener('scroll',()=>{if(page.isConnected)panelView.scrollTop=scroll.scrollTop;},{passive:true});
  sidebar.addEventListener('scroll',()=>{if(page.isConnected)view.sidebarScrollTop=sidebar.scrollTop;},{passive:true});
  page.addEventListener('focusin',()=>rememberSettingsFocus(page,owner));
@@ -126,7 +121,7 @@ export function settingsPage(props:SettingsProps):HTMLElement{
  };
  const mediaControls=()=>settingsGroup('截图与录制',mediaStorageSettings());
  if(props.error&&(category==='monitor'||category==='display')){const retry=button('重试','button button-small button-secondary',props.retry);retry.dataset.focusKey='settings-preferences-retry';const error=element('div','settings-error',element('span','',props.error.message),retry);error.setAttribute('role','alert');content.append(error);}
- if(category==='application'||category==='mcp'||category==='about'){section(category,category==='application'?'应用与启动':category==='about'?'关于':'MCP',props.application?.card(category,panelView)??element('p','settings-empty','设置暂不可用'));return page;}
+ if(category==='application'||category==='mcp'||category==='about'){section(category,category==='application'?'应用与启动':category==='about'?'关于':'MCP',props.application?.card(category,panelView)??element('p','settings-empty','设置暂不可用'));if(category==='about')content.append(starHint());return page;}
  const preferences=props.preferences;
  if(!preferences){const content=element('div','settings-groups',element('div','settings-card',props.loading?deviceWait(undefined,'设置'):element('p','settings-empty','设置暂不可用')));if(category==='monitor')content.append(mediaControls());section(category,categories.find(item=>item.id===category)!.title,content);if(category==='display')desktopSection();return page;}
  page.setAttribute('aria-busy',String(props.pending));

@@ -41,13 +41,11 @@
 .settings-monitor-scope.checked{background:rgba(0,190,145,.1);color:var(--green,#00b98a);border-color:currentColor}
 
 /* 设置页底部那条 Star 提示：一整条细横栏，关掉后不再出现。 */
-.settings-page .settings-star{display:flex;align-items:center;gap:10px;flex:none;min-height:46px;padding:8px 16px;border-top:1px solid var(--settings-border);background:var(--settings-sidebar-bg);color:var(--settings-text);font-size:13px;line-height:20px}
+.settings-page .settings-star{display:flex;align-items:center;gap:10px;margin:12px 0 0;padding:12px 14px;border:1px solid var(--settings-border);border-radius:14px;background:var(--settings-card-bg);color:var(--settings-text);font-size:13px;line-height:20px}
 .settings-page .settings-star-mark{width:18px;height:18px;flex:none;color:#f2b01e}
 .settings-page .settings-star-text{min-width:0;margin:0;flex:1;color:var(--settings-nav-text);overflow-wrap:anywhere}
 .settings-page .settings-star-action{display:inline-flex;align-items:center;gap:6px;flex:none;min-height:30px;padding:4px 12px;border:1px solid var(--settings-border);border-radius:999px;background:var(--settings-card-bg);color:var(--settings-text);font:inherit;font-size:13px;line-height:18px;cursor:pointer}
 .settings-page .settings-star-action:hover{background:var(--surface-hover);border-color:currentColor}
-.settings-page .settings-star-action:focus-visible,.settings-page .settings-star-close:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
-.settings-page .settings-star-github,.settings-page .settings-star-close .icon{width:16px;height:16px;flex:none}
-.settings-page .settings-star-close{display:inline-flex;align-items:center;justify-content:center;flex:none;width:28px;height:28px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--settings-muted);cursor:pointer}
-.settings-page .settings-star-close:hover{background:var(--surface-hover);color:var(--settings-text)}
+.settings-page .settings-star-action:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
+.settings-page .settings-star-github{width:16px;height:16px;flex:none}
 @media(max-width:720px){.settings-page .settings-star{padding-inline:10px;gap:8px;font-size:12px}.settings-page .settings-star-text{font-size:12px}}

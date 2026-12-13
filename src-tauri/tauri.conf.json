@@ -69,7 +69,8 @@
         "displayLanguageSelector": true,
         "installerIcon": "icons/mijia.ico",
         "uninstallerIcon": "icons/mijia.ico",
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "installerHooks": "nsis/hooks.nsh"
       }
     },
     "icon": [

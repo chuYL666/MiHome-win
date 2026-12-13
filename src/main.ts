@@ -1095,7 +1095,7 @@ export class App {
     this.homeRefreshTimer = setTimeout(() => {
       if (this.editing() || this.homeBusy || this.context || this.settingsOpen) this.scheduleHomeRefresh();
       else void this.refreshDevices(true);
-    }, 30_000);
+    }, 10_000);
   }
   private stateTimer?:ReturnType<typeof setTimeout>;
   private stateDelay=10_000;
@@ -1169,7 +1169,9 @@ export class App {
     }
     this.publishFrontendIdle();
     if(this.backgroundPaused()){clearTimeout(this.homeRefreshTimer);clearTimeout(this.panelRefreshTimer);clearTimeout(this.stateTimer);this.stateTimer=undefined;}
-    else{this.scheduleVisibleState(resumed?0:undefined);this.scheduleHomeRefresh();this.schedulePanelRefresh(resumed);}
+    else{this.scheduleVisibleState(resumed?0:undefined);this.scheduleHomeRefresh();this.schedulePanelRefresh(resumed);
+      // 从后台切回来立刻对一次设备列表：不然要等到下一个 10 秒才看到谁掉线了。
+      if(resumed)void this.refreshDevices(true);}
   }
 
   private observingSterilization():boolean {
@@ -1739,9 +1741,9 @@ export class App {
     if(this.dashboardTimer)clearInterval(this.dashboardTimer);
     if(this.dashboardHistoryTimer)clearInterval(this.dashboardHistoryTimer);
     this.sampleDashboard();
-    this.dashboardTimer=setInterval(()=>this.sampleDashboard(),30_000);
+    this.dashboardTimer=setInterval(()=>this.sampleDashboard(),15_000);
     // 用电量是云端按天汇总的，隔 5 分钟重新取一次：自动接入的温湿度计也在这个周期里刷新。
-    this.dashboardHistoryTimer=setInterval(()=>{void this.loadDashboardHistory(true);},5*60*1000);
+    this.dashboardHistoryTimer=setInterval(()=>{void this.loadDashboardHistory(true);},2*60*1000);
     // 进首页就自己拉一次，不让用户先点「立即刷新」才看到用电/用水图表。
     void this.loadDashboardHistory(true);
   }

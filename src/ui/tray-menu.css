@@ -10,7 +10,6 @@
   --tray-hover: rgba(15, 23, 42, .06);
   --tray-rule: rgba(15, 23, 42, .08);
   --tray-danger: #d93a3f;
-  --tray-shadow: 0 12px 32px rgba(15, 23, 42, .18), 0 2px 6px rgba(15, 23, 42, .10);
   color-scheme: light;
 }
 
@@ -23,7 +22,6 @@
     --tray-hover: rgba(255, 255, 255, .08);
     --tray-rule: rgba(255, 255, 255, .10);
     --tray-danger: #ff6b6f;
-    --tray-shadow: 0 14px 34px rgba(0, 0, 0, .45), 0 2px 8px rgba(0, 0, 0, .35);
     color-scheme: dark;
   }
 }
@@ -52,7 +50,6 @@ html, body { background: transparent; }
   border: 1px solid var(--tray-border);
   border-radius: 14px;
   background: var(--tray-surface);
-  box-shadow: var(--tray-shadow);
   overflow: hidden;
   transform-origin: calc(100% - 18px) 100%;
   animation: tray-bubble-in 140ms cubic-bezier(.2, .8, .2, 1);
