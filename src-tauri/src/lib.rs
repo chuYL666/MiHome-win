@@ -76,6 +76,7 @@ pub mod purifier_options;
 pub mod router;
 mod scale;
 pub mod speaker;
+pub mod speaker_meta;
 pub mod spec;
 pub mod state;
 pub mod switch_mode;

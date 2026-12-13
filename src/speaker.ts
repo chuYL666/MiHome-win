@@ -5,7 +5,7 @@ import {ReportOperations} from './report-operations';
 import {detailProperty,detailPropertyAt,detailServices} from './appliance-details';
 import {capabilityCategory,readOnlyCategory,validChoices,validRange} from './device-capabilities';
 export interface SpeakerPlayer {
- did:string;model:string;fetchedAt:number;status:0|1|2|null;hasSong:boolean;
+ did:string;model:string;fetchedAt:number;status:0|1|2|null;hasSong:boolean;audioId?:string|null;
  title:string|null;artist:string|null;cover:string|null;
  position:number|null;duration:number|null;volume:number|null;
 }

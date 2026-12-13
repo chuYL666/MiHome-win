@@ -51,6 +51,8 @@ pub struct Player {
     pub fetched_at: u64,
     pub status: Option<u8>,
     pub has_song: bool,
+    /// 设备上报的曲目 id：在线音乐只给这个，歌名要拿它去内容接口换。
+    pub audio_id: Option<String>,
     pub title: Option<String>,
     pub artist: Option<String>,
     pub cover: Option<String>,
@@ -93,15 +95,49 @@ const ARTIST_KEYS: &[&str] = &[
     "singer_name",
     "singerName",
 ];
-const COVER_KEYS: &[&str] = &["cover", "cover_url", "coverUrl", "img", "image", "album_pic"];
-/// 曲目字段可能出现在 detail 本身，也可能在更内层的几个容器里。
+const COVER_KEYS: &[&str] = &[
+    "cover",
+    "cover_url",
+    "coverUrl",
+    "img",
+    "image",
+    "album_pic",
+    "albumPic",
+];
+/// 曲目字段可能出现在 detail 本身，也可能在更内层的几个容器里，甚至包在
+/// `musics` 列表里（player_get_context 的播放队列）。这里只展开对象和队列里
+/// 的前几项，避免把整张歌单当成候选。
+fn track_candidates(detail: &Value, out: &mut Vec<Value>, depth: usize) {
+    if depth > 3 || !detail.is_object() {
+        return;
+    }
+    out.push(detail.clone());
+    for key in ["play_song_detail", "media", "song", "song_detail", "detail", "music"] {
+        if let Some(value) = detail.get(key) {
+            let value = decode(value).unwrap_or(Value::Null);
+            if value.is_object() {
+                track_candidates(&value, out, depth + 1);
+            }
+        }
+    }
+    for key in ["musics", "songs", "playlist"] {
+        if let Some(items) = detail.get(key).and_then(Value::as_array) {
+            // 正在播放的那首优先，其余按顺序补位。
+            let playing = items
+                .iter()
+                .position(|item| item["playing"].as_bool() == Some(true));
+            for index in playing.into_iter().chain(0..items.len().min(8)) {
+                let item = decode(&items[index]).unwrap_or(Value::Null);
+                if item.is_object() {
+                    out.push(item);
+                }
+            }
+        }
+    }
+}
 fn track_text(detail: &Value, keys: &[&str]) -> Option<String> {
-    let containers = std::iter::once(detail).chain(
-        ["play_song_detail", "media", "song", "song_detail", "detail"]
-            .iter()
-            .filter_map(|key| detail.get(*key))
-            .filter(|value| value.is_object()),
-    );
+    let mut containers = Vec::new();
+    track_candidates(detail, &mut containers, 0);
     for container in containers {
         for key in keys {
             if let Some(value) = text(&container[*key]) {
@@ -111,6 +147,7 @@ fn track_text(detail: &Value, keys: &[&str]) -> Option<String> {
     }
     None
 }
+/// 各固件的 id 有字符串也有数字（global_id 常见是 u64），比较前统一成文本。
 pub fn parse(device: &Device, value: &Value) -> Result<Player> {
     let envelope = decode(value)?;
     if envelope["code"] != 0 {
@@ -128,23 +165,36 @@ pub fn parse(device: &Device, value: &Value) -> Result<Player> {
         ));
     }
     let info = decode(&envelope["info"])?;
+    // player_get_play_status 把状态放在 info.status，player_get_context 放在
+    // info.device_player_status.player_status；两种信封都认。
+    let block = decode(&info["device_player_status"])
+        .ok()
+        .filter(|value| value.is_object())
+        .unwrap_or_else(|| info.clone());
     // 少数固件把 status 发成字符串（"1"），这里一并接受，只认 0/1/2，
     // 其余取值仍按协议错误处理：未知状态不能当成空闲。
-    let status = match &info["status"] {
-        Value::Number(n) => n.as_u64(),
-        Value::String(s) => s.trim().parse::<u64>().ok(),
-        _ => None,
-    }
-    .filter(|v| *v <= 2)
-    .ok_or_else(AppError::protocol)? as u8;
+    let status = [&block["player_status"], &info["status"]]
+        .into_iter()
+        .find_map(|value| match value {
+            Value::Number(n) => n.as_u64(),
+            Value::String(s) => s.trim().parse::<u64>().ok(),
+            _ => None,
+        })
+        .filter(|v| *v <= 2)
+        .ok_or_else(AppError::protocol)? as u8;
     // 不同固件的曲目字段名不一致，且 detail 有时是再包一层的 JSON 字符串；
     // 这里统一展开，只取真正读到的字段，缺字段仍返回 None。
-    let raw_detail = &info["play_song_detail"];
-    let decoded_detail = decode(raw_detail).unwrap_or(Value::Null);
+    let raw_detail = block
+        .get("play_song_detail")
+        .or_else(|| block.get("player_detail"))
+        .or_else(|| info.get("play_song_detail"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let decoded_detail = decode(&raw_detail).unwrap_or(Value::Null);
     let detail = if decoded_detail.is_object() {
         &decoded_detail
     } else {
-        raw_detail
+        &raw_detail
     };
     let has_song = status != 0
         && (track_text(detail, TITLE_KEYS).is_some()
@@ -162,12 +212,15 @@ pub fn parse(device: &Device, value: &Value) -> Result<Player> {
         fetched_at: epoch_secs(),
         status: Some(status),
         has_song,
+        audio_id: text(&detail["audio_id"]),
         title: has_song.then(|| track_text(detail, TITLE_KEYS)).flatten(),
         artist: has_song.then(|| track_text(detail, ARTIST_KEYS)).flatten(),
         cover: has_song.then_some(cover).flatten(),
         position: nonnegative(&detail["position"]),
         duration: nonnegative(&detail["duration"]),
-        volume: nonnegative(&info["volume"]).filter(|v| *v <= 100.0),
+        volume: nonnegative(&block["player_volume"])
+            .or_else(|| nonnegative(&info["volume"]))
+            .filter(|v| *v <= 100.0),
     })
 }
 pub async fn load(cloud: &Cloud, device: &Device) -> Result<Player> {
@@ -176,21 +229,65 @@ pub async fn load(cloud: &Cloud, device: &Device) -> Result<Player> {
     }
     // Some idle l05c firmware returns only {code:0}. Volume is an independent
     // readable setting; absence of track metadata must not erase that setting.
-    let (player, settings) = tokio::join!(
+    // 曲目和播放状态分属两个 ubus 方法：不少固件的 player_get_play_status
+    // 只回 status/volume，歌名/歌手在 player_get_context 的 device_player_status 里。
+    let (status_call, context_call, settings) = tokio::join!(
         tokio::time::timeout(
             std::time::Duration::from_secs(5),
             cloud.speaker_player_status(device)
         ),
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            cloud.speaker_player_context(device)
+        ),
         cloud.read(vec![json!({"did":device.control_did(),"siid":2,"piid":1})])
     );
-    let player = player
-        .map_err(|_| AppError::new("network", "播放详情读取超时。", true))
-        .and_then(|v| v)
-        .and_then(|v| parse(device, &v));
+    let timed_out = |_| AppError::new("network", "播放详情读取超时。", true);
+    let status_raw = status_call.map_err(timed_out).and_then(|v| v);
+    let context_raw = context_call.map_err(timed_out).and_then(|v| v);
+    let primary = status_raw.clone().and_then(|v| parse(device, &v));
+    let context = context_raw.clone().and_then(|v| parse(device, &v));
     let volume = settings
         .ok()
         .and_then(|rows| volume_readback(device, &rows));
-    merge_volume(device, player, volume)
+    merge_volume(device, merge_tracks(primary, context), volume)
+}
+
+/// 两个端点各给一部分：状态/音量通常来自 player_get_play_status，曲目来自
+/// player_get_context。主端点明确空闲时不拿 context 的旧曲目充数。
+fn merge_tracks(primary: Result<Player>, context: Result<Player>) -> Result<Player> {
+    match (primary, context) {
+        (Ok(mut player), Ok(track)) => {
+            if player.status == Some(0) {
+                return Ok(player);
+            }
+            if player.audio_id.is_none() {
+                player.audio_id = track.audio_id.clone();
+            }
+            if track.has_song {
+                if player.title.is_none() {
+                    player.title = track.title;
+                }
+                if player.artist.is_none() {
+                    player.artist = track.artist;
+                }
+                if player.cover.is_none() {
+                    player.cover = track.cover;
+                }
+                player.has_song = true;
+            }
+            if player.status.is_none() {
+                player.status = track.status;
+            }
+            if player.volume.is_none() {
+                player.volume = track.volume;
+            }
+            Ok(player)
+        }
+        (Ok(player), Err(_)) => Ok(player),
+        (Err(_), Ok(track)) => Ok(track),
+        (Err(error), Err(_)) => Err(error),
+    }
 }
 fn volume_readback(device: &Device, rows: &[Value]) -> Option<f64> {
     rows.iter()
@@ -214,6 +311,7 @@ fn merge_volume(device: &Device, player: Result<Player>, volume: Option<f64>) ->
             fetched_at: epoch_secs(),
             status: None,
             has_song: false,
+            audio_id: None,
             title: None,
             artist: None,
             cover: None,
@@ -343,6 +441,89 @@ mod tests {
         ] {
             assert!(parse(&device(), &raw).is_err())
         }
+    }
+    #[test]
+    fn play_context_queue_supplies_the_current_track() {
+        // 实测 mediaplayer/player_get_context：info 是字符串，曲目在
+        // device_player_status.player_detail.detail.musics 里。
+        let info = json!({"device_player_status":{
+            "player_type":15,"player_domain":"music","player_volume":17,"player_status":1,
+            "player_detail":{"detail":{"offset":0,"musics":[{
+                "title":"比翼双飞","song":"比翼双飞","artist_name":"音阙诗听"
+            }]},"count":20}
+        }});
+        let p = parse(
+            &device(),
+            &json!({"code":0,"info":info.to_string()}),
+        )
+        .unwrap();
+        assert_eq!(p.title.as_deref(), Some("比翼双飞"));
+        assert_eq!(p.artist.as_deref(), Some("音阙诗听"));
+        assert_eq!(p.status, Some(1));
+        assert_eq!(p.volume, Some(17.0));
+        assert!(p.has_song);
+    }
+    #[test]
+    fn playing_marker_in_the_queue_wins_over_the_first_item() {
+        let info = json!({"device_player_status":{
+            "player_status":1,
+            "player_detail":{"detail":{"musics":[
+                {"title":"上一首","artist_name":"甲"},
+                {"title":"正在播放","artist_name":"乙","playing":true}
+            ]}}
+        }});
+        let p = parse(&device(), &json!({"code":0,"info":info})).unwrap();
+        assert_eq!(p.title.as_deref(), Some("正在播放"));
+        assert_eq!(p.artist.as_deref(), Some("乙"));
+    }
+    #[test]
+    fn merge_tracks_fills_the_title_from_context() {
+        let d = device();
+        let primary = parse(&d, &json!({"code":0,"info":{"status":1,"volume":40}})).unwrap();
+        assert!(primary.has_song && primary.title.is_none());
+        let context = parse(
+            &d,
+            &json!({"code":0,"info":{"device_player_status":{
+                "player_status":1,"player_detail":{"detail":{"musics":[{"title":"晴天"}]}}
+            }}}),
+        )
+        .unwrap();
+        let merged = merge_tracks(Ok(primary), Ok(context)).unwrap();
+        assert_eq!(merged.title.as_deref(), Some("晴天"));
+        assert_eq!(merged.status, Some(1));
+        assert_eq!(merged.volume, Some(40.0));
+        assert!(merged.has_song);
+    }
+    #[test]
+    fn idle_status_never_borrows_a_stale_context_track() {
+        let d = device();
+        let primary = parse(&d, &json!({"code":0,"info":{"status":0}})).unwrap();
+        let context = parse(
+            &d,
+            &json!({"code":0,"info":{"device_player_status":{
+                "player_status":0,"player_detail":{"detail":{"musics":[{"title":"老歌"}]}}
+            }}}),
+        )
+        .unwrap();
+        let merged = merge_tracks(Ok(primary), Ok(context)).unwrap();
+        assert!(merged.title.is_none());
+        assert!(!merged.has_song);
+    }
+    #[test]
+    fn context_alone_can_answer_when_status_fails() {
+        let d = device();
+        let context = parse(
+            &d,
+            &json!({"code":0,"info":{"device_player_status":{
+                "player_status":2,"player_volume":25,
+                "player_detail":{"detail":{"musics":[{"title":"七里香","artist_name":"周杰伦"}]}}
+            }}}),
+        )
+        .unwrap();
+        let merged = merge_tracks(Err(AppError::protocol()), Ok(context)).unwrap();
+        assert_eq!(merged.status, Some(2));
+        assert_eq!(merged.title.as_deref(), Some("七里香"));
+        assert_eq!(merged.volume, Some(25.0));
     }
     #[test]
     fn missing_metadata_preserves_verified_volume_without_inventing_player_status() {

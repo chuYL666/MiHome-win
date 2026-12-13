@@ -37,11 +37,11 @@
 .device-shared-tag { flex:none; display:inline-flex; align-items:center; height:1.5em; padding:0 .5em; border-radius:999px; background:var(--surface-tint,#dbe7f0); color:var(--text-secondary,#3d627a); box-shadow:inset 0 0 0 1px #c2d7e6; font-size:max(.55em,9px); font-weight:600; line-height:1; letter-spacing:.02em; white-space:nowrap; }
 :root[data-theme="dark"] .device-shared-tag { background:#2c4657; color:#a8cadd; box-shadow:inset 0 0 0 1px #3f6a80; }
 .device-room { margin-top: 2px; color:var(--text-secondary,#8c959c); font-size: 12px; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* 音箱正在播放时副标题带一个状态点和语义色；暂停用警示色，其余保持次要色。 */
-.device-card[data-playback="playing"] .device-room,
-.device-card[data-playback="paused"] .device-room { display:flex; align-items:center; gap:5px; }
+/* 音箱正在播放时副标题带一个状态点和语义色；暂停用警示色，其余保持次要色。
+   状态点用行内块而不是 flex：flex 容器里的 text-overflow 不生效，
+   长歌名会硬裁切、末尾没有省略号。 */
 .device-card[data-playback="playing"] .device-room::before,
-.device-card[data-playback="paused"] .device-room::before { content:''; flex:none; width:6px; height:6px; border-radius:50%; background:currentColor; }
+.device-card[data-playback="paused"] .device-room::before { content:''; display:inline-block; width:6px; height:6px; margin-right:5px; border-radius:50%; background:currentColor; vertical-align:middle; }
 .device-card[data-playback="playing"] .device-room { color:var(--status-success,#20845d); }
 .device-card[data-playback="paused"] .device-room { color:var(--status-warning,#987633); }
 .device-card[data-playback="playing"] .device-status .status-dot { background:var(--status-success,#18b69b); }

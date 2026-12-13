@@ -765,6 +765,43 @@ impl Cloud {
         .await
     }
 
+    /// 当前曲目（歌名/歌手/封面）在播放上下文里，和播放状态是两个方法。
+    pub async fn speaker_player_context(&self, device: &Device) -> Result<Value> {
+        if !crate::speaker::supported(device) {
+            return Err(AppError::invalid("此型号尚未接入歌曲信息协议。"));
+        }
+        self.request_method(
+            Method::POST,
+            "/v2/remote/ubus",
+            json!({
+                "did":device.control_did(), "path":"mediaplayer",
+                "method":"player_get_context", "message":{}
+            }),
+            Some(&device.model),
+        )
+        .await
+    }
+
+    /// 通用 ubus 调用，只给本地 probe 示例排查设备真实返回结构用，
+    /// 业务代码一律走上面具名方法，避免随手拼接 path/method。
+    pub async fn ubus_call(
+        &self,
+        device: &Device,
+        path: &str,
+        method: &str,
+        message: Value,
+    ) -> Result<Value> {
+        self.request_method(
+            Method::POST,
+            "/v2/remote/ubus",
+            json!({
+                "did":device.control_did(), "path":path, "method":method, "message":message
+            }),
+            Some(&device.model),
+        )
+        .await
+    }
+
     pub async fn change_speaker(
         &self,
         device: &Device,

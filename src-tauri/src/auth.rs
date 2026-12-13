@@ -499,6 +499,12 @@ impl LoginAttempt {
         let (user_id,_,service_token,_)=Self::sid_from_login(c,pass,"oauth2.0").await?;
         Ok(OAuthCredentials{user_id,service_token})
     }
+    /// 小爱音箱内容服务（mina）的 SID 会话：只用来把设备上报的 audio_id 换成
+    /// 歌名、歌手和歌词，不能用于任何写操作。
+    pub async fn mina_from_login(c:&Credentials,pass:Zeroizing<String>)->Result<OAuthCredentials>{
+        let (user_id,_,service_token,_)=Self::sid_from_login(c,pass,"micoapi").await?;
+        Ok(OAuthCredentials{user_id,service_token})
+    }
     pub async fn mijia_from_login(c:&Credentials,pass:Zeroizing<String>)->Result<Credentials>{
         let (user_id,security,service_token,c_user_id)=Self::sid_from_login(c,pass,"mijia").await?;
         let credentials=Credentials{user_id,security:security.to_string(),service_token,c_user_id,region:c.region.clone(),device_id:c.device_id.clone(),service_id:"mijia".into()};
@@ -511,14 +517,16 @@ impl LoginAttempt {
     }
     async fn sid_from_login(c:&Credentials,pass:Zeroizing<String>,sid:&str)->Result<(String,Zeroizing<String>,String,String)>{
         if c.region!="cn"||c.service_id!="mijia"||!cookie_value(&pass)||pass.is_empty(){return Err(AppError::auth());}
-        if !["mijia","oauth2.0","miothealth"].contains(&sid){return Err(AppError::auth());}
+        if !["mijia","oauth2.0","miothealth","micoapi"].contains(&sid){return Err(AppError::auth());}
         let jar=Arc::new(Jar::default());let base=Url::parse("https://account.xiaomi.com/").unwrap();
         for cookie in [Zeroizing::new(format!("userId={}; Path=/; Secure",c.user_id)),Zeroizing::new(format!("passToken={}; Path=/; Secure",pass.as_str())),Zeroizing::new(format!("deviceId={}; Path=/; Secure",c.device_id))]{jar.add_cookie_str(&cookie,&base);}
         let client=Client::builder().user_agent(crate::cloud_assistant::protocol::USER_AGENT).cookie_provider(jar.clone()).timeout(Duration::from_secs(30)).redirect(reqwest::redirect::Policy::none()).build().map_err(AppError::network)?;
         let response=client.get("https://account.xiaomi.com/pass/serviceLogin").query(&[("sid",sid),("_json","true"),("_locale","zh_CN")]).send().await.map_err(AppError::network)?;
         if response.status().as_u16()==401{return Err(AppError::new("assistantSsoVerificationRequired","请重新验证当前小米账号。",false));}
         if !response.status().is_success(){return Err(AppError::new("assistantAuthorizationNetwork","助手连接暂不可用，请稍后重试。",true));}
-        let data=login_response(response).await?;sso_login_ready(&data)?;
+        let data=login_response(response).await?;
+        if std::env::var("MIJIA_SSO_DEBUG").is_ok(){eprintln!("[sso] sid={sid} code={:?} desc={:?} keys={:?}",data["code"],data["description"],data.as_object().map(|o|o.keys().cloned().collect::<Vec<_>>()));}
+        sso_login_ready(&data)?;
         match_oauth_user(&c.user_id,&id(&data["userId"]))?;
         drop(client);drop(jar);drop(pass);
         let jar=Arc::new(Jar::default());
@@ -536,7 +544,7 @@ impl LoginAttempt {
                 .to_owned(),
         );
         let user_id = id(&data["userId"]);
-        if matches!(self.service_id.as_str(),"mijia"|"oauth2.0"|"miothealth") {
+        if matches!(self.service_id.as_str(),"mijia"|"oauth2.0"|"miothealth"|"micoapi") {
             let nonce = data["nonce"]
                 .as_i64()
                 .or_else(|| data["nonce"].as_str().and_then(|s| s.parse().ok()))

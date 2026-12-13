@@ -9,8 +9,8 @@ use zeroize::{Zeroize, Zeroizing};
 
 type Io<'a, T> = Pin<Box<dyn Future<Output=Result<T>> + Send + 'a>>;
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Sid { Mijia, OAuth, Health }
-impl Sid { fn key(self)-> &'static str { match self {Self::Mijia=>"sid-mijia",Self::OAuth=>"sid-oauth2.0",Self::Health=>"sid-miothealth"} } }
+pub enum Sid { Mijia, OAuth, Health, Mina }
+impl Sid { fn key(self)-> &'static str { match self {Self::Mijia=>"sid-mijia",Self::OAuth=>"sid-oauth2.0",Self::Health=>"sid-miothealth",Self::Mina=>"sid-mina"} } }
 pub enum Session { Mijia(Credentials), OAuth(OAuthCredentials), Health(HealthCredentials) }
 impl Session {
     fn user(&self)->&str { match self {Self::Mijia(c)=>&c.user_id,Self::OAuth(c)=>&c.user_id,Self::Health(c)=>&c.user_id} }
@@ -29,7 +29,7 @@ pub trait Store:Send+Sync {
 pub struct SystemStore;
 impl SystemStore {
     fn entry(scope:&str,kind:&str)->Result<keyring::Entry>{
-        if !["account","sid-mijia","sid-oauth2.0","sid-miothealth","assistant-opt-out"].contains(&kind){return Err(failure())}
+        if !["account","sid-mijia","sid-oauth2.0","sid-miothealth","sid-mina","assistant-opt-out"].contains(&kind){return Err(failure())}
         keyring::Entry::new(&format!("io.mijiadesktop.client.sso.{kind}.v1"),scope).map_err(|_|failure())
     }
 }
@@ -51,7 +51,7 @@ pub trait Wire:Send+Sync {
 struct Http;
 impl Wire for Http {
     fn exchange<'a>(&'a self,c:&'a Credentials,pass:Zeroizing<String>,sid:Sid,cancel:CancellationToken)->Io<'a,Session>{Box::pin(async move {
-        tokio::select!{_=cancel.cancelled()=>Err(AppError::stale()),result=async{match sid {Sid::Mijia=>LoginAttempt::mijia_from_login(c,pass).await.map(Session::Mijia),Sid::OAuth=>LoginAttempt::oauth_from_login(c,pass).await.map(Session::OAuth),Sid::Health=>LoginAttempt::health_from_login(c,pass).await.map(Session::Health)}}=>result}
+        tokio::select!{_=cancel.cancelled()=>Err(AppError::stale()),result=async{match sid {Sid::Mijia=>LoginAttempt::mijia_from_login(c,pass).await.map(Session::Mijia),Sid::OAuth=>LoginAttempt::oauth_from_login(c,pass).await.map(Session::OAuth),Sid::Health=>LoginAttempt::health_from_login(c,pass).await.map(Session::Health),Sid::Mina=>LoginAttempt::mina_from_login(c,pass).await.map(Session::OAuth)}}=>result}
     })}
 }
 struct Offline;
@@ -85,7 +85,7 @@ impl AccountSso {
         let binding=Binding{scope,user:c.user_id.clone(),epoch,generation,cancel:CancellationToken::new()};*current=Some(binding.clone());Ok(binding)
     }
     fn check(current:&Option<Binding>,binding:&Binding)->Result<()> {if !binding.cancel.is_cancelled()&&current.as_ref().is_some_and(|v|v.scope==binding.scope&&v.generation==binding.generation&&!v.cancel.is_cancelled()) {Ok(())}else{Err(AppError::stale())}}
-    fn erase(&self,scope:&str)->Result<()> {for kind in ["account","sid-mijia","sid-oauth2.0","sid-miothealth","assistant-opt-out"]{self.store.delete(scope,kind)?;}Ok(())}
+    fn erase(&self,scope:&str)->Result<()> {for kind in ["account","sid-mijia","sid-oauth2.0","sid-miothealth","sid-mina","assistant-opt-out"]{self.store.delete(scope,kind)?;}Ok(())}
     pub async fn remember_login(&self,c:&Credentials,epoch:u64,pass:Option<Zeroizing<String>>)->Result<()> {
         c.validate()?;self.bind(c,epoch).await?;
         // An explicit new login invalidates older SSO exchanges, including a
@@ -95,7 +95,7 @@ impl AccountSso {
         let current=self.current.lock().await;Self::check(&current,&binding)?;
         if let Some(pass)=pass {if !secret(&pass){return Err(required())}let base=AccountSecret{user:c.user_id.clone(),region:c.region.clone(),pass:pass.to_string()};let raw=Zeroizing::new(serde_json::to_string(&base).map_err(|_|failure())?);self.store.write(&binding.scope,"account",&raw)?;}
         let raw=Zeroizing::new(serde_json::to_string(c).map_err(|_|failure())?);self.store.write(&binding.scope,Sid::Mijia.key(),&raw)?;
-        self.store.delete(&binding.scope,"assistant-opt-out")?;self.store.delete(&binding.scope,Sid::OAuth.key())?;self.store.delete(&binding.scope,Sid::Health.key())?;Ok(())
+        self.store.delete(&binding.scope,"assistant-opt-out")?;self.store.delete(&binding.scope,Sid::OAuth.key())?;self.store.delete(&binding.scope,Sid::Health.key())?;self.store.delete(&binding.scope,Sid::Mina.key())?;Ok(())
     }
     pub async fn remember_oauth(&self,c:&Credentials,epoch:u64,oauth:&OAuthCredentials)->Result<()> {
         if oauth.user_id!=c.user_id||!secret(&oauth.service_token){return Err(AppError::new("assistantAccountMismatch","助手授权账号与当前登录不一致。",false))}
@@ -119,7 +119,7 @@ impl AccountSso {
         {let current=self.current.lock().await;Self::check(&current,&binding)?;if sid==Sid::OAuth&&self.store.read(&binding.scope,"assistant-opt-out")?.is_some(){return Err(required())}}
         let cached=self.store.read(&binding.scope,sid.key())?;
         if !force || *self.revisions.lock().unwrap().get(&key).unwrap_or(&0)!=before {if let Some(raw)=cached {
-            let session=match sid {Sid::Mijia=>{let v:Credentials=serde_json::from_str(&raw).map_err(|_|failure())?;v.validate()?;Session::Mijia(v)},Sid::OAuth=>{let v:OAuthCredentials=serde_json::from_str(&raw).map_err(|_|failure())?;if !secret(&v.service_token){return Err(required())}Session::OAuth(v)},Sid::Health=>{let v:HealthCredentials=serde_json::from_str(&raw).map_err(|_|failure())?;if !v.valid(){return Err(required())}Session::Health(v)}};
+            let session=match sid {Sid::Mijia=>{let v:Credentials=serde_json::from_str(&raw).map_err(|_|failure())?;v.validate()?;Session::Mijia(v)},Sid::OAuth|Sid::Mina=>{let v:OAuthCredentials=serde_json::from_str(&raw).map_err(|_|failure())?;if !secret(&v.service_token){return Err(required())}Session::OAuth(v)},Sid::Health=>{let v:HealthCredentials=serde_json::from_str(&raw).map_err(|_|failure())?;if !v.valid(){return Err(required())}Session::Health(v)}};
             if session.user()!=binding.user{return Err(required())}return Ok(session);
         }}
         let raw=self.store.read(&binding.scope,"account")?.ok_or_else(account_verification)?;
@@ -134,6 +134,7 @@ impl AccountSso {
     }
     pub async fn oauth(&self,c:&Credentials,epoch:u64,force:bool)->Result<OAuthCredentials>{match self.session(c,epoch,Sid::OAuth,force).await? {Session::OAuth(v)=>Ok(v),_=>Err(required())}}
     pub async fn mijia(&self,c:&Credentials,epoch:u64,force:bool)->Result<Credentials>{match self.session(c,epoch,Sid::Mijia,force).await? {Session::Mijia(v)=>Ok(v),_=>Err(required())}}
+    pub async fn mina(&self,c:&Credentials,epoch:u64,force:bool)->Result<OAuthCredentials>{match self.session(c,epoch,Sid::Mina,force).await? {Session::OAuth(v)=>Ok(v),_=>Err(required())}}
     pub async fn health(&self,c:&Credentials,epoch:u64,force:bool)->Result<HealthCredentials>{match self.session(c,epoch,Sid::Health,force).await? {Session::Health(v)=>Ok(v),_=>Err(required())}}
     pub async fn logout(&self)->Result<()> {let mut current=self.current.lock().await;if let Some(old)=current.take(){old.cancel.cancel();self.erase(&old.scope)?;}self.flights.lock().await.clear();Ok(())}
 }

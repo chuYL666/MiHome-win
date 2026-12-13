@@ -50,7 +50,7 @@ import {dailyActionLabel,dailyPanel,desktopActionShortcut} from './daily-scope';
 import { capabilityCategory,resolveDeviceCapabilities,hasCapabilityCategory,validChoices } from './device-capabilities';
 import { renderCategoryPage } from './ui/category-page';
 import {speakerPage} from './ui/speaker-page';
-import {audioBindings,audioDetailEligible,playbackBinding,speakerMetadataSupported,speakerNowPlaying,speakerPlayback,speakerStatusLabel,SpeakerState,type SpeakerPlayer} from './speaker';
+import {audioBindings,audioDetailEligible,playbackBinding,speakerMetadataSupported,speakerPlayback,speakerStatusLabel,SpeakerState,type SpeakerPlayer} from './speaker';
 import {BathHeaterState,bathHeaterModel} from './bath-heater';
 import {bathHeaterPage} from './ui/bath-heater-page';
 import {bathroomBattery,bathroomCategory,bathroomTemperature,type BathroomCommand} from './bathroom';
@@ -1322,10 +1322,10 @@ export class App {
     rooms.append(button('全屋', `room-tab${this.roomId === '*' ? ' active' : ''}`, () => { this.roomId = '*'; this.render(); }));
     for (const room of orderedRooms(this.currentHome()?.rooms ?? [], this.snapshot?.order)) rooms.append(button(room.name, `room-tab${this.roomId === room.id ? ' active' : ''}`, () => { this.roomId = room.id; this.render(); }));
     if (devices.some(device => !device.roomId || !this.currentHome()?.rooms.some(room => room.id === device.roomId))) rooms.append(button('未分配', `room-tab${this.roomId === '?' ? ' active' : ''}`, () => { this.roomId = '?'; this.render(); }));
-    // 共享设备作为独立标签放在房间栏末尾，和房间标签同款样式；右侧角标是共享设备数。
+    // 共享设备作为独立标签放在房间栏末尾，和房间标签同款样式。
     // 点进去只看别人共享过来的设备，全屋视图仍会把它们并进网格一起显示。
     const sharedCount=this.sharedMap().size;
-    if(sharedCount)rooms.append(button(`共享设备 ${sharedCount}`, `room-tab${this.roomId === '@shared' ? ' active' : ''}`, () => { this.roomId = '@shared'; this.render(); }));
+    if(sharedCount)rooms.append(button('共享设备', `room-tab${this.roomId === '@shared' ? ' active' : ''}`, () => { this.roomId = '@shared'; this.render(); }));
     bindScrollStrip(rooms);main.append(rooms);
     const content = element('div', 'home-content');
     content.tabIndex=0;content.setAttribute('aria-label',this.roomId==='@scenes'?'家庭场景':'设备列表');
@@ -2217,9 +2217,11 @@ export class App {
     const playback=this.speakerPlaybackFor(device);
     if(!playback||playback==='unknown')return;
     const room=device.roomName||this.currentHome()?.rooms.find(entry=>entry.id===device.roomId)?.name||'未分配房间';
-    const title=speakerNowPlaying(this.speakerCards.get(device.did)?.player);
-    const state=playback==='playing'?(title?`正在播放 · ${title}`:'正在播放'):playback==='paused'?(title?`已暂停 · ${title}`:'已暂停'):speakerStatusLabel(playback);
-    return `${room} | ${state}`;
+    // 卡片行宽只够一行：有曲目就只放歌名（不带歌手、不带状态词），
+    // 播放/暂停仍靠 data-playback 的小圆点与配色表达；没有曲目才退回状态文案。
+    const player=this.speakerCards.get(device.did)?.player;
+    const title=player?.hasSong?player.title?.trim():undefined;
+    return `${room} | ${title||speakerStatusLabel(playback)}`;
   }
   private patchSpeakerCards():void{
     const devices=this.filteredDevices();

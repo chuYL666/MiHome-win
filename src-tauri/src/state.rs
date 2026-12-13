@@ -1718,14 +1718,56 @@ impl AppState {
                 true,
             ));
         }
-        let report = tokio::time::timeout(
+        let mut report = tokio::time::timeout(
             Duration::from_secs(10),
             crate::speaker::load(&cloud, &device),
         )
         .await
         .map_err(|_| AppError::new("network", "播放状态读取超时。", true))??;
         self.inner.lock().await.check(&home_id, generation)?;
+        // 在线音乐只上报 audio_id，歌名/歌手/封面要用小爱内容接口补；
+        // 补不到就保持原样，播放状态不受影响。
+        self.fill_track_meta(&cloud, &mut report).await;
         Ok(report)
+    }
+    /// 曲目信息补齐：只在「正在播放且没有标题」时触发一次内容接口查询，
+    /// 结果按 audio_id 在后端缓存，首页 20 秒轮询不会重复请求。
+    async fn fill_track_meta(&self, cloud: &std::sync::Arc<Cloud>, player: &mut crate::speaker::Player) {
+        if player.status != Some(1) || player.title.is_some() {
+            return;
+        }
+        let Some(audio_id) = player.audio_id.clone() else {
+            return;
+        };
+        let Ok((_, epoch)) = self.assistant_identity().await else {
+            return;
+        };
+        let session = match self.assistant.saved_mina(&cloud.credentials, epoch).await {
+            Ok(session) => session,
+            Err(error) => {
+                crate::speaker_meta::note_failure(&player.did, &audio_id, &format!("mina {error:?}"));
+                return;
+            }
+        };
+        match crate::speaker_meta::track(&session.service_token, &session.user_id, &audio_id).await {
+            Ok(Some(meta)) => {
+                player.has_song = true;
+                player.title = Some(meta.title);
+                if meta.artist.is_some() {
+                    player.artist = meta.artist;
+                }
+                if meta.cover.is_some() {
+                    player.cover = meta.cover;
+                }
+                if player.duration.is_none() {
+                    player.duration = meta.duration_ms;
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                crate::speaker_meta::note_failure(&player.did, &audio_id, &format!("api {error:?}"));
+            }
+        }
     }
     pub async fn change_speaker(
         &self,

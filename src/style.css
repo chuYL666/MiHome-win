@@ -1464,7 +1464,7 @@ button.detail-power-card:disabled .native-power { opacity:.5; }
 .family-plus .icon,.family-remove-device .icon{width:14px;height:14px}.family-remove-device{display:grid;place-items:center}.family-remove-url .icon{width:20px;height:20px}.family-more .icon{width:24px;height:24px}.family-name-option{display:flex;align-items:center;justify-content:center;gap:5px}.family-name-option>.icon{width:18px;height:18px}.router-speed-arrow{width:14px;height:14px}.ir-up>.icon{transform:rotate(180deg)}.ir-left>.icon{transform:rotate(90deg)}.ir-right>.icon{transform:rotate(-90deg)}
 
 /* Desktop scope: status-only purifier, aligned dispenser rows and full-row hover. */
-.page-purifier.purifier-status-only>.device-page-scroll{display:flex;flex-direction:column;overflow-y:auto;overflow-x:hidden;padding:0}
+.page-purifier.purifier-status-only>.device-page-scroll{display:flex;flex-direction:column;overflow-y:auto;overflow-x:hidden;padding:0 0 22px}
 .purifier-status-only .purifier-hero{flex:1 1 auto;min-height:auto;height:auto;padding-top:34px;display:flex;flex-direction:column;justify-content:flex-start;align-items:center}
 .device-page.device-surfaces.page-dispenser-home .dispenser-mode-card{padding-inline:0;overflow:hidden}
 .page-dispenser-home .dispenser-card-heading{margin-inline:20px}
