@@ -37,6 +37,13 @@ describe('effective camera quality tiers',()=>{
   expect(cameraQualityButtonLabel(c302,'hd')).toBe('高清');
   expect(cameraQualityButtonLabel(series069,'uhd')).toBe('超清');
  });
+ it('names the two-stream camera auto tier as full resolution',()=>{
+  const forModel=(model:string)=>cameraProfiles.media.find(p=>p.models.includes(model))!.qualities.map(q=>({id:q.id,label:q.label,wireValue:q.value}));
+  const ipc019=forModel('chuangmi.camera.ipc019');
+  expect(cameraQualityOptions(ipc019).map(q=>[q.mode,q.label])).toEqual([['sd','流畅'],['auto','全分辨率']]);
+  expect(cameraQualityButtonLabel(ipc019,'auto')).toBe('全分辨率');
+  expect(cameraQualityButtonLabel(ipc019,'sd')).toBe('流畅');
+ });
  it('merges an ultra preset that actually returns the low stream without hiding the real high stream',()=>{
   const sizes={sd:low,hd:high,uhd:low};
   expect(options(sizes).map(q=>[q.id,q.label,q.aliases])).toEqual([['hd','高清',[]],['sd','流畅',['uhd']],['auto','自动',[]]]);

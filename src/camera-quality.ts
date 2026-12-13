@@ -20,7 +20,10 @@ function tiers(qualities:Qualities,sizes:CameraQualitySizes={}){
   }
   manual.reverse();
   const auto=qualities.find(q=>q.id==='auto');
-  return auto?[...manual,{mode:'auto',label:'自动',profile:auto,aliases:[]}]:manual;
+  // 双档型号只有主码流和子码流两路：「自动」就是设备走全分辨率主码流，
+  // 网络不佳时才降到流畅，直接按全分辨率命名，避免和真正的多档自适应混淆。
+  const label=manual.length===1&&manual[0].mode==='sd'?'全分辨率':'自动';
+  return auto?[...manual,{mode:'auto',label,profile:auto,aliases:[]}]:manual;
 }
 function pixels(frame?:CameraDecodedSize):string|undefined{return frame&&Number.isInteger(frame.width)&&Number.isInteger(frame.height)&&frame.width>0&&frame.height>0?`${frame.width}×${frame.height}`:undefined;}
 /** Use model tiers; stable dimensions are only used internally to identify aliases. */
@@ -28,7 +31,8 @@ export function cameraQualityOptions(qualities:Qualities=[],sizes:CameraQualityS
   return tiers(qualities,sizes).map(q=>({mode:q.mode,label:q.label,id:q.profile.id,aliases:q.aliases,available:true}));
 }
 export function cameraQualityButtonLabel(qualities:Qualities=[],id:string,sizes:CameraQualitySizes={}):string{
-  return id==='auto'?'自动':tiers(qualities,sizes).find(q=>q.profile.id===id||q.aliases.includes(id))?.label??'画质';
+  const tier=tiers(qualities,sizes).find(q=>q.profile.id===id||q.aliases.includes(id));
+  return tier?.label??(id==='auto'?'自动':'画质');
 }
 
 const profiles = new Set(['auto', 'sd', 'hd', 'uhd']);
