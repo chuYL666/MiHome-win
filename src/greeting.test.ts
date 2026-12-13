@@ -4,14 +4,18 @@ import {clockText,dateText,greetingWord} from './greeting';
 const at=(hour:number,minute=0,second=0)=>new Date(2026,11,13,hour,minute,second);
 
 it('greets by time of day and flips on the exact boundaries',()=>{
- expect(greetingWord(at(4,59))).toBe('晚上好');
- expect(greetingWord(at(5))).toBe('早上好');
+ expect(greetingWord(at(5,59))).toBe('半夜好');
+ expect(greetingWord(at(6))).toBe('早上好');
  expect(greetingWord(at(10,59))).toBe('早上好');
  expect(greetingWord(at(11))).toBe('中午好');
- expect(greetingWord(at(13,25))).toBe('中午好');
- expect(greetingWord(at(17,59))).toBe('中午好');
+ expect(greetingWord(at(12,59))).toBe('中午好');
+ expect(greetingWord(at(13))).toBe('下午好');
+ expect(greetingWord(at(16,8))).toBe('下午好');
+ expect(greetingWord(at(17,59))).toBe('下午好');
  expect(greetingWord(at(18))).toBe('晚上好');
- expect(greetingWord(at(23,59))).toBe('晚上好');
+ expect(greetingWord(at(22,59))).toBe('晚上好');
+ expect(greetingWord(at(23))).toBe('半夜好');
+ expect(greetingWord(at(4,59))).toBe('半夜好');
 });
 
 it('prints the clock with zero padding down to seconds',()=>{
