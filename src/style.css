@@ -109,6 +109,14 @@ body { overflow: hidden; color:var(--text-primary,#111); }
 .home-topbar { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 80px; margin-bottom:16px; padding:24px 0 0 8px; }
 .home-account { display:flex; align-items:center; gap:10px; max-width:260px; padding:4px; border:0; border-radius:24px; background:transparent; color:var(--on-color,#fff); }
 .home-actions { display:flex; align-items:center; gap:8px; min-width:0; }
+/* 家庭名右侧的问候与时钟：和右上角按钮同一行，靠右对齐，窄窗口里让位给标题。 */
+.home-greeting { margin-left:auto; margin-right:18px; text-align:right; color:var(--on-color,#fff); text-shadow:0 1px 2px #0b223326; }
+.home-greeting-hello { display:flex; align-items:baseline; justify-content:flex-end; gap:.28em; margin:0; font-size:clamp(16px,1.28vw,22px); font-weight:500; line-height:1.25; }
+.home-greeting-welcome { font-weight:700; color:var(--greeting-accent,#f2fffb); letter-spacing:.01em; }
+.home-greeting-clock { display:flex; align-items:center; justify-content:flex-end; gap:.5em; margin:.22em 0 0; font-size:clamp(11px,.86vw,13px); line-height:1.35; color:#ffffffb3; font-variant-numeric:tabular-nums; }
+.home-greeting-sep { opacity:.5; }
+/* 窗口窄到放不下时先收起问候语，家庭名和右上角按钮优先。 */
+@media (width < 1000px) { .home-greeting { display:none; } }
 .home-monitor { display:grid; place-items:center; flex-shrink:0; width:36px; height:36px; padding:0; border:0; border-radius:50%; background:#ffffff26; color:var(--on-color,#fff); }
 .home-monitor:hover,.home-monitor:focus-visible { background:#ffffff3d; }
 .home-monitor.is-open { background:#ffffff52; }

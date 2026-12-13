@@ -496,7 +496,23 @@ export interface DashboardModel{points:DashboardPoint[];devices:Device[];monitor
 
 /** 从首页卡片状态里取设备已格式化的实时功率文案（如「12.3W」），看板清单直接复用。 */
 export function cardPowerText(status:HomeCardStatus|undefined):string|undefined{
- return status?.fields?.find(field=>field.visible&&/\bW\b/i.test(field.format?.unit??'')&&/功率/.test(field.format?.label??'')&&typeof field.text==='string'&&field.text.trim())?.text.trim();
+ const field=powerField(status);
+ return typeof field?.text==='string'?field.text.trim():undefined;
+}
+/** 同一份功率读数换成瓦数：看板「当前功率合计」按瓦做增量，开关动作后要马上改这个数。 */
+export function cardPowerWatts(status:HomeCardStatus|undefined):number|undefined{
+ const text=cardPowerText(status);
+ if(!text)return;
+ const match=/-?\d+(?:\.\d+)?/.exec(text);
+ if(!match)return;
+ const value=Number(match[0]);
+ if(!Number.isFinite(value)||value<0)return;
+ // 少数大功率设备按 kW 报（`\bW\b` 认不出 kW，这里单独放宽）。
+ return /kw|千瓦/i.test(powerField(status)?.format?.unit??'W')?Math.round(value*1000*10)/10:value;
+}
+/** 认「功率」这一路字段，单位 W / kW 都算；电压、电流等不进来。 */
+function powerField(status:HomeCardStatus|undefined){
+ return status?.fields?.find(field=>field.visible&&/w|瓦/i.test(field.format?.unit??'')&&/功率/.test(field.format?.label??'')&&typeof field.text==='string'&&field.text.trim());
 }
 /** 与首页图标卡片、九宫格摄像头共用同一份在线/离线筛选偏好。 */
 export type DashboardStatusFilter=DeviceStatusFilter;

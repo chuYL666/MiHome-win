@@ -1,5 +1,5 @@
 import {beforeEach,expect,it} from 'vitest';
-import {appendPoint,CHART_BUCKET,cardPowerText,chartSamples,clearPoints,collectMetrics,dashboardCardsKey,latestSample,latestValue,loadPoints,mergeHistory,metricSeries,overviewCounts,readDashboardCards,writeDashboardCards} from './dashboard';
+import {appendPoint,CHART_BUCKET,cardPowerText,cardPowerWatts,chartSamples,clearPoints,collectMetrics,dashboardCardsKey,latestSample,latestValue,loadPoints,mergeHistory,metricSeries,overviewCounts,readDashboardCards,writeDashboardCards} from './dashboard';
 import type {Device,HomeCardStatus} from './types';
 
 function stubStorage(){
@@ -38,6 +38,21 @@ it('picks the formatted live watt text for a device sheet row',()=>{
  const other=status([field('电压','V',220)]);other.fields![0].text='220V';
  expect(cardPowerText(other)).toBeUndefined();
  expect(cardPowerText(undefined)).toBeUndefined();
+});
+it('converts the card watt text into the unit the dashboard aggregates in',()=>{
+ // 看板「当前功率合计」按瓦做增量：开关动作后拿到的 12.3W 必须变成 12.3 才能相加减。
+ const plug=status([field('功率','W',12.3)]);plug.fields![0].text='12.3W';
+ expect(cardPowerWatts(plug)).toBe(12.3);
+ const heater=status([field('功率','kW',1.5)]);heater.fields![0].text='1.5kW';
+ expect(cardPowerWatts(heater)).toBe(1500);
+ // 电压、湿度这些不是功率字段，不能混进合计。
+ const voltage=status([field('电压','V',220)]);voltage.fields![0].text='220V';
+ expect(cardPowerWatts(voltage)).toBeUndefined();
+ const blank=status([field('功率','W',0)]);blank.fields![0].text='--W';
+ expect(cardPowerWatts(blank)).toBeUndefined();
+ const negative=status([field('功率','W',-3)]);negative.fields![0].text='-3W';
+ expect(cardPowerWatts(negative)).toBeUndefined();
+ expect(cardPowerWatts(undefined)).toBeUndefined();
 });
 it('accepts cached fields that are not marked live',()=>{
  const metrics=collectMetrics([status([field('相对湿度','',45,{percentage:true,live:false})])]);

@@ -8,7 +8,7 @@
   --ease-feedback: cubic-bezier(.2,.7,.2,1); --ease-enter: cubic-bezier(.2,.8,.2,1);
   --focus-ring: #50c0df;
   --drop-preview-border: #2464d8;
-  --on-color: #fff; --control-thumb: #fff;
+  --on-color: #fff; --control-thumb: #fff; --greeting-accent: #f2fffb;
   --adjustment-accent: #558eff; --adjustment-track: #f4f4f4;
   --continuous-slider-fill: #ffbc39;
   --chart-text: #999; --chart-grid: #ededed; --chart-tip: #fff;
@@ -17,7 +17,7 @@
   --surface: #202427; --text: #edf0f2; --secondary: #adb5bb; --border: #363c40;
   --surface-page: #141719; --surface-card: #202427; --surface-raised: #2a2f33;
   --surface-subtle: #2b3034; --surface-input: #191d20; --surface-hover: #353c41;
-  --surface-disabled: #3a4146; --surface-selected: #214959; --surface-tint: #24323c;
+  --surface-disabled: #3a4146; --surface-selected: #214959; --surface-tint: #24323c; --greeting-accent: #b7f5e4;
   --adjustment-track: var(--surface-disabled);
   --text-primary: #edf0f2; --text-secondary: #adb5bb; --text-muted: #99a3ab;
   --border-subtle: #363c40; --status-error: #ff8c85; --status-error-bg: #3d2627;

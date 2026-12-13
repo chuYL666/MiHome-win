@@ -71,13 +71,14 @@ import './ui/quiet-feedback.css';
 import { api } from './api';
 import { PropertyOperations,type PropertyReply } from './property-operations';
 import {cardActive,cardCaption,cardDisplay,cardReportedIntent} from './home-cards';
-import {appendPoint,cardPowerText,collectMetrics,dashboardSection,loadPoints,mergeHistory,type DashboardEnergy,type DashboardPoint,type DashboardWater} from './dashboard';
+import {appendPoint,cardPowerText,cardPowerWatts,collectMetrics,dashboardSection,loadPoints,mergeHistory,type DashboardEnergy,type DashboardPoint,type DashboardWater} from './dashboard';
 import {RouterState,routerPageEligible,routerRateText} from './router';
 import {routerPage} from './ui/router-page';
 import {updateHomeShortcut} from './ui/home-shortcut';
 import type {HomeCardEntry,HomeCardIntent,HomeCardReport} from './types';
 import { icon, officialIcon, type IconName } from './icons';
 import { orderedRooms, visibleHomeDevices } from './home-order';
+import {clockText,dateText,greetingWord} from './greeting';
 import { cardSizeForRoom, localDevices, mergeVisibleOrder, PreferenceOperations, type PreferenceChange } from './local-preferences';
 import {settingsPage,createSettingsViewState,captureSettingsView,restoreSettingsView} from './ui/settings-page';
 import { washerPage, type WasherView } from './ui/washer-page';
@@ -603,6 +604,9 @@ export class App {
   private dashboardSampledAt=0;
   /** 打开过带功率读数的设备页：返回首页时要立刻重算一次功率合计。 */
   private dashboardPowerSeen=false;
+  /** 开关动作按下的设备：功率要过几秒才报上来，这里追着读几次。 */
+  private powerWatchTimers=new Map<string,ReturnType<typeof setTimeout>[]>();
+  private greetingTimer?:ReturnType<typeof setInterval>;
   private preferencesLoading = false;
   private preferencesError: AppError | undefined;
   private preferences = new PreferenceOperations(change => {
@@ -672,7 +676,7 @@ export class App {
     const applicationRead=isTauri()?this.application.load():undefined;
     window.addEventListener('pagehide',()=>{
       this.disposed=true;this.disposeCardPresentations();this.lifetime.abort();++this.loginEpoch;++this.homeEpoch;
-      for(const timer of [this.loginTimer,this.homeRefreshTimer,this.panelRefreshTimer,this.stateTimer,this.idleHeartbeat,this.startupRetry,this.uiResourcesRefreshTimer,this.updateCheckBoot,this.updateCheckTimer,this.speakerCardTimer,this.routerCardTimer,this.scaleCardTimer,this.dashboardTimer,this.dashboardHistoryTimer,this.dashboardHistoryRetry])clearTimeout(timer);
+      for(const timer of [this.loginTimer,this.homeRefreshTimer,this.panelRefreshTimer,this.stateTimer,this.idleHeartbeat,this.startupRetry,this.uiResourcesRefreshTimer,this.updateCheckBoot,this.updateCheckTimer,this.speakerCardTimer,this.routerCardTimer,this.scaleCardTimer,this.dashboardTimer,this.dashboardHistoryTimer,this.dashboardHistoryRetry,this.greetingTimer])clearTimeout(timer);
       this.clearPanel();this.resetLocalView();this.devicePreviewCache.clear();disposeHistoryCharts();
     },{once:true});
     if(isTauri()){
@@ -713,6 +717,7 @@ export class App {
       this.startSpeakerCardPolling();
       this.startRouterCardPolling();
       this.startScaleCardPolling();
+      this.startGreetingClock();
       this.startDashboardSampling();
       void this.pollSpeakerCards();
       void this.pollRouterCards();
@@ -1058,6 +1063,7 @@ export class App {
       if(epoch!==this.homeEpoch||this.selectedHomeId!==homeId)return;
       this.homeContentLoading = false; this.homeBusy = false; this.render();
       // 启动阶段 snapshot 还没就绪，采样与云端历史当时都会早退；首页一到就补上。
+      this.startGreetingClock();
       this.startDashboardSampling();
       void this.pollSpeakerCards();
       void this.pollRouterCards();
@@ -1296,7 +1302,13 @@ export class App {
     monitorEntry.hidden=!this.session?.loggedIn;
     const actions = element('div', 'home-actions');
     actions.append(monitorEntry,account);
-    top.append(picker,actions);main.append(top);
+    // 家庭名右边是问候语和日期时钟：秒数每秒走一格，但只换这几段文字，不整页重绘。
+    const greeting = element('div', 'home-greeting');
+    greeting.append(
+      element('p', 'home-greeting-hello', element('span', 'home-greeting-word', greetingWord()), element('strong', 'home-greeting-welcome', '欢迎回家')),
+      element('p', 'home-greeting-clock', element('span', 'home-greeting-time', clockText()), element('span', 'home-greeting-sep', '|'), element('span', 'home-greeting-date', dateText())),
+    );
+    top.append(picker,greeting,actions);main.append(top);
     if(this.accountMenuOpen)main.append(dropdownMenu({label:'账号菜单',className:'account-menu',id:'account-actions-menu',items:[{value:'settings',label:'设置',className:'account-menu-item',focusKey:'account-menu-settings'},{value:'profile',label:'个人信息',className:'account-menu-item',focusKey:'account-menu-profile'}],choose:value=>{this.accountMenuOpen=false;if(value==='settings'){this.settingsView=createSettingsViewState();this.monitorSettingsReturn=undefined;this.settingsOpen=true;}else this.accountOpen=true;this.render();},dismiss:()=>{this.accountMenuOpen=false;this.render();this.root.querySelector<HTMLButtonElement>('.home-account')?.focus({preventScroll:true});}}));
     if(this.homeMenuOpen)main.append(dropdownMenu({label:'切换家庭',className:'home-menu',id:'home-switcher-menu',selection:true,items:this.homes.map(home=>({value:home.id,label:`${home.name}${home.shared?' · 共享':''}`,selected:home.id===this.selectedHomeId,className:'home-choice',focusKey:`home-choice-${home.id}`})),choose:value=>{this.homeMenuOpen=false;void this.selectHome(value,true);},dismiss:()=>{this.homeMenuOpen=false;this.render();this.root.querySelector<HTMLButtonElement>('.home-title')?.focus({preventScroll:true});}}));
     const rooms = element('nav', 'room-tabs'); rooms.setAttribute('aria-label', '房间');
@@ -1357,6 +1369,7 @@ export class App {
   }
   private resetLocalView():void{
     this.disposeCardPresentations();
+    this.clearPowerWatch();
     this.homeContentLoading=false;
     this.scenePicker?.close();this.scenePicker=undefined;this.sceneDrag.cancel();
     this.scenes.reset();this.scenesView.dispose();
@@ -1686,6 +1699,20 @@ export class App {
     // 渲染都再打一次网关。
     if(this.router.report?.did!==device.did)void this.router.load(context);
   }
+  /** 首页时钟每秒走一格：只改那三小段文字，不碰其它节点，也不触发渲染。 */
+  private startGreetingClock():void{
+    if(this.greetingTimer)clearInterval(this.greetingTimer);
+    const tick=()=>{
+      const word=this.root.querySelector('.home-greeting-word'),hello=greetingWord();
+      if(word&&word.textContent!==hello)word.textContent=hello;
+      const time=this.root.querySelector('.home-greeting-time'),stamp=clockText();
+      if(time&&time.textContent!==stamp)time.textContent=stamp;
+      const date=this.root.querySelector('.home-greeting-date'),day=dateText();
+      if(date&&date.textContent!==day)date.textContent=day;
+    };
+    tick();
+    this.greetingTimer=setInterval(tick,1000);
+  }
   private sampleDashboard():void{
     const home=this.snapshot?.homeId;
     if(!home)return;
@@ -1771,19 +1798,44 @@ export class App {
   /** 设备页刚读到的功率直接回填看板的「当前功率合计」：只动增量，
    *  不用等 5 分钟的历史刷新，也不用为一次回填重拉整条曲线。 */
   private applyPanelPower(panel:DevicePanel):void{
-    const energy=this.dashboardEnergy;
-    if(!energy)return;
     const value=powerReading(panel).value;
     if(value==null)return;
     this.dashboardPowerSeen=true;
-    const index=energy.devices.findIndex(entry=>entry.did===panel.did);
-    if(index<0)return;
+    this.applyDevicePower(panel.did,value);
+  }
+  /** 把某台设备的最新瓦数改进合计：合计 = 旧合计 - 旧分项 + 新分项，只替换看板这一块。 */
+  private applyDevicePower(did:string,value:number):boolean{
+    const energy=this.dashboardEnergy;
+    if(!energy)return false;
+    const index=energy.devices.findIndex(entry=>entry.did===did);
+    if(index<0)return false;
     const previous=energy.devices[index].power??0;
-    if(Math.abs(previous-value)<0.05)return;
+    if(Math.abs(previous-value)<0.05)return false;
     const devices=energy.devices.map((entry,at)=>at===index?{...entry,power:value}:entry);
     const base=energy.power??energy.devices.reduce((sum,entry)=>sum+(entry.power??0),0);
     this.dashboardEnergy={...energy,devices,power:Math.round((base+value-previous)*10)/10};
     this.patchDashboard();
+    return true;
+  }
+  /**
+   * 卡片上按了开关之后调用：灯和插座通电后要 1~3 秒才上报功率，
+   * 光等 5 分钟一次的云端汇总，看板会一直停在旧数字上。这里隔几秒追读一次卡片状态，
+   * 读到功率就立刻改进合计；设备不在用电统计里（没有计量）就直接跳过。
+   */
+  private watchCardPower(did:string):void{
+    if(!this.dashboardEnergy?.devices.some(entry=>entry.did===did))return;
+    for(const timer of this.powerWatchTimers.get(did)??[])clearTimeout(timer);
+    this.powerWatchTimers.set(did,[1500,4000,9000,18000].map(delay=>setTimeout(()=>{void this.pollCardPower(did);},delay)));
+  }
+  private async pollCardPower(did:string):Promise<void>{
+    if(this.disposed)return;
+    try{await this.loadHomeCards([did]);}catch{return;}
+    const watts=cardPowerWatts(this.homeCards?.statuses?.find(status=>status.did===did));
+    if(watts!=null)this.applyDevicePower(did,watts);
+  }
+  private clearPowerWatch():void{
+    for(const timers of this.powerWatchTimers.values())for(const timer of timers)clearTimeout(timer);
+    this.powerWatchTimers.clear();
   }
   /** 看板分类清单（灯光/空调/插座）要用的开关状态：取首页卡片的当前开关与进行中的写入。 */
   /** 看板开关点下后先本地翻状，统计数字跟着立刻变；云端确认后再落到真实读数。 */
@@ -1837,7 +1889,7 @@ export class App {
     const next={...this.dashboardToggleOverride};delete next[did];this.dashboardToggleOverride=next;
     this.patchDashboard();
     // 写入成功后立刻重新采样并拉一次云端历史，统计卡片不会停在旧读数上。
-    if(ok)this.refreshDashboard();
+    if(ok){this.watchCardPower(did);this.refreshDashboard();}
   }
   private dashboardView():HTMLElement|undefined{
     const snapshot=this.snapshot;
@@ -2131,6 +2183,13 @@ export class App {
       if(result.status&&result.status.did!==did)throw {kind:'protocol',message:'设备状态返回的设备不匹配。'};
       if(result.card&&this.homeCards)this.homeCards={...this.homeCards,cards:this.homeCards.cards.map(card=>card.did===did?result.card!:card)};
       if(this.homeCards&&result.status!==undefined)this.homeCards={...this.homeCards,statuses:[...(this.homeCards.statuses??[]).filter(status=>status.did!==did),...(result.status?[result.status]:[])]};
+      // 开关动作落地后立刻对一次功率：返回值里已经带了新读数就当场改进合计，
+      // 还没报上来（灯要亮起来才有功率）就交给 watchCardPower 隔几秒追读。
+      if(!read){
+        const watts=cardPowerWatts(result.status??undefined);
+        if(watts!=null)this.applyDevicePower(did,watts);
+        if(value==='on'||value==='off')this.watchCardPower(did);
+      }
       return {outcome:result.verified?'confirmed':'pending',actual:result.actual??undefined,message:result.message};
     }catch(error){
       const failure=normalizeError(error);if(current())this.handleSessionError(failure);
