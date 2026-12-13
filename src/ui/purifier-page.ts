@@ -255,10 +255,10 @@ export function purifierPage(p:{device:Device;panel?:DevicePanel;back:()=>void;s
    const layer=element('div',`purifier-wave-layer wave-${index}`);layer.style.setProperty('--water-color',`var(--water-layer-${index},${color})`);layer.innerHTML='<svg viewBox="0 0 1500 120" preserveAspectRatio="none"><path d="M0 56Q187.5 26 375 56T750 56Q937.5 26 1125 56T1500 56V120H0Z" fill="var(--water-color)"/></svg>';wave.append(layer);
   }
   hero.append(wave);body.append(hero);
- if(filters.length)body.append(filterSection(filters,p.device.online));
- // 今日 / 当月用水比「本次出水量」更常看，放在用水详情上面。
+ // 今日 / 当月用水比「本次出水量」更常看，放在用水详情上面；滤芯寿命变动慢，放最下面。
  if(!p.softener&&p.waterUsage)body.append(waterHistorySection(p.waterUsage));
  const usageCard=usageSection(usage,p.device.online);
  if(usageCard)body.append(usageCard);
+ if(filters.length)body.append(filterSection(filters,p.device.online));
  return stage;
 }

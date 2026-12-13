@@ -33,6 +33,36 @@ describe('official homepage state presentation',()=>{
     status.fields[0].live=false;
     expect(cardCaption(cleaner,'储物间',[status])).toBe('储物间');
   });
+  it('shows the toothbrush battery even when bluetooth leaves it offline',()=>{
+    const brush={...device,model:'xiaomi.toothbrush.mj1',specType:'urn:miot-spec-v2:device:toothbrush:0000A0B2:xiaomi-mj1:1',online:false};
+    const status={did:brush.did,text:'离线',fields:[{
+      id:'2:1',value:92,text:'92%',writable:false,visible:true,live:true,gates:[],liveAt:1000,
+      format:{kind:'number' as const,label:'电量',options:[],unit:'%',precision:0,min:0,max:100,integral:true,percentage:true},
+    }]};
+    expect(cardCaption(brush,'出租屋客厅',[status])).toBe('出租屋客厅 | 电量 92%');
+    status.fields[0].live=false;
+    expect(cardCaption(brush,'出租屋客厅',[status])).toBe('出租屋客厅 | 离线');
+  });
+  it('shows the washer remaining minutes only while it is actually washing',()=>{
+    const washer={...device,model:'xiaomi.washer.v1',specType:'urn:miot-spec-v2:device:washer:0000A00A:xiaomi-washer:1'};
+    const numberField=(label:string,unit:string,value:number)=>({id:'2:1',value,text:String(value),writable:false,visible:true,live:true,gates:[],
+      format:{kind:'number' as const,label,options:[],unit,precision:0,min:0,max:1000,integral:true,percentage:false}});
+    const stateField=(text:string,value:number)=>({id:'2:2',value,text,writable:false,visible:true,live:true,gates:[],
+      format:{kind:'enum' as const,label:'洗衣状态',options:[{value,text}],unit:'',precision:null,min:null,max:null,integral:true,percentage:false}});
+    const status=(fields:unknown[])=>({did:washer.did,text:'洗衣机',fields:fields as never});
+    expect(cardCaption(washer,'阳台',[status([numberField('剩余时间',' 分钟',45),stateField('洗涤中',1)])])).toBe('阳台 | 剩余 45 分钟');
+    expect(cardCaption(washer,'阳台',[status([numberField('剩余时间',' 分钟',45),stateField('预约中',2)])])).toBe('阳台 | 洗衣机');
+    expect(cardCaption(washer,'阳台',[status([numberField('剩余时间',' 分钟',0),stateField('洗涤中',1)])])).toBe('阳台 | 洗衣机');
+    expect(cardCaption({...washer,online:false},'阳台',[status([numberField('剩余时间',' 分钟',45),stateField('洗涤中',1)])])).toBe('阳台 | 离线');
+  });
+  it('shows the cooker remaining minutes while a program is running',()=>{
+    const cooker={...device,model:'xiaomi.cooker.v1',specType:'urn:miot-spec-v2:device:cooker:0000A00B:xiaomi-cooker:1'};
+    const status={did:cooker.did,text:'电饭锅',fields:[{
+      id:'2:3',value:12,text:'12',writable:false,visible:true,live:true,gates:[],
+      format:{kind:'number' as const,label:'剩余时间',options:[],unit:' 分钟',precision:0,min:0,max:120,integral:true,percentage:false},
+    }]};
+    expect(cardCaption(cooker,'厨房',[status])).toBe('厨房 | 剩余 12 分钟');
+  });
   it('optimistically changes only a supported power card and keeps the desired intent explicit',()=>{
     const on=cardDisplay(card,device,'on',true);expect(cardActive(on,device)).toBe(true);expect(cardIntent(on)).toBe('off');
     const off=cardDisplay(on,device,'off',true);expect(cardActive(off,device)).toBe(false);expect(cardIntent(off)).toBe('on');

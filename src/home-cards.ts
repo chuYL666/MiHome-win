@@ -1,12 +1,42 @@
-import type {Device,HomeCardEntry,HomeCardIntent,HomeCardStatus,Json} from './types';
-import {readOnlyCategory} from './device-capabilities';
+import type {Device,HomeCardEntry,HomeCardIntent,HomeCardStatus,HomeCardStatusField,Json} from './types';
+import {capabilityCategory,readOnlyCategory} from './device-capabilities';
 import {batteryOnlyCleaner,cleanerBatteryCaption} from './cleaner-battery';
+
+/** 卡片副标题用的实时读数：只认这块设备自己、最新一次读到、且没被门控隐藏的字段。 */
+function liveField(statuses:HomeCardStatus[],did:string,label:string):HomeCardStatusField|undefined{
+  return statuses.find(status=>status.did===did)?.fields?.find(field=>field.live&&field.visible&&field.format.label===label);
+}
+function numeric(field:HomeCardStatusField|undefined,min:number,max:number):number|undefined{
+  const value=field?.value;
+  return typeof value==='number'&&Number.isFinite(value)&&value>=min&&value<=max?value:undefined;
+}
+/** 结束态（待机/保温/完成/预约…）的剩余时间不是「还要洗/煮多久」，不往卡片上写。 */
+const endedState=/预约|待机|保温|完成|关机|空闲|停止|idle|standby|off|delay|appointment|finish|done|keep.?warm/i;
+const remainingCategories=new Set(['washer','dryer','clothes-dryer','cooker']);
+function stateTextOf(field:HomeCardStatusField|undefined):string{
+  if(!field)return '';
+  const option=field.format.options.find(choice=>choice.value===field.value)?.text;
+  return [option,field.text].filter(Boolean).join(' ');
+}
 
 export function cardCaption(device:Device,room:string,statuses:HomeCardStatus[]=[],projected?:string):string {
   const observed=statuses.find(status=>status.did===device.did);
   if(batteryOnlyCleaner(device)){
     const battery=observed?.fields?.find(field=>field.live&&field.format.label==='电量'&&field.format.unit==='%');
     return [room,device.online?cleanerBatteryCaption(battery?.value):'离线'].filter(Boolean).join(' | ');
+  }
+  const category=capabilityCategory(device.specType)??'';
+  // 牙刷/电动牙刷基本靠蓝牙上报，长期处于「离线」，电量仍取云端最近一次记录，所以不按在线与否过滤。
+  if(category==='toothbrush'){
+    const battery=liveField(statuses,device.did,'电量'),percent=numeric(battery,0,100);
+    if(percent!==undefined)return [room,`电量 ${Math.round(percent)}%`].filter(Boolean).join(' | ');
+  }
+  // 洗衣机/干衣机/电饭锅工作时的剩余时间：结束态（保温、待机、预约）不显示。
+  if(remainingCategories.has(category)&&device.online){
+    const remaining=liveField(statuses,device.did,'剩余时间'),minutes=numeric(remaining,1,600);
+    const unit=remaining?.format.unit??'';
+    if(minutes!==undefined&&/分钟|hour|min|秒|second/i.test(unit)&&!endedState.test(stateTextOf(liveField(statuses,device.did,'洗衣状态'))))
+      return [room,`剩余 ${Math.round(minutes)} 分钟`].filter(Boolean).join(' | ');
   }
   let status=device.online?(projected??observed?.text)?.trim():'离线';
   // A pre-update cached caption may still contain the old relay-mode summary.
