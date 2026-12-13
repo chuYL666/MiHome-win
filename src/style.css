@@ -1315,7 +1315,14 @@ button.detail-power-card:disabled .native-power { opacity:.5; }
 .router-client-icon.is-fallback { font-size:14px; font-weight:600; color:var(--text-muted,#9aa2ad); }
 .router-client-image { width:100%; height:100%; object-fit:contain; }
 .router-client-text { display:flex; flex-direction:column; gap:1px; flex:1; min-width:0; }
+.router-client-name-line { display:flex; align-items:center; gap:6px; min-width:0; }
 .router-client-name { font-size:13px; font-weight:500; line-height:18px; color:var(--text-primary,#222); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+/* WiFi 接入频段标签：紧跟设备名，2.4G 青绿 / 5G 靛紫，短小不占副标题。 */
+.router-client-band { flex:none; padding:1px 6px; border-radius:5px; font-size:10px; font-weight:600; line-height:15px; letter-spacing:.01em; }
+.router-client-band[data-band="2.4g"] { background:var(--band-24g-bg,#e4f4ee); color:var(--band-24g-fg,#0f8a63); }
+.router-client-band[data-band="5g"] { background:var(--band-5g-bg,#ece9fb); color:var(--band-5g-fg,#6247c4); }
+:root[data-theme="dark"] .router-client-band[data-band="2.4g"] { background:#153d31; color:#5fd7a6; }
+:root[data-theme="dark"] .router-client-band[data-band="5g"] { background:#332a5c; color:#b3a2f2; }
 .router-client-meta { font-size:11px; line-height:15px; color:var(--text-muted,#9aa2ad); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .router-client-tag { flex:none; padding:2px 7px; border-radius:999px; background:var(--surface-subtle,#f6f8fb); color:var(--text-muted,#9aa2ad); font-size:10px; font-weight:600; }
 .router-metrics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; }

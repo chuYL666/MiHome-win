@@ -156,6 +156,7 @@ html[data-theme=dark] .page-scale {
   font-weight:400;
 }
 .scale-body-summary .scale-report-open:hover:not(:disabled) { filter:brightness(.95); }
+.scale-summary-source { margin:8px 0 0; font-size:11px; line-height:1.4; color:var(--scale-muted,var(--text-muted,#9aa2ad)); }
 
 html:not([data-theme=dark]) .page-scale:is(.scale-view-history, .scale-view-records, .scale-view-pending) {
   --scale-muted: #777;

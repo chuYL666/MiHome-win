@@ -523,6 +523,22 @@ mod desktop {
     }
 
     #[tauri::command]
+    async fn health_overview(
+        state: tauri::State<'_, AppState>,
+        days: u32,
+    ) -> Result<crate::health::HealthOverview> {
+        Box::pin(state.health_overview(days)).await
+    }
+
+    #[tauri::command]
+    async fn health_body_latest(
+        state: tauri::State<'_, AppState>,
+        days: u32,
+    ) -> Result<Option<crate::health::BodyRecord>> {
+        Box::pin(state.health_body_latest(days)).await
+    }
+
+    #[tauri::command]
     async fn change_scale_pending(
         state: tauri::State<'_, AppState>,
         home_id: String,
@@ -1523,6 +1539,8 @@ mod desktop {
                 camera_diagnostic_log,
                 purifier_water_usage,
                 scale_history,
+                health_overview,
+                health_body_latest,
                 change_scale_pending,
                 monitor_detail_open,
                 monitor_detail_command,

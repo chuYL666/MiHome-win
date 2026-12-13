@@ -27,7 +27,7 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
     reads.push('dispenser_selfcheck_records','confirm_dispenser_selfcheck','washer_config','washer_records','washer_record_detail','washer_program_preview','confirm_washer_program','purifier_options','dispenser_reminders');
     reads.push('camera_auxiliary','camera_power','fryer','ir_remote','speaker_player','camera_care','camera_care_thumbnail','camera_care_video','vacuum','bath_heater','ceiling_fan','doorbell_cloud');
     reads.push('router_overview','camera_diagnostic_log');
-    reads.push('scale_history');
+    reads.push('scale_history','health_overview','health_body_latest');
     const localOnly=['change_home_preferences'];
 
     reads.push('home_scenes','application_settings','application_devices','application_mcp_channels');
@@ -91,6 +91,10 @@ export const api = {
   cameraDiagnosticLog:(did:string,limit=200)=>call<string[]>('camera_diagnostic_log',{did,limit}),
   scaleHistory:(context:DeviceContext,query:import('./scale-history').ScaleQuery)=>
     withDeadline(call<import('./scale-history').ScaleHistory>('scale_history',{...context,query}),25000,'称重数据读取超时，请重试。'),
+  healthOverview:(days:number)=>
+    withDeadline(call<import('./health-data').HealthOverview>('health_overview',{days}),30000,'健康数据读取超时，请重试。'),
+  healthBodyLatest:(days:number)=>
+    withDeadline(call<import('./health-data').BodyRecord|null>('health_body_latest',{days}),30000,'健康数据读取超时，请重试。'),
   purifierWaterUsage:(context:DeviceContext)=>
     withDeadline(call<import('./dashboard').DashboardWaterUsage>('purifier_water_usage',{...context}),30000,'用水统计读取超时，请重试。'),
   changeScalePending:(context:DeviceContext,change:import('./scale-history').ScaleRecordUpdate)=>

@@ -134,6 +134,28 @@ fn url_text(v: &Value) -> Option<String> {
         })
         .map(str::to_owned)
 }
+/// 连接设备的接入频段。真机 `wifiprotocol` 常年是空串，可靠来源是
+/// `events[].text` 里的「2.4GHz接入」/「5GHz接入」；按事件时间取最新一条，
+/// 只认这两个明确频段，离线/其它文案一律不标注。
+fn wifi_band(device: &Value) -> Option<String> {
+    let from_events = device["events"].as_array().map(|events| {
+        events
+            .iter()
+            .filter_map(|event| {
+                let label = event["text"].as_str()?;
+                if label.contains("2.4GHz") {
+                    Some((event["originatedTime"].as_u64().unwrap_or(0), "2.4G WiFi"))
+                } else if label.contains("5GHz") {
+                    Some((event["originatedTime"].as_u64().unwrap_or(0), "5G WiFi"))
+                } else {
+                    None
+                }
+            })
+            .max_by_key(|(time, _)| *time)
+            .map(|(_, band)| band.to_owned())
+    }).flatten();
+    from_events.or_else(|| text(&device["wifiprotocol"]))
+}
 /// The router's `device_list` mixes connected and stale clients in one array,
 /// which is why the phone app shows 10 while counting the array gives 19.
 /// Keep the whole list for display and let the caller decide what to count.
@@ -150,7 +172,7 @@ fn decode_clients(value: &Value) -> Vec<RouterClient> {
             mac: text(&d["mac"]),
             online: binary(&d["online"]).unwrap_or(false),
             signal: d["signal"].as_i64(),
-            band: text(&d["wifiprotocol"]),
+            band: wifi_band(d),
             connection: text(&d["connectionType"]),
             company: text(&d["company"]),
             model: text(&d["model"]),
@@ -512,6 +534,22 @@ mod tests {
         assert!(!r.clients[1].online);
         assert!(r.clients[1].icon.is_none(), "非 http(s) 的图标地址必须丢弃");
         assert!(r.clients[2].name.is_none());
+    }
+    #[test]
+    fn wifi_band_comes_from_events_and_falls_back_to_wifiprotocol() {
+        // 真机 wifiprotocol 常年为空，频段在 events[].text（2.4GHz接入/5GHz接入）。
+        let clients = decode_clients(&json!({"devices":[
+            {"name":"2g","online":1,"wifiprotocol":"",
+             "events":[{"text":"2.4GHz接入","originatedTime":100}]},
+            {"name":"5g","online":1,"wifiprotocol":"",
+             "events":[{"text":"2.4GHz接入","originatedTime":100},{"text":"5GHz接入","originatedTime":200}]},
+            {"name":"offline","online":0,"wifiprotocol":"","events":[{"text":"离线","originatedTime":300}]},
+            {"name":"legacy","online":1,"wifiprotocol":"2.4G","events":[]}
+        ]}));
+        assert_eq!(clients[0].band.as_deref(), Some("2.4G WiFi"));
+        assert_eq!(clients[1].band.as_deref(), Some("5G WiFi"), "取时间最新的接入事件");
+        assert_eq!(clients[2].band, None, "离线文案不标注频段");
+        assert_eq!(clients[3].band.as_deref(), Some("2.4G"), "无 events 时兼容旧 wifiprotocol");
     }
     #[test]
     fn zero_count_online_must_not_hide_the_terminals_that_are_actually_up() {

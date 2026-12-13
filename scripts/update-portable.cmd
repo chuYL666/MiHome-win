@@ -4,7 +4,7 @@ chcp 936 >nul 2>&1
 title MiHome-win 一键更新
 
 set "SELF_DIR=%~dp0"
-set "RELEASE_URL=https://github.com/chuYL666/MiHome-win/releases/download/v1.3.32/mijia-desktop-v1.3.32-windows-x64-portable.zip"
+set "RELEASE_URL=https://github.com/chuYL666/MiHome-win/releases/download/v1.3.35/mijia-desktop-v1.3.35-windows-x64-portable.zip"
 set "ZIP=%~1"
 set "TARGET=%~2"
 
@@ -46,12 +46,12 @@ if not "%ZIP%"=="" (
 )
 if "%ZIP%"=="" (
   for %%F in (
-    "%TARGET%MiHome-win-1.3.32-便携版.zip"
-    "%TARGET%mijia-desktop-v1.3.32-windows-x64-portable.zip"
-    "%TARGET%..\MiHome-win-1.3.32-便携版.zip"
-    "%TARGET%..\mijia-desktop-v1.3.32-windows-x64-portable.zip"
-    "%USERPROFILE%\Downloads\MiHome-win-1.3.32-便携版.zip"
-    "%USERPROFILE%\Downloads\mijia-desktop-v1.3.32-windows-x64-portable.zip"
+    "%TARGET%MiHome-win-1.3.35-便携版.zip"
+    "%TARGET%mijia-desktop-v1.3.35-windows-x64-portable.zip"
+    "%TARGET%..\MiHome-win-1.3.35-便携版.zip"
+    "%TARGET%..\mijia-desktop-v1.3.35-windows-x64-portable.zip"
+    "%USERPROFILE%\Downloads\MiHome-win-1.3.35-便携版.zip"
+    "%USERPROFILE%\Downloads\mijia-desktop-v1.3.35-windows-x64-portable.zip"
   ) do (
     if exist "%%~fF" if "!ZIP!"=="" set "ZIP=%%~fF"
   )
@@ -65,7 +65,7 @@ if "%ZIP%"=="" (
     echo        %RELEASE_URL%
     goto :fail
   )
-  set "ZIP=%TEMP%\mijia-desktop-v1.3.32-windows-x64-portable.zip"
+  set "ZIP=%TEMP%\mijia-desktop-v1.3.35-windows-x64-portable.zip"
   if exist "!ZIP!" del /f /q "!ZIP!" >nul 2>&1
   curl -L --fail --connect-timeout 20 --retry 3 -o "!ZIP!" "%RELEASE_URL%"
   if errorlevel 1 (

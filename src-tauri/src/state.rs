@@ -23,6 +23,8 @@ mod inventory_state;
 mod assistant_state;
 #[path = "state_scale.rs"]
 mod scale_state;
+#[path = "state_health.rs"]
+mod health_state;
 
 #[path = "state_bath_heater.rs"]
 mod bath_heater_state;

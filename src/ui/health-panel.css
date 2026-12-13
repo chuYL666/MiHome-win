@@ -1,0 +1,54 @@
+.health-panel { display:flex; flex-direction:column; gap:12px; margin-top:18px; }
+.health-panel-hint { margin:0; padding:18px; text-align:center; color:var(--text-secondary,#888); font-size:13px; }
+.health-panel-title { display:flex; align-items:baseline; justify-content:space-between; gap:8px; padding:0 2px; }
+.health-panel-title h3 { margin:0; font-size:15px; font-weight:600; color:var(--text-primary,#222); }
+.health-panel-title span { font-size:11px; color:var(--text-muted,#9aa2ad); }
+.health-panel-foot { margin:2px 0 0; padding:0 2px; font-size:10px; color:var(--text-muted,#9aa2ad); }
+
+.health-sleep-card {
+  display:flex; flex-direction:column; gap:10px; padding:16px 18px;
+  border-radius:14px; background:var(--surface-card,#fff); border:1px solid var(--surface-raised,transparent);
+}
+.health-card-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.health-card-title { display:inline-flex; align-items:center; gap:6px; font-size:13px; font-weight:600; color:var(--text-primary,#222); }
+.health-card-title svg { width:15px; height:15px; }
+.health-card-time { font-size:11px; color:var(--text-muted,#9aa2ad); }
+.health-sleep-duration { font-size:30px; font-weight:700; line-height:1; color:var(--text-primary,#222); }
+.health-sleep-duration small { font-size:12px; font-weight:400; color:var(--text-secondary,#888); margin-left:6px; }
+.health-sleep-stages { display:flex; height:8px; border-radius:999px; overflow:hidden; background:var(--surface-disabled,#eef1f4); }
+.health-sleep-seg { display:block; height:100%; }
+.health-sleep-seg.deep { background:#5b8def; }
+.health-sleep-seg.light { background:#7bc6b4; }
+.health-sleep-seg.rem { background:#b79ae0; }
+.health-sleep-seg.awake { background:#d9a95b; }
+.health-sleep-legend { display:flex; flex-wrap:wrap; gap:14px; }
+.health-sleep-legend span { display:inline-flex; align-items:center; gap:5px; font-size:11px; color:var(--text-secondary,#888); }
+.health-dot { width:8px; height:8px; border-radius:50%; display:inline-block; }
+.health-dot.deep { background:#5b8def; }
+.health-dot.light { background:#7bc6b4; }
+.health-dot.rem { background:#b79ae0; }
+.health-sleep-vitals { display:flex; flex-wrap:wrap; gap:14px; padding-top:2px; }
+.health-sleep-vitals span { font-size:11px; color:var(--text-secondary,#888); }
+
+.health-metric-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.health-metric-card {
+  display:flex; flex-direction:column; gap:8px; min-height:112px; padding:14px 16px;
+  border-radius:14px; background:var(--surface-card,#fff); border:1px solid var(--surface-raised,transparent);
+}
+.health-metric-head { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--text-secondary,#888); }
+.health-metric-ico { width:22px; height:22px; border-radius:7px; display:inline-flex; align-items:center; justify-content:center; }
+.health-metric-ico svg { width:13px; height:13px; }
+.health-metric-card[data-tone=hr] .health-metric-ico { background:rgba(229,115,115,.16); color:#e57373; }
+.health-metric-card[data-tone=steps] .health-metric-ico { background:rgba(91,141,239,.16); color:#5b8def; }
+.health-metric-card[data-tone=spo2] .health-metric-ico { background:rgba(123,198,180,.16); color:#4fb39c; }
+.health-metric-card[data-tone=stress] .health-metric-ico { background:rgba(183,154,224,.16); color:#a383d4; }
+.health-metric-value { font-size:26px; font-weight:700; line-height:1; color:var(--text-primary,#222); }
+.health-metric-value small { font-size:12px; font-weight:400; color:var(--text-secondary,#888); margin-left:4px; }
+.health-metric-foot { display:flex; flex-direction:column; gap:6px; }
+.health-metric-sub { font-size:11px; color:var(--text-muted,#9aa2ad); }
+.health-mini-bars { display:flex; align-items:flex-end; gap:2px; height:22px; }
+.health-mini-bar { flex:1; min-width:2px; border-radius:2px 2px 0 0; background:currentColor; opacity:.55; }
+.health-metric-card[data-tone=hr] .health-mini-bars { color:#e57373; }
+.health-metric-card[data-tone=steps] .health-mini-bars { color:#5b8def; }
+.health-metric-card[data-tone=spo2] .health-mini-bars { color:#4fb39c; }
+.health-metric-card[data-tone=stress] .health-mini-bars { color:#a383d4; }

@@ -7,6 +7,8 @@ import {
 } from '../scale-history';
 import type {AccountProfile,Device} from '../types';
 import {cameraDatePicker} from './camera-date-picker';
+import {healthPanel} from './health-panel';
+import type {BodyRecord,HealthDataState} from '../health-data';
 import {deviceWait} from './device-loading';
 import {bindDialogFocus} from './dialog-focus';
 import {dismissOnBackdrop} from './dialog-dismiss';
@@ -57,15 +59,29 @@ function metrics(record:ScaleMeasurement,keys:readonly ScaleMetric[],className:s
   return values;
 }
 
-function projectSummary(summary:HTMLElement,record:ScaleMeasurement,state:ScaleHistoryState):void {
+function projectSummary(summary:HTMLElement,record:ScaleMeasurement,state:ScaleHistoryState,fallback?:BodyRecord|null):void {
   const weightOnly=!state.compositionSupported;
-  const values=metrics(record,weightOnly?['weight']:overviewMetrics,'reading-summary-grid scale-summary-metrics',true);
+  let shown=record;
+  let filled=false;
+  // Some weighings (e.g. without bare-foot contact) only report weight/BMI.
+  // Fill the missing composition cells from the newest complete health-cloud
+  // measurement so the user still sees their body fat / muscle, and label it.
+  if(!weightOnly&&fallback){
+    const metrics={...record.metrics};
+    if(metrics.bodyFat==null&&fallback.bodyFat!=null){metrics.bodyFat=fallback.bodyFat;filled=true;}
+    if(metrics.muscle==null&&fallback.muscle!=null){metrics.muscle=fallback.muscle;filled=true;}
+    if(filled)shown={...record,metrics};
+  }
+  const values=metrics(shown,weightOnly?['weight']:overviewMetrics,'reading-summary-grid scale-summary-metrics',true);
   values.style.setProperty('--reading-columns',String(values.childElementCount));
   const open=button('查看报告','button scale-report-open',()=>state.showReport(record));
   open.dataset.focusKey='scale-report-open';
   open.disabled=state.loading;
   summary.dataset.summaryType=weightOnly?'weight':'composition';
-  summary.replaceChildren(...(weightOnly?[element('h3','reading-summary-title','称重记录'),values,open]:[values,open]));
+  const note=filled?element('p','scale-summary-source','体脂/肌肉为最近一次完整测量值'):undefined;
+  const children:Node[]=weightOnly?[element('h3','reading-summary-title','称重记录'),values,open]:[values,open];
+  if(note)children.splice(children.length-1,0,note);
+  summary.replaceChildren(...children);
 }
 
 function reportContent(record:ScaleMeasurement):HTMLElement {
@@ -120,7 +136,7 @@ function emptyState(label='暂无内容',artwork?:()=>HTMLElement):HTMLElement {
   return element('div','scale-empty',artwork?.(),element('p','scale-empty-label',label));
 }
 
-function overviewContent(state:ScaleHistoryState,artwork:()=>HTMLElement,account?:ScaleAccount):HTMLElement {
+function overviewContent(state:ScaleHistoryState,artwork:()=>HTMLElement,account?:ScaleAccount,health?:HealthDataState):HTMLElement {
   const content=element('div','scale-overview-content');
   const member=memberPicker(state,account,true);
   if(member)content.append(member);
@@ -132,7 +148,7 @@ function overviewContent(state:ScaleHistoryState,artwork:()=>HTMLElement,account
     const project=(record:ScaleMeasurement)=>{
       state.choosePoint(record);
       hero.replaceChildren(weightDisplay(record.weight),measuredAt(record));
-      projectSummary(summary,record,state);
+      projectSummary(summary,record,state,health?.bodyLatest);
     };
     project(current);
     content.append(hero);
@@ -166,6 +182,10 @@ function overviewContent(state:ScaleHistoryState,artwork:()=>HTMLElement,account
     content.append(entries);
   }
   if(summary)content.append(summary);
+  if(health){
+    const panel=healthPanel(health);
+    if(panel)content.append(panel);
+  }
   return content;
 }
 
@@ -421,7 +441,7 @@ function confirmSelection(anchor:HTMLElement,state:ScaleHistoryState):void {
   bindDialogFocus(dialog,close);
 }
 
-export function scalePage(device:Device,state:ScaleHistoryState,artwork:()=>HTMLElement,close:()=>void,account?:ScaleAccount):HTMLElement {
+export function scalePage(device:Device,state:ScaleHistoryState,artwork:()=>HTMLElement,close:()=>void,account?:ScaleAccount,health?:HealthDataState):HTMLElement {
   const view=state.view;
   const report=state.reportRecord;
   const title=view==='overview'?device.name:view==='history'?'历史数据':view==='records'?'全部记录':
@@ -438,7 +458,7 @@ export function scalePage(device:Device,state:ScaleHistoryState,artwork:()=>HTML
     memberPicker(state,account)??element('h2','',title):element('h2','',title);
   const subtitle=view==='overview'?element('p','scale-header-subtitle',device.online?'设备在线':'设备离线'):null;
   const header=element('header','device-page-header',back,element('div','device-page-title',heading,subtitle),refresh);
-  const content=view==='overview'?overviewContent(state,artwork,account):view==='history'?historyContent(state):
+  const content=view==='overview'?overviewContent(state,artwork,account,health):view==='history'?historyContent(state):
     view==='report'&&report?reportContent(report):recordList(state,view==='pending');
   const body=element('div','device-page-scroll scale-content',content);
   body.setAttribute('aria-busy',String(state.loading));

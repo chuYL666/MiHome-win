@@ -98,6 +98,7 @@ import {purifierPage} from './ui/purifier-page';
 import {scalePage} from './ui/scale-page';
 import {toothbrushPage} from './ui/toothbrush-page';
 import {ScaleHistoryState} from './scale-history';
+import {HealthDataState} from './health-data';
 import {purifierSettingsPage} from './ui/purifier-settings-page';
 import {PurifierOptions} from './purifier-options';
 import {purifierGuidePage} from './ui/purifier-guide';
@@ -243,6 +244,8 @@ export class App {
       ()=>{if(speakerMetadataSupported(this.currentDevice()?.model??''))this.render(true);},e=>this.handleSessionError(e));
     this.scaleHistory = new ScaleHistoryState(this.transport.scaleHistory,
       ()=>{if(this.currentDevice()?.model&&this.context)this.render(true);},e=>this.handleSessionError(e),this.transport.changeScalePending);
+    this.healthData = new HealthDataState(this.transport,
+      ()=>{if(this.currentDevice()?.model&&this.context)this.render(true);});
     this.bathHeater = new BathHeaterState({read:this.transport.bathHeater,change:this.transport.changeBathHeater},()=>{if(this.currentDevice()?.model===bathHeaterModel)this.render(true)},e=>this.handleSessionError(e));
     this.fryer = new FryerState({read:this.transport.fryer,change:this.transport.changeFryer},()=>{if(this.currentDevice()?.model===fryerModel&&!this.fryerView.picker&&!this.fryerView.confirmation)this.render(true);},e=>this.handleSessionError(e));
     this.ceilingFan = new CeilingFanState({read:this.transport.ceilingFan,change:this.transport.changeCeilingFan},()=>{if(this.currentDevice()?.model===ceilingFanModel)this.render(true)},e=>this.handleSessionError(e));
@@ -457,6 +460,7 @@ export class App {
   private panel: DevicePanel | undefined;
   private speaker:SpeakerState;
   private scaleHistory:ScaleHistoryState;
+  private healthData:HealthDataState;
   private bathHeater:BathHeaterState;
   private fryerView:FryerView={};
   private fryer:FryerState;
@@ -2402,6 +2406,8 @@ export class App {
       }).finally(()=>{
         if(sameContext(context,this.context))this.deviceOpening.ready();
       });
+      // Health data is account-scoped: load once per scale page open, best-effort.
+      if(!this.healthData.data&&!this.healthData.loading)this.healthData.load();
     });
   }
 
@@ -2762,7 +2768,8 @@ export class App {
       if(appliance==='scale')
         return this.withUiResourceMetadata(element('div','device-stage',
           scalePage(washer,this.scaleHistory,()=>this.deviceArtwork(washer,'',3,true),back,
-            this.accountProfile&&this.session?.userId?{id:this.session.userId,profile:this.accountProfile}:undefined)));
+            this.accountProfile&&this.session?.userId?{id:this.session.userId,profile:this.accountProfile}:undefined,
+            this.healthData)));
       if(appliance==='toothbrush')
         return this.withUiResourceMetadata(toothbrushPage({device:washer,panel,
           back,artwork:()=>this.deviceArtwork(washer,'',3,true)}));

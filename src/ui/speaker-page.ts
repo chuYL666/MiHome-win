@@ -74,10 +74,26 @@ export function speakerPage(p:Props):HTMLElement {
  return deviceSurfaces(element('div','device-stage',page));
 }
 
+/** 一行会滚动的曲目文字：只有内容真正溢出容器时才左右来回滚动，短名字保持静止。
+ *  挂载后用 requestAnimationFrame 测量一次；容器尺寸变化（窗口缩放）时用 ResizeObserver 再测。 */
+function marqueeLine(content:string,className:string):HTMLElement{
+ const viewport=element('span',`${className}-viewport`);
+ const inner=element('span',className,content);
+ viewport.append(inner);
+ const measure=()=>{
+   const overflow=inner.scrollWidth-viewport.clientWidth;
+   if(overflow>2){viewport.classList.add('is-marquee');inner.style.setProperty('--marquee-distance',`-${overflow}px`);}
+   else{viewport.classList.remove('is-marquee');inner.style.removeProperty('--marquee-distance');}
+ };
+ requestAnimationFrame(()=>requestAnimationFrame(measure));
+ if(typeof ResizeObserver!=='undefined')new ResizeObserver(measure).observe(viewport);
+ return viewport;
+}
+
 /** 播放内容只来自云端曲目详情：没有可信状态时整块不渲染，不占位也不猜。 */
 function nowPlayingPanel(report:Parameters<typeof speakerPlayback>[0]):HTMLElement|undefined{
  const playback=speakerPlayback(report);
- const title=report?.title?.trim()||report?.artist?.trim();
+ const song=report?.title?.trim(),artist=report?.artist?.trim(),title=song||artist;
  if(playback==='unknown'&&!title)return;
  // 正在播放但云端没给曲目名时说明状态，不能写「未在播放」。
  const heading=title??(playback==='playing'?'正在播放':playback==='paused'?'已暂停':'未在播放');
@@ -85,9 +101,8 @@ function nowPlayingPanel(report:Parameters<typeof speakerPlayback>[0]):HTMLEleme
  const art=element('div','speaker-now-cover');
  if(cover){const image=new Image();image.src=cover;image.alt='';image.loading='lazy';image.referrerPolicy='no-referrer';art.append(image);}
  else art.append(officialIcon('music'));
- const text=element('div','speaker-now-text',
-   element('p','speaker-now-title',heading),
-   report?.title?.trim()&&report?.artist?.trim()?element('p','speaker-now-artist',report.artist.trim()):undefined);
+ const text=element('div','speaker-now-text',marqueeLine(heading,'speaker-now-title'),
+   song&&artist?marqueeLine(artist,'speaker-now-artist'):undefined);
  const state=element('span','speaker-now-state',speakerStatusLabel(playback));
  state.dataset.playback=playback;
  const panel=element('div','speaker-now',element('div','speaker-now-head',art,text,state));

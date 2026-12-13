@@ -110,9 +110,17 @@ export function routerPage(p:Props):HTMLElement {
     }else{
      avatar.classList.add('is-fallback');avatar.textContent=label.slice(0,1);
     }
-    const meta=[client.ip,client.band,client.company].filter(Boolean).join(' · ');
+    const meta=[client.ip,client.company].filter(Boolean).join(' · ');
+    const nameLine=element('div','router-client-name-line',element('strong','router-client-name',label));
+    // 接入频段做成名字后面的小标签：2.4G 蓝、5G 紫，连哪个频段标哪个。
+    const band=client.band?.trim();
+    if(band){
+      const tag=element('span','router-client-band',band==='5G WiFi'?'5G WiFi':'2.4G WiFi');
+      tag.dataset.band=band==='5G WiFi'?'5g':'2.4g';
+      nameLine.append(tag);
+    }
     const item=element('li',`router-client${client.online?'':' offline'}`,avatar,
-     element('div','router-client-text',element('strong','router-client-name',label),
+     element('div','router-client-text',nameLine,
       meta?element('span','router-client-meta',meta):null));
     if(!client.online)item.append(element('span','router-client-tag','离线'));
     list.append(item);

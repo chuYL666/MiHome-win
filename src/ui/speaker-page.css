@@ -14,15 +14,30 @@
 .speaker-now-cover > img { width:100%; height:100%; object-fit:cover; display:block; }
 .speaker-now-cover > .icon { width:22px; height:22px; }
 .speaker-now-text { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; gap:2px; }
+/* 曲目名/歌手各自一个视口：短名字静止省略，长名字来回滚动。 */
+.speaker-now-title-viewport,.speaker-now-artist-viewport { display:block; min-width:0; overflow:hidden; white-space:nowrap; }
+.speaker-now-title,.speaker-now-artist { display:inline-block; white-space:nowrap; will-change:transform; }
 .speaker-now-title {
-  margin:0; font-size:var(--device-label-size,15px); line-height:20px;
-  color:var(--text-primary,#171717); font-weight:500;
-  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  font-size:var(--device-label-size,15px); line-height:20px;
+  color:var(--text-primary,#171717); font-weight:600;
 }
 .speaker-now-artist {
-  margin:0; font-size:var(--device-description-size,13px); line-height:18px;
+  font-size:var(--device-description-size,13px); line-height:18px;
   color:var(--text-secondary,#888);
-  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+/* 只在内容溢出（.is-marquee）时滚动；停在两端各留一点时间，读得清。 */
+.speaker-now-title-viewport.is-marquee .speaker-now-title,
+.speaker-now-artist-viewport.is-marquee .speaker-now-artist {
+  animation:speaker-marquee 9s ease-in-out infinite alternate;
+}
+@keyframes speaker-marquee {
+  0%,8% { transform:translateX(0); }
+  92%,100% { transform:translateX(var(--marquee-distance,0)); }
+}
+@media (prefers-reduced-motion:reduce) {
+  .speaker-now-title-viewport.is-marquee .speaker-now-title,
+  .speaker-now-artist-viewport.is-marquee .speaker-now-artist { animation:none; }
+  .speaker-now-title-viewport,.speaker-now-artist-viewport { text-overflow:ellipsis; }
 }
 .speaker-now-state {
   flex:none; display:inline-flex; align-items:center; gap:5px;
