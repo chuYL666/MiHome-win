@@ -1670,7 +1670,13 @@ export class App {
   private monitorDevices():Device[]{
     const preferences=this.preferences.view;
     if(!preferences||!this.session?.loggedIn)return [];
-    return localDevices(this.snapshot?.devices??[],this.snapshot?.order,this.currentHome()?.rooms??[],'*',preferences,false,this.homeCards?.cards).filter(monitorEligible);
+    const devices=localDevices(this.snapshot?.devices??[],this.snapshot?.order,this.currentHome()?.rooms??[],'*',preferences,false,this.homeCards?.cards).filter(monitorEligible);
+    // 共享家庭里的摄像头同样会出现在九宫格窗口和看板统计里，三处必须同一份名单，
+    // 否则首页入口卡会少算一台（看板 6 台、卡片 5 台这种对不上的情况）。
+    for(const entry of this.sharedDeviceEntries()){
+      if(monitorEligible(entry.device)&&!devices.some(device=>device.did===entry.device.did))devices.push(entry.device);
+    }
+    return devices;
   }
   /** The monitor tile leads the packing order so it always owns the first cell. */
   private gridOrder(ids:string[]):string[]{
@@ -1900,10 +1906,7 @@ export class App {
     const shared=this.sharedDeviceEntries();
     const sharedByDid=new Map(shared.map(entry=>[entry.device.did,entry]));
     const devices=[...snapshot.devices,...shared.map(entry=>entry.device)];
-    const monitors=[...this.monitorDevices()];
-    for(const entry of shared){
-      if(monitorEligible(entry.device)&&!monitors.some(device=>device.did===entry.device.did))monitors.push(entry.device);
-    }
+    const monitors=this.monitorDevices();
     const deviceStates={...this.dashboardDeviceStates()};
     for(const [did,state] of Object.entries(this.sharedSwitches)){
       const entry=this.sharedEntry(did);
