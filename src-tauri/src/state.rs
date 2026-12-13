@@ -766,10 +766,18 @@ impl AppState {
                 .iter()
                 .find(|h| h.id == home_id)
                 .ok_or_else(AppError::stale)?;
+            // 全屋网格会把别人共享来的设备一起排在卡片里，校验清单也得带上它们，
+            // 否则每次排序都会因为「有未知设备」被判成列表已变化而整体丢弃。
+            let mut devices = inner.devices.clone();
+            for device in &inner.shared_devices {
+                if !devices.iter().any(|known| known.did == device.did) {
+                    devices.push(device.clone());
+                }
+            }
             (
                 cloud,
                 scope,
-                inner.devices.clone(),
+                devices,
                 home.rooms.iter().map(|r| r.id.clone()).collect::<Vec<_>>(),
             )
         };

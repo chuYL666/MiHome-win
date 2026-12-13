@@ -1,6 +1,6 @@
-# 米家Desktop 宣传页
+# MiHome-win 宣传页
 
-[项目网站与交互演示](https://chuyl666.github.io/mijia-win/)使用 Next.js 静态导出。这里维护首页、MCP 介绍、设备界面演示和监控示例。设备演示使用模拟数据，监控演示使用与[主项目 README](../README.md#多路摄像机监控)相同的四幅合成场景。
+[项目网站与交互演示](https://chuyl666.github.io/MiHome-win/)使用 Next.js 静态导出。这里维护首页、MCP 介绍、设备界面演示和监控示例。设备演示使用模拟数据，监控演示使用与[主项目 README](../README.md#多路摄像机监控)相同的四幅合成场景。
 
 ## 本地开发
 
@@ -17,7 +17,7 @@
     npm run demo:cards:check
     npm run preview
 
-要验证 Pages 子路径，为构建及静态检查设置 NEXT_PUBLIC_SITE_BASE_PATH=/mijia-win，然后运行 npm run preview -- --base /mijia-win/。静态产物位于 out。
+要验证 Pages 子路径，为构建及静态检查设置 NEXT_PUBLIC_SITE_BASE_PATH=/MiHome-win，然后运行 npm run preview -- --base /MiHome-win/。静态产物位于 out。
 
 ## 发布与素材
 

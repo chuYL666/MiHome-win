@@ -92,6 +92,8 @@ impl Runtime {
         });
     }
     pub(crate) async fn show_async(app: &tauri::AppHandle, action: &str) -> Result<()> {
+        // 主窗口一露头，托盘气泡就该收起来，别压在界面上。
+        crate::tray_menu::hide(app);
         for _ in 0..250 {
             if app.try_state::<Self>().is_some()
                 && app.try_state::<crate::desktop_idle::Idle>().is_some()
@@ -204,46 +206,35 @@ impl Runtime {
     }
 }
 fn tray(app: &tauri::AppHandle) -> tauri::Result<()> {
-    use tauri::{
-        menu::{Menu, MenuItem},
-        tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    };
-    let monitor = MenuItem::with_id(app, "monitor", "监控九宫格", true, None::<&str>)?;
-    let settings = MenuItem::with_id(app, "settings", "设置", true, None::<&str>)?;
-    // 托盘里直接查一次更新：不用先打开设置页。
-    let check = MenuItem::with_id(app, "check-update", "检测更新", true, None::<&str>)?;
-    let restart = MenuItem::with_id(app, "restart", "重新启动", true, None::<&str>)?;
-    let exit = MenuItem::with_id(app, "exit", "退出", true, None::<&str>)?;
-    // 左键单击图标直接亮出主界面，所以菜单里不再单列「显示主界面」。
-    let menu = Menu::with_items(app, &[&monitor, &restart, &check, &settings, &exit])?;
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
     let mut builder = TrayIconBuilder::with_id("mijia-main")
-        .tooltip("MiJian-win")
-        .menu(&menu)
+        .tooltip("MiHome-win")
+        // 右键弹出的是自绘气泡菜单（见 tray_menu），不再挂系统原生菜单：
+        // 原生菜单只有灰白列表，圆角、阴影和主题配色都带不过来。
         .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| {
-            let action = event.id.as_ref();
-            match action {
-                "exit" => Runtime::quit(app),
-                "restart" => app.restart(),
-                // 检查更新由前端发起（它才知道要不要弹窗、要不要提示已是最新），
-                // 这里只负责把窗口亮出来并转达一次请求。
-                "check-update" => {
-                    Runtime::show(app, "open");
-                    let _ = tauri::Emitter::emit(app, "app-update-check", ());
-                }
-                _ => Runtime::show(app, action),
-            }
-        })
         .on_tray_icon_event(|tray, event| {
-            if matches!(
-                event,
-                TrayIconEvent::Click {
-                    button: MouseButton::Left,
-                    button_state: MouseButtonState::Up,
-                    ..
+            if let TrayIconEvent::Click {
+                position,
+                button,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                match button {
+                    // 左键直接亮出主界面，和以前一样。
+                    MouseButton::Left => Runtime::show(tray.app_handle(), "open"),
+                    MouseButton::Right => {
+                        // 建窗口不能发生在托盘过程里，挪到运行时再开，避免重入 WebView2。
+                        let app = tray.app_handle().clone();
+                        let point = (position.x, position.y);
+                        tauri::async_runtime::spawn(async move {
+                            if let Err(error) = crate::tray_menu::popup(&app, point) {
+                                eprintln!("tray menu unavailable: {}", error.message);
+                            }
+                        });
+                    }
+                    _ => {}
                 }
-            ) {
-                Runtime::show(tray.app_handle(), "open");
             }
         });
     if let Some(icon) = app.default_window_icon() {
@@ -325,7 +316,7 @@ impl PowerRequest {
     fn new() -> Option<Self> {
         unsafe {
             use windows_sys::Win32::System::{Power::*, Threading::*};
-            let mut reason = "MiJian-win 全屏监控\0".encode_utf16().collect::<Vec<_>>();
+            let mut reason = "MiHome-win 全屏监控\0".encode_utf16().collect::<Vec<_>>();
             let context = REASON_CONTEXT {
                 Version: 0,
                 Flags: POWER_REQUEST_CONTEXT_SIMPLE_STRING,

@@ -12,7 +12,7 @@ Windows Authenticode 商业代码签名尚未配置。应用内更新使用独�
 
 Windows 用户数据目录为 `%LOCALAPPDATA%/io.mijiadesktop.client`。账号、各业务会话、助手令牌及 MCP 密钥由系统凭据库或后端的系统保护存储管理，不回退为公开明文文件。
 
-更新不清空账号、MCP 设置、家庭勾选、设备偏好或桌面布局。截图和录像默认保存到系统“视频/米家Desktop”目录；没有标准视频目录时使用用户目录下的 `Videos`。可在设置中更改位置，既有路径继续有效，更新不搬迁或删除媒体。
+更新不清空账号、MCP 设置、家庭勾选、设备偏好或桌面布局。截图和录像默认保存到系统“视频/MiHome-win”目录；没有标准视频目录时使用用户目录下的 `Videos`。可在设置中更改位置，既有路径继续有效，更新不搬迁或删除媒体。
 
 ## 功能边界
 
@@ -28,4 +28,4 @@ Windows 用户数据目录为 `%LOCALAPPDATA%/io.mijiadesktop.client`。账号�
 
 CI 运行前端、Rust、浏览器 Mock、文档、能力及源码检查，所有自动化设备写入使用模拟传输。模拟测试不替代原生 Windows 鼠标、混合 DPI、多屏热插拔、各型号音视频和真实设备行为验收。
 
-安装升级失败恢复、跨版本更新流程及未完成的真实设备／混合 DPI 场景不宣称已经通过。后续问题请在 [GitHub Issues](https://github.com/chuYL666/mijia-win/issues) 提供版本、系统和脱敏复现步骤，勿附账号令牌、密钥或家庭画面。
+安装升级失败恢复、跨版本更新流程及未完成的真实设备／混合 DPI 场景不宣称已经通过。后续问题请在 [GitHub Issues](https://github.com/chuYL666/MiHome-win/issues) 提供版本、系统和脱敏复现步骤，勿附账号令牌、密钥或家庭画面。

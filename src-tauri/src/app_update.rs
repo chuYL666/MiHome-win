@@ -14,7 +14,7 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 
 pub mod portable;
 pub mod result;
-const REPOSITORY: &str = "chuYL666/mijia-win";
+const REPOSITORY: &str = "chuYL666/MiHome-win";
 const MAX_PACKAGE: u64 = 256 * 1024 * 1024;
 /// GitHub's asset CDN can stall for minutes in mainland China while the mirror
 /// keeps serving. A source that stops sending data for this long is abandoned

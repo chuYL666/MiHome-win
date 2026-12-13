@@ -17,5 +17,5 @@ export default function DemoFrame({instance,mode,onMode,fullscreen=false,onExitF
  },[instance]);
  useEffect(()=>{frame.current?.contentWindow?.postMessage({type:'mijia-demo:mode',instance,mode},location.origin);},[instance,mode]);
  useEffect(()=>{const node=frame.current;if(!node)return;node.contentWindow?.postMessage({type:'mijia-demo:fullscreen',instance,active:fullscreen},location.origin);node.contentWindow?.postMessage({type:'mijia-demo:viewport',instance,bounded:fullscreen||getComputedStyle(node).aspectRatio!=='auto'},location.origin);},[instance,fullscreen]);
- return <iframe ref={frame} className="live-demo-frame" src={siteAsset('demo/index.html?instance='+instance)} aria-label={instance==='hero'?'米家Desktop 设备控制演示':'米家Desktop 设备与监控界面演示'} sandbox="allow-scripts allow-same-origin allow-downloads" allow="fullscreen" allowFullScreen loading={instance==='hero'?'eager':'lazy'}/>;
+ return <iframe ref={frame} className="live-demo-frame" src={siteAsset('demo/index.html?instance='+instance)} aria-label={instance==='hero'?'MiHome-win 设备控制演示':'MiHome-win 设备与监控界面演示'} sandbox="allow-scripts allow-same-origin allow-downloads" allow="fullscreen" allowFullScreen loading={instance==='hero'?'eager':'lazy'}/>;
 }

@@ -83,6 +83,18 @@ describe('本地显示与排序偏好',()=>{
     expect(moveDeviceIds(ids,'a','a')).toBeUndefined();expect(moveDeviceIds(ids,'missing','b')).toBeUndefined();
     expect(moveDeviceIds(['a','a','b'],'a','b')).toBeUndefined();expect(ids[0]).toBe('a');
   });
+  it('全屋排序清单必须带上别人共享来的设备，否则整次保存会被丢掉',()=>{
+    // 全屋网格把共享设备也排进卡片；清单只算自家设备时，mergeVisibleOrder 会
+    // 判定「列表已变化」返回 undefined，表现就是拖完又自动弹回原顺序。
+    const shared:Device={did:'shared-1',name:'别人的净化器',model:'test',online:true,roomId:'foreign',roomName:'客厅'};
+    const inventory=[...devices,shared];
+    const all=localDevices(inventory,mobile,rooms,'*',empty(),true).map(device=>device.did);
+    const ownOnly=localDevices(devices,mobile,rooms,'*',empty(),true).map(device=>device.did);
+    expect(all).toContain('shared-1');
+    const draft=[...all].reverse();
+    expect(mergeVisibleOrder(ownOnly,all,draft)).toBeUndefined();
+    expect(mergeVisibleOrder(all,all,draft)).toEqual(draft);
+  });
   it('提交可见排列时保留离线或手动隐藏卡的位置，不接受跨家庭或缺失草稿',()=>{
     const all=['a','hidden','b','offline','c'];
     expect(mergeVisibleOrder(all,['a','b','c'],['c','a','b'])).toEqual(['c','hidden','a','offline','b']);

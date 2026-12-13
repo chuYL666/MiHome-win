@@ -746,9 +746,7 @@ export function dashboardSection(model:DashboardModel,options:DashboardOptions={
  hideChipTip();
  const section=element('section','dashboard');
  section.setAttribute('aria-label','数据看板');
- const last=model.points.at(-1)?.at;
- const note=element('span','dashboard-note',`每 ${BUCKET/60000} 分钟采样 · 保留 7 天${last?` · 最近 ${clock(last)}`:''}`);
- const head=element('div','dashboard-head',element('h2','dashboard-title','数据看板'),note);
+ const head=element('div','dashboard-head',element('h2','dashboard-title','数据看板'));
  const cardsKey=dashboardCardsKey(options.account,options.homeId);
  const visibleCards=new Set<DashboardCard>(readDashboardCards(cardsKey)??dashboardCardList.map(card=>card.id));
  const cardsButton=element('button','dashboard-cards','卡片');

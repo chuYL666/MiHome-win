@@ -183,7 +183,7 @@ pub(crate) fn webview_runtime_available()->bool{
   if !available{
    MessageBoxW(std::ptr::null_mut(),
     w!("此电脑缺少 Microsoft Edge WebView2 Runtime。请安装微软提供的 WebView2 Evergreen x64 运行时后重新打开。").as_ptr(),
-    w!("米家Desktop").as_ptr(),MB_OK|MB_ICONERROR);
+    w!("MiHome-win").as_ptr(),MB_OK|MB_ICONERROR);
   }
   available
  }

@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "tray-menu",
+  "description": "Self-drawn tray bubble menu. Owns nothing but its own window: every action is forwarded to Rust.",
+  "windows": ["tray-menu"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-hide",
+    "core:window:allow-set-focus",
+    "core:window:allow-set-theme",
+    "core:window:allow-set-background-color"
+  ]
+}

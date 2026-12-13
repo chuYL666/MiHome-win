@@ -1,10 +1,10 @@
 ﻿@echo off
 setlocal EnableExtensions EnableDelayedExpansion
 chcp 936 >nul 2>&1
-title 米家Desktop 一键更新
+title MiHome-win 一键更新
 
 set "SELF_DIR=%~dp0"
-set "RELEASE_URL=https://github.com/chuYL666/mijia-win/releases/download/v1.3.31/mijia-desktop-v1.3.31-windows-x64-portable.zip"
+set "RELEASE_URL=https://github.com/chuYL666/MiHome-win/releases/download/v1.3.31/mijia-desktop-v1.3.31-windows-x64-portable.zip"
 set "ZIP=%~1"
 set "TARGET=%~2"
 
@@ -19,7 +19,7 @@ if "%TARGET%"=="" set "TARGET=%SELF_DIR%"
 if not "%TARGET:~-1%"=="\" set "TARGET=%TARGET%\"
 
 echo ==========================================================
-echo    米家Desktop 一键更新
+echo    MiHome-win 一键更新
 echo    先退出旧进程，再用新安装包覆盖程序文件
 echo ==========================================================
 echo.
@@ -29,9 +29,9 @@ if not exist "%TARGET%mijia-desktop.exe" (
   echo [错误] 目标目录里没有 mijia-desktop.exe：
   echo        %TARGET%
   echo.
-  echo 请把本脚本放进 米家Desktop 程序目录（和 mijia-desktop.exe 同一层）
+  echo 请把本脚本放进 MiHome-win 程序目录（和 mijia-desktop.exe 同一层）
   echo 再双击运行；或者用命令行指定目录：
-  echo        更新米家Desktop.cmd "新包.zip" "D:\米家desk\米家Desktop"
+  echo        更新MiHome-win.cmd "新包.zip" "D:\米家desk\MiHome-win"
   echo.
   goto :fail
 )
@@ -46,11 +46,11 @@ if not "%ZIP%"=="" (
 )
 if "%ZIP%"=="" (
   for %%F in (
-    "%TARGET%米家Desktop-1.3.31-便携版.zip"
+    "%TARGET%MiHome-win-1.3.31-便携版.zip"
     "%TARGET%mijia-desktop-v1.3.31-windows-x64-portable.zip"
-    "%TARGET%..\米家Desktop-1.3.31-便携版.zip"
+    "%TARGET%..\MiHome-win-1.3.31-便携版.zip"
     "%TARGET%..\mijia-desktop-v1.3.31-windows-x64-portable.zip"
-    "%USERPROFILE%\Downloads\米家Desktop-1.3.31-便携版.zip"
+    "%USERPROFILE%\Downloads\MiHome-win-1.3.31-便携版.zip"
     "%USERPROFILE%\Downloads\mijia-desktop-v1.3.31-windows-x64-portable.zip"
   ) do (
     if exist "%%~fF" if "!ZIP!"=="" set "ZIP=%%~fF"
@@ -83,7 +83,7 @@ echo [3/5] 检查并退出正在运行的旧进程...
 set "RUNNING="
 tasklist /FI "IMAGENAME eq mijia-desktop.exe" /NH 2>nul | find /i "mijia-desktop.exe" >nul && set "RUNNING=1"
 if not defined RUNNING (
-  echo        没有正在运行的米家Desktop。
+  echo        没有正在运行的MiHome-win。
   goto :kill_done
 )
 echo        发现 mijia-desktop.exe，正在关闭...
@@ -161,7 +161,7 @@ echo.
 echo 旧版备份保留在 mijia-desktop.exe.bak，确认新版本正常后可自行删除。
 echo.
 set "RUN="
-set /p "RUN=现在启动米家Desktop吗？(Y/N) "
+set /p "RUN=现在启动MiHome-win吗？(Y/N) "
 if /i "%RUN%"=="Y" (
   start "" "%TARGET%mijia-desktop.exe"
   echo 已启动。

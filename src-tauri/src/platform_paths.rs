@@ -14,10 +14,17 @@ pub(crate) fn local_data_dir() -> Option<PathBuf> {
 }
 
 pub(crate) fn media_dir() -> Result<PathBuf> {
-    dirs::video_dir()
+    let base = dirs::video_dir()
         .or_else(|| dirs::home_dir().map(|home| home.join("Videos")))
-        .map(|directory| directory.join("米家Desktop"))
-        .ok_or_else(|| AppError::new("mediaStorage", "无法取得本机视频目录。", true))
+        .ok_or_else(|| AppError::new("mediaStorage", "无法取得本机视频目录。", true))?;
+    let current = base.join("MiHome-win");
+    // 旧版本把截图/录像存在「米家Desktop」目录：新目录还没建立时继续沿用旧目录，
+    // 否则用户升级后会以为历史文件全丢了。用户在新目录存过一次后就走新目录。
+    let legacy = base.join("米家Desktop");
+    if !current.is_dir() && legacy.is_dir() {
+        return Ok(legacy);
+    }
+    Ok(current)
 }
 
 pub(crate) fn open_directory(directory: &Path) -> Result<()> {

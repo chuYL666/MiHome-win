@@ -66,6 +66,8 @@ pub mod household_catalog;
 mod monitor_host;
 #[cfg(feature = "desktop")]
 mod monitor_window;
+#[cfg(feature = "desktop")]
+mod tray_menu;
 pub mod order;
 mod platform_paths;
 pub mod preferences;
@@ -1509,6 +1511,8 @@ mod desktop {
                 crate::app_runtime::mcp_connection_config,
                 crate::app_runtime::mcp_rotate_key,
                 crate::app_runtime::application_exit,
+                crate::tray_menu::hide_tray_menu,
+                crate::tray_menu::tray_menu_action,
                 media_storage,
                 choose_media_storage,
                 reset_media_storage,

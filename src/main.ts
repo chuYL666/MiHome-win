@@ -152,9 +152,10 @@ import type { PanelLayout } from './panel-layout';
 import { disposeHistoryCharts } from './ui/history-chart';
 import {setCurveMotionScope} from './ui/curve-motion';
 import { energySupported } from './energy';
+import { powerReading } from './ui/energy-page';
 import type { EnergyReport,EnergySelection } from './types';
 type LoginState = 'idle' | 'loading' | 'ready' | 'expired' | 'error';
-interface CardArrangement { sizes:Record<string,CardSize>; homeId: string; generation: number; roomId: string; original: string[]; order: string[]; all: string[]; selected: Set<string>; sceneOriginal:string[];sceneOrder:string[];sceneHidden:string[];sceneSelected:Set<string> }
+interface CardArrangement { sizes:Record<string,CardSize>; homeId: string; generation: number; roomId: string; orderRoom:string; original: string[]; order: string[]; all: string[]; selected: Set<string>; sceneOriginal:string[];sceneOrder:string[];sceneHidden:string[];sceneSelected:Set<string> }
 
 function loading(label: string): HTMLElement {
   return deviceLoading(element('span','device-artwork',icon('device')),label,true);
@@ -600,6 +601,8 @@ export class App {
   private dashboardHistoryRetry?:ReturnType<typeof setTimeout>;
   private dashboardHistoryRetries=0;
   private dashboardSampledAt=0;
+  /** 打开过带功率读数的设备页：返回首页时要立刻重算一次功率合计。 */
+  private dashboardPowerSeen=false;
   private preferencesLoading = false;
   private preferencesError: AppError | undefined;
   private preferences = new PreferenceOperations(change => {
@@ -1330,7 +1333,7 @@ export class App {
     else if (!this.filteredDevices().length && !this.monitorCardActive()) content.append(emptyState('暂无设备','可切换房间，或在设置中查看隐藏的设备。',null));
     else {
       const grid = element('div', 'device-grid');
-      queueMicrotask(()=>sizeDeviceGrid(grid,this.gridOrder(this.filteredDevices().map(device=>device.did))));
+      queueMicrotask(()=>sizeDeviceGrid(grid,this.arrangementGridOrder(this.filteredDevices().map(device=>device.did))));
       // 监控卡固定排在第一格，所以先落它，设备从第二格开始排。
       if(this.monitorCardActive())grid.append(this.renderMonitorCard());
       for (const device of this.filteredDevices()) grid.append(this.renderDeviceCard(device));
@@ -1433,14 +1436,24 @@ export class App {
     if(!view||!snapshot||view.dragLocked||this.preferences.pendingCount||this.context||this.settingsOpen||this.sceneDrag.active)return false;
     if(!this.arrangement){
       const visible=this.filteredDevices().map(d=>d.did);if(!sceneId&&!visible.includes(id))return false;
-      const all=localDevices(snapshot.devices,snapshot.order,this.currentHome()?.rooms??[],this.roomId,view,true).map(d=>d.did);
+      // 落盘用的完整清单必须和网格里的卡片同源：全屋视图会并进别人共享来的设备，
+      // 少了它们 mergeVisibleOrder 会判「列表已变化」并整次丢掉，表现就是拖完又弹回去。
+      const orderRoom=this.arrangementRoom();
+      const all=localDevices(this.arrangementInventory(),snapshot.order,this.currentHome()?.rooms??[],orderRoom,view,true).map(d=>d.did);
       const sceneOriginal=this.visibleSceneTasks().map(s=>s.id);
-      const sizes=Object.fromEntries(all.map(did=>[did,cardSizeForRoom(view,this.roomId,did)]));
-      this.arrangement={sizes,homeId:snapshot.homeId,generation:snapshot.generation,roomId:this.roomId,original:visible,order:[...visible],all,selected:new Set(),sceneOriginal,sceneOrder:[...sceneOriginal],sceneHidden:[...(view.sceneShortcuts?.[this.roomId]?.hiddenSceneIds??[])],sceneSelected:new Set()};
+      const sizes=Object.fromEntries(all.map(did=>[did,cardSizeForRoom(view,orderRoom,did)]));
+      this.arrangement={sizes,homeId:snapshot.homeId,generation:snapshot.generation,roomId:this.roomId,orderRoom,original:visible,order:[...visible],all,selected:new Set(),sceneOriginal,sceneOrder:[...sceneOriginal],sceneHidden:[...(view.sceneShortcuts?.[this.roomId]?.hiddenSceneIds??[])],sceneSelected:new Set()};
     }
     if(sceneId){if(!this.arrangement.sceneOrder.includes(sceneId))return false;this.arrangement.sceneSelected.add(sceneId);}
     else{if(!this.arrangement.order.includes(id))return false;this.arrangement.selected.add(id);}
     this.homeMenuOpen=false;this.accountMenuOpen=false;this.deviceMenu=undefined;this.updateArrangementChrome(pointerDrag);return true;
+  }
+  /** 排序保存到哪一份房间清单：「共享设备」页只是全屋清单的一个切片。 */
+  private arrangementRoom():string{return this.roomId==='@shared'?'*':this.roomId;}
+  /** 网格实际用到的设备：全屋/共享页会把别人共享来的设备并进来。 */
+  private arrangementInventory():Device[]{
+    if(this.roomId!=='*'&&this.roomId!=='@shared')return this.snapshot?.devices??[];
+    return [...(this.snapshot?.devices??[]),...[...this.sharedMap().values()].map(entry=>entry.device)];
   }
   private beginSceneArrangement(id:string):boolean{return !this.drag.active&&this.visibleSceneTasks().some(s=>s.id===id)&&this.beginArrangement('',id);}
   private sceneShortcutLayout():SceneShortcutLayout{return this.arrangement?{sceneIds:this.arrangement.sceneOrder,hiddenSceneIds:this.arrangement.sceneHidden}:this.preferences.view?.sceneShortcuts?.[this.roomId]??{sceneIds:[],hiddenSceneIds:[]};}
@@ -1501,13 +1514,17 @@ export class App {
   private finishArrangement(save:boolean):void{
     const state=this.arrangement;if(!state)return;
     const current=this.snapshot?.homeId===state.homeId&&this.snapshot.generation===state.generation&&this.roomId===state.roomId;
+    const room=state.orderRoom;
     const ids=save&&current?mergeVisibleOrder(state.all,state.original,state.order):undefined;
     const sceneChanged=JSON.stringify({sceneIds:state.sceneOrder,hiddenSceneIds:state.sceneHidden})!==JSON.stringify({sceneIds:state.sceneOriginal,hiddenSceneIds:this.preferences.view?.sceneShortcuts?.[state.roomId]?.hiddenSceneIds??[]});
     
     this.arrangement=undefined;document.body.classList.remove('home-is-arranging');this.drag.cancel();this.sceneDrag.cancel();this.root.querySelector('.home-arrange-toolbar')?.remove();
     const view=this.preferences.view;
-    const sizes=Object.fromEntries(Object.entries(state.sizes).filter(([id,size])=>size!==cardSizeForRoom(view,state.roomId,id)));
-    if(ids&&(Object.keys(sizes).length||state.order.some((id,index)=>id!==state.original[index])||sceneChanged))this.changePreferences({operation:'setCardLayout',roomId:state.roomId,deviceIds:ids,cardSizes:sizes,...(sceneChanged?{scenes:{sceneIds:state.sceneOrder,hiddenSceneIds:state.sceneHidden}}:{})});
+    const sizes=Object.fromEntries(Object.entries(state.sizes).filter(([id,size])=>size!==cardSizeForRoom(view,room,id)));
+    const moved=state.order.some((id,index)=>id!==state.original[index]);
+    // 拖了却没能生成可保存的清单时给出提示，别再默默弹回原顺序。
+    if(save&&current&&!ids&&moved){this.uiNotice={tone:'error',title:'这次排序没能保存，请返回后重新排序。'};this.render();return;}
+    if(ids&&(Object.keys(sizes).length||moved||sceneChanged))this.changePreferences({operation:'setCardLayout',roomId:room,deviceIds:ids,cardSizes:sizes,...(sceneChanged?{scenes:{sceneIds:state.sceneOrder,hiddenSceneIds:state.sceneHidden}}:{})});
     this.render();
   }
   private openDeviceMenu(did:string,x:number,y:number):void{
@@ -1644,6 +1661,13 @@ export class App {
   private gridOrder(ids:string[]):string[]{
     return this.monitorCardActive()?[MONITOR_CARD_ID,...ids]:ids;
   }
+  /** 排列过程中重画网格也要守住用户刚拖出来的顺序，否则一次后台刷新就会把卡片弹回原位。 */
+  private arrangementGridOrder(ids:string[]):string[]{
+    const order=this.arrangement?.order;
+    if(!order)return this.gridOrder(ids);
+    const visible=new Set(ids),known=new Set(order);
+    return this.gridOrder([...order.filter(id=>visible.has(id)),...ids.filter(id=>!known.has(id))]);
+  }
   /**
    * 首页路由器卡片显示实时上下行：和路由器页共用同一个 RouterState 会话，
    * 面板打开时由面板自己驱动，这里只负责首页那一次轮询。
@@ -1743,6 +1767,23 @@ export class App {
     this.sampleDashboard();
     this.patchDashboard();
     void this.loadDashboardHistory(true);
+  }
+  /** 设备页刚读到的功率直接回填看板的「当前功率合计」：只动增量，
+   *  不用等 5 分钟的历史刷新，也不用为一次回填重拉整条曲线。 */
+  private applyPanelPower(panel:DevicePanel):void{
+    const energy=this.dashboardEnergy;
+    if(!energy)return;
+    const value=powerReading(panel).value;
+    if(value==null)return;
+    this.dashboardPowerSeen=true;
+    const index=energy.devices.findIndex(entry=>entry.did===panel.did);
+    if(index<0)return;
+    const previous=energy.devices[index].power??0;
+    if(Math.abs(previous-value)<0.05)return;
+    const devices=energy.devices.map((entry,at)=>at===index?{...entry,power:value}:entry);
+    const base=energy.power??energy.devices.reduce((sum,entry)=>sum+(entry.power??0),0);
+    this.dashboardEnergy={...energy,devices,power:Math.round((base+value-previous)*10)/10};
+    this.patchDashboard();
   }
   /** 看板分类清单（灯光/空调/插座）要用的开关状态：取首页卡片的当前开关与进行中的写入。 */
   /** 看板开关点下后先本地翻状，统计数字跟着立刻变；云端确认后再落到真实读数。 */
@@ -2262,7 +2303,7 @@ export class App {
     this.curtainMotion.detach();
   }
 
-  private closePanel(): void { if(this.purifierView.draft&&!this.purifierCommands.pending){this.purifierView.confirm='leave';this.render(true);return;}const did=this.context?.did,foreign=this.context&&this.snapshot&&this.context.homeId!==this.snapshot.homeId;this.clearPanel(); this.render();void this.loadHomeCards();if(foreign)void this.households.load(true);[...this.root.querySelectorAll<HTMLElement>('.device-card')].find(card=>card.dataset.deviceId===did)?.querySelector<HTMLButtonElement>('.device-card-open')?.focus({preventScroll:true}); }
+  private closePanel(): void { if(this.purifierView.draft&&!this.purifierCommands.pending){this.purifierView.confirm='leave';this.render(true);return;}const did=this.context?.did,foreign=this.context&&this.snapshot&&this.context.homeId!==this.snapshot.homeId;const powerSeen=this.dashboardPowerSeen;this.dashboardPowerSeen=false;this.clearPanel(); this.render();void this.loadHomeCards();if(powerSeen)void this.loadDashboardHistory(true);if(foreign)void this.households.load(true);[...this.root.querySelectorAll<HTMLElement>('.device-card')].find(card=>card.dataset.deviceId===did)?.querySelector<HTMLButtonElement>('.device-card-open')?.focus({preventScroll:true}); }
   private backFromWasherRuntime():void{
     this.washerView='home';this.washerRuntimeConfirmation=undefined;
     clearTimeout(this.washerRuntimeExitTimer);this.washerRuntimeExitTimer=undefined;this.render(true);
@@ -3392,6 +3433,7 @@ export class App {
     if(panel.did===this.context?.did&&this.cooking.actual&&!this.cooking.pending&&
       cookingCategory(panel.specType)&&!this.presentationRoute.changed)this.cooking.observe(panel);
     this.rememberDevice(panel);
+    if(this.context?.did===panel.did)this.applyPanelPower(panel);
     let display=panel;
     if(this.context?.did===panel.did){
       if(this.recentPanel.epoch!==this.panelEpoch)this.recentPanel={epoch:this.panelEpoch,values:new Map()};

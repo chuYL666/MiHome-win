@@ -21,7 +21,7 @@ function Probe($exe) {
     if ($cmd) { return $cmd.Source } else { return '' }
 }
 
-Write-Host "`n=== 米家Desktop 构建环境检查 ===`n" -ForegroundColor Cyan
+Write-Host "`n=== MiHome-win 构建环境检查 ===`n" -ForegroundColor Cyan
 
 # --- 基础工具 ---
 $git = Probe 'git'
@@ -76,7 +76,7 @@ Line 'C 盘剩余' "$free GB（建议 ≥ 30 GB）" ($free -ge 25)
 # --- 网络 ---
 $ghOk = $false
 try {
-    $r = Invoke-WebRequest 'https://api.github.com/repos/chuYL666/mijia-win' -UseBasicParsing -TimeoutSec 10
+    $r = Invoke-WebRequest 'https://api.github.com/repos/chuYL666/MiHome-win' -UseBasicParsing -TimeoutSec 10
     $ghOk = $r.StatusCode -eq 200
 } catch { $ghOk = $false }
 Line 'GitHub 访问' $(if ($ghOk) { '可达' } else { '不可达，需要用离线源码包' }) $ghOk

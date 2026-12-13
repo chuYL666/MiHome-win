@@ -1,6 +1,6 @@
-# 米家Desktop 云电脑开发环境
+# MiHome-win 云电脑开发环境
 
-这些脚本随仓库一起分发，云电脑上 clone 完就能用。代码本身在 GitHub（`chuYL666/mijia-win`，2759 个文件，含 5 个 FFmpeg 解码器 dll）。
+这些脚本随仓库一起分发，云电脑上 clone 完就能用。代码本身在 GitHub（`chuYL666/MiHome-win`，2759 个文件，含 5 个 FFmpeg 解码器 dll）。
 
 ## 三步
 
@@ -13,8 +13,8 @@
 云电脑上：
 
 ```
-git clone https://github.com/chuYL666/mijia-win.git
-cd mijia-win
+git clone https://github.com/chuYL666/MiHome-win.git
+cd MiHome-win
 ```
 
 然后在 PowerShell 里跑 `.\docs\cloud-setup\1-check-env.ps1`。也可以右键脚本「使用 PowerShell 运行」。
@@ -82,7 +82,7 @@ npm run tauri dev  热重载调试
 
 ## 访问不了 GitHub 的话
 
-用离线源码快照 `mijia-win-source.zip`（含全部源码和解码器 dll），解压后把 `docs/cloud-setup/` 里的脚本拷过去跑。`3-build.ps1` 检测到目录已有 `package.json` 就不会再 clone。
+用离线源码快照 `MiHome-win-source.zip`（含全部源码和解码器 dll），解压后把 `docs/cloud-setup/` 里的脚本拷过去跑。`3-build.ps1` 检测到目录已有 `package.json` 就不会再 clone。
 
 npm 和 crates 依赖还是要联网，国内建议先设镜像：
 

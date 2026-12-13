@@ -23,10 +23,10 @@ const platformsForUpdate={};
 for(const [index,file] of packages.entries()){
  const signature=fs.readFileSync(path.join(output,file+'.sig'),'utf8').trim();
  verifyUpdateSignature(path.join(output,file),signature,version);
- platformsForUpdate[index===0?'windows-x86_64':'windows-x86_64-portable']={url:`https://github.com/chuYL666/mijia-win/releases/download/v${version}/${file}`,signature};
+ platformsForUpdate[index===0?'windows-x86_64':'windows-x86_64-portable']={url:`https://github.com/chuYL666/MiHome-win/releases/download/v${version}/${file}`,signature};
 }
 const changelog=fs.readFileSync('CHANGELOG.md','utf8');
-const notes=changelog.split(/^## /m).find(section=>section.startsWith(version)||section.startsWith(`[${version}]`))?.trim().slice(0,16000)??`米家Desktop ${version}`;
+const notes=changelog.split(/^## /m).find(section=>section.startsWith(version)||section.startsWith(`[${version}]`))?.trim().slice(0,16000)??`MiHome-win ${version}`;
 fs.writeFileSync(path.join(output,'latest.json'),JSON.stringify({version,notes,pub_date:new Date().toISOString(),platforms:platformsForUpdate},null,2)+'\n');
 artifacts.sort((a,b)=>a.file.localeCompare(b.file,'en'));
 fs.writeFileSync(path.join(output,'SHA256SUMS'),artifacts.map(a=>`${a.sha256}  ${a.file}`).join('\n')+'\n');

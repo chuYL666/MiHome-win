@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 把构建好的 mijia-desktop.exe 打进便携包：<工作区>/米家Desktop-<版本>-便携版.zip
+# 把构建好的 mijia-desktop.exe 打进便携包：<工作区>/MiHome-win-<版本>-便携版.zip
 # 用法：bash scripts/pack-portable.sh
 #
 # 注意：不能用 bsdtar/Info-ZIP 打 zip —— 它们写中文文件名时用 UTF-8 字节
@@ -10,8 +10,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$(dirname "$ROOT")"
 VERSION="$(node -e "process.stdout.write(JSON.parse(require('node:fs').readFileSync(process.argv[1],'utf8')).version)" "$ROOT/package.json")"
-PKG="$OUT/米家Desktop-$VERSION-便携版"
-ZIP="$OUT/米家Desktop-$VERSION-便携版.zip"
+PKG="$OUT/MiHome-win-$VERSION-便携版"
+ZIP="$OUT/MiHome-win-$VERSION-便携版.zip"
 EXE="$ROOT/src-tauri/target/x86_64-pc-windows-gnu/release/mijia-desktop.exe"
 
 [ -f "$EXE" ] || { echo "缺少构建产物：$EXE（先跑 tauri build）" >&2; exit 1; }

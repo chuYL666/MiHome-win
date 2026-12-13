@@ -81,38 +81,20 @@ pub fn acknowledge_app_update(id: String) -> Result<()> {
 }
 #[tauri::command]
 pub fn open_app_release_notes() -> Result<()> {
-    open_project_url("https://github.com/chuYL666/mijia-win/releases")
+    open_project_url(&format!("{REPOSITORY_URL}/releases"))
 }
-/// Feedback goes to the maintainer's mailbox; the app has no server of its own.
-const FEEDBACK_MAIL: &str = "1290052077@qq.com";
+/// 反馈统一走仓库的 Issues，不再开邮件客户端：邮件里贴不了截图，也追不到进展。
+const REPOSITORY_URL: &str = "https://github.com/chuYL666/MiHome-win";
 
 #[tauri::command]
 pub fn open_app_project(page: String) -> Result<()> {
     match page.as_str() {
-        "github" => open_project_url("https://github.com/chuYL666/mijia-win"),
-        "feedback" => open_feedback_mail(),
+        "github" | "star" => open_project_url(REPOSITORY_URL),
+        // 新建 Issue 页，用户点一下就能写，不用先注册邮箱客户端。
+        "feedback" => open_project_url(&format!("{REPOSITORY_URL}/issues/new")),
         _ => Err(issue("无效的项目链接。")),
     }
 }
-fn open_feedback_mail() -> Result<()> {
-    let subject = encode_mail("米家Desktop 问题反馈");
-    let body = encode_mail("问题描述：\n\n复现步骤：\n\n涉及的设备型号：\n\n应用版本：");
-    crate::platform_paths::open_browser(&format!(
-        "mailto:{FEEDBACK_MAIL}?subject={subject}&body={body}"
-    ))
-    .map_err(|_| issue("系统没有找到可用的邮件客户端，请把问题发到 1290052077@qq.com。"))
-}
-/// `mailto` needs ASCII: every non-unreserved byte becomes %XX, line breaks too.
-fn encode_mail(text: &str) -> String {
-    let mut out = String::new();
-    for byte in text.as_bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(*byte as char),
-            _ => out.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    out
-}
 fn open_project_url(url: &str) -> Result<()> {
-    crate::platform_paths::open_browser(url).map_err(|_| issue("无法打开更新日志。"))
+    crate::platform_paths::open_browser(url).map_err(|_| issue("无法打开浏览器，请手动访问 GitHub 仓库。"))
 }

@@ -711,7 +711,11 @@ pub async fn load(
         else {
             continue;
         };
-        if rows.is_empty() {
+        // 电量是云端按天汇总的，卡面上的「当前功率」得单独读一次实时属性。
+        let power = live_power(cloud, device, &panel).await;
+        // 云端没有按天历史、但有实时功率的设备（部分空调伴侣就是这样）同样要算进
+        // 「当前功率合计」，否则刚打开这类设备时看板数字不会变。
+        if rows.is_empty() && power.is_none() {
             continue;
         }
         let pick = |from: u64, to: u64| {
@@ -721,9 +725,7 @@ pub async fn load(
         };
         let today = pick(today_start, end);
         let yesterday = pick(yesterday_start, today_start);
-        let month = round3(rows.iter().map(|(_, value)| *value).sum());
-        // 电量是云端按天汇总的，卡面上的「当前功率」得单独读一次实时属性。
-        let power = live_power(cloud, device, &panel).await;
+        let month = (!rows.is_empty()).then(|| round3(rows.iter().map(|(_, value)| *value).sum()));
         for (at, value) in &rows {
             *day_totals.entry(*at).or_default() += *value;
         }
@@ -733,7 +735,7 @@ pub async fn load(
             model: device.model.clone(),
             today,
             yesterday,
-            month: Some(month),
+            month,
             power,
         });
     }

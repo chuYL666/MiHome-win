@@ -1,0 +1,142 @@
+/*
+ * 托盘气泡菜单：无边框透明窗口里的一张圆角卡片。
+ * 颜色只跟系统深浅色走——主界面也是这样判断主题的（src/appearance.ts）。
+ */
+:root {
+  --tray-surface: #ffffff;
+  --tray-border: rgba(15, 23, 42, .10);
+  --tray-text: #1f2937;
+  --tray-hint: #667085;
+  --tray-hover: rgba(15, 23, 42, .06);
+  --tray-rule: rgba(15, 23, 42, .08);
+  --tray-danger: #d93a3f;
+  --tray-shadow: 0 12px 32px rgba(15, 23, 42, .18), 0 2px 6px rgba(15, 23, 42, .10);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --tray-surface: #23282c;
+    --tray-border: rgba(255, 255, 255, .10);
+    --tray-text: #edf0f2;
+    --tray-hint: #9aa4ac;
+    --tray-hover: rgba(255, 255, 255, .08);
+    --tray-rule: rgba(255, 255, 255, .10);
+    --tray-danger: #ff6b6f;
+    --tray-shadow: 0 14px 34px rgba(0, 0, 0, .45), 0 2px 8px rgba(0, 0, 0, .35);
+    color-scheme: dark;
+  }
+}
+
+html, body { background: transparent; }
+
+#tray-menu {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  padding: 8px;
+  font: 13px/1.45 "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
+  color: var(--tray-text);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+.tray-bubble {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  height: 100%;
+  padding: 8px;
+  border: 1px solid var(--tray-border);
+  border-radius: 14px;
+  background: var(--tray-surface);
+  box-shadow: var(--tray-shadow);
+  overflow: hidden;
+  transform-origin: calc(100% - 18px) 100%;
+  animation: tray-bubble-in 140ms cubic-bezier(.2, .8, .2, 1);
+}
+
+@keyframes tray-bubble-in {
+  from { opacity: 0; transform: translateY(4px) scale(.96); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tray-bubble { animation: none; }
+}
+
+.tray-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 8px 8px;
+}
+
+.tray-title { font-size: 13px; font-weight: 600; }
+.tray-state { font-size: 11px; color: var(--tray-hint); }
+
+.tray-rule {
+  height: 1px;
+  margin: 6px 4px;
+  background: var(--tray-rule);
+}
+
+.tray-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tray-item:hover,
+.tray-item:focus-visible {
+  background: var(--tray-hover);
+}
+
+.tray-item:focus-visible {
+  outline: 2px solid var(--tray-text);
+  outline-offset: -2px;
+}
+
+.tray-item-danger { color: var(--tray-danger); }
+
+.tray-glyph {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  opacity: .85;
+}
+
+.tray-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.tray-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tray-hint {
+  overflow: hidden;
+  color: var(--tray-hint);
+  font-size: 11px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -32,5 +32,5 @@ for(const license of ['LICENSE','docs/THIRD_PARTY_NOTICES.md','licenses/mijia-as
 // 本地工作区不保留 .git（源码通过 REST 推送），此时退回工作区快照标记；CI 中仍使用真实 commit。
 let commit='working-tree';
 try{commit=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8',stdio:['ignore','pipe','ignore']}).trim()||commit;}catch{/* no git metadata */}
-fs.writeFileSync(path.join(target,'provenance.json'),JSON.stringify({repository:'https://github.com/chuYL666/mijia-win',baseCommit:commit,workingTreeSnapshot:true,entries,files:files.sort((a,b)=>a.path.localeCompare(b.path))},null,2)+'\n');
+fs.writeFileSync(path.join(target,'provenance.json'),JSON.stringify({repository:'https://github.com/chuYL666/MiHome-win',baseCommit:commit,workingTreeSnapshot:true,entries,files:files.sort((a,b)=>a.path.localeCompare(b.path))},null,2)+'\n');
 console.log(`Exported ${files.length} source, style, asset, and license files.`);

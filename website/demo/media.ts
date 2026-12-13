@@ -9,11 +9,11 @@ export class DemoMedia {
  get supported(){return typeof MediaRecorder!=='undefined'&&typeof HTMLCanvasElement.prototype.captureStream==='function'&&!!this.mime;}
  private get mime(){if(typeof MediaRecorder==='undefined')return '';return ['video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm','video/mp4'].find(type=>MediaRecorder.isTypeSupported(type))??'';}
  get elapsed(){return Math.floor((performance.now()-this.started)/1000);}
- async screenshot(canvas:HTMLCanvasElement,index:number){const blob=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,'image/png'));if(blob)download(blob,`米家Desktop-截图-${index+1}-${timestamp()}.png`);}
+ async screenshot(canvas:HTMLCanvasElement,index:number){const blob=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,'image/png'));if(blob)download(blob,`MiHome-win-截图-${index+1}-${timestamp()}.png`);}
  start(canvas:HTMLCanvasElement,index:number){
   if(!this.supported||this.recorder||this.ending)return;
   const mime=this.mime;let stream:MediaStream|undefined;
-  try{stream=canvas.captureStream(20);const recorder=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:4000000});this.stream=stream;this.recorder=recorder;this.index=index;this.frameSize={width:canvas.width,height:canvas.height};this.started=performance.now();this.chunks=[];this.name=`米家Desktop-录制-${index+1}-${timestamp()}.${mime.includes('mp4')?'mp4':'webm'}`;
+  try{stream=canvas.captureStream(20);const recorder=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:4000000});this.stream=stream;this.recorder=recorder;this.index=index;this.frameSize={width:canvas.width,height:canvas.height};this.started=performance.now();this.chunks=[];this.name=`MiHome-win-录制-${index+1}-${timestamp()}.${mime.includes('mp4')?'mp4':'webm'}`;
    recorder.addEventListener('dataavailable',event=>{if(event.data.size)this.chunks.push(event.data);});
    recorder.addEventListener('stop',()=>{if(this.chunks.length)download(new Blob(this.chunks,{type:recorder.mimeType}),this.name);this.chunks=[];this.release();});
    recorder.addEventListener('error',()=>{if(recorder.state!=='inactive')recorder.stop();else this.release();});

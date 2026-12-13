@@ -1,4 +1,4 @@
-export const project = 'chuYL666/mijia-win';
+export const project = 'chuYL666/MiHome-win';
 export const repository = `https://github.com/${project}`;
 export const releasesPage = `${repository}/releases`;
 export const latestReleasePage = `${releasesPage}/latest`;
