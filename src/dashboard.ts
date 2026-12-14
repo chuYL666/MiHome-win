@@ -818,8 +818,10 @@ function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}
  document.body.append(overlay);
  sheet=overlay;
  // 没有关闭按钮，直接把焦点放到第一行（名称按钮或开关）上，键盘也能操作。
+ // preventScroll：聚焦不能把清单带偏，每个分类都要从顶部同一位置开始。
  panel.tabIndex=-1;
- (list.querySelector<HTMLElement>('[data-focus-key]')??panel).focus();
+ list.scrollTop=0;
+ (list.querySelector<HTMLElement>('[data-focus-key]')??panel).focus({preventScroll:true});
 }
 
 function clock(at:number|undefined):string{

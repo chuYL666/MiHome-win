@@ -51,33 +51,25 @@ impl AppState {
             return Err(AppError::invalid("此设备不是摄像机。"));
         }
         let schema = self.specs.panel(&device).await?;
-        let state = self
-            .camera_auxiliary(home_id.clone(), generation, did.clone())
-            .await?;
+        // 先按描述符确认这项控制能不能写，不再先云端预读一次状态：
+        // 警报响的时候摄像机读属性容易超时，旧流程会卡在读状态这一步直接报错，
+        // 表现就是「打开了关不掉、点关闭没反应」。能力和可写性只取决于描述符与在线状态，
+        // 实际结果交给写入后的读回确认。
+        let local = auxiliary::snapshot(&schema, device.shared_read_only, device.online);
         let control = match kind {
-            Kind::Alarm => &state.alarm,
-            Kind::Light => &state.light,
+            Kind::Alarm => &local.alarm,
+            Kind::Light => &local.light,
         };
-        if !control.writable || control.active.is_none() {
+        if !control.supported || !control.writable {
             return Err(AppError::new(
                 "unavailable",
                 control.reason.as_deref().unwrap_or("尚未确认实际状态。"),
                 true,
             ));
         }
-        if control.active == Some(active) {
-            return Ok(auxiliary::Changed {
-                report: state,
-                confirmed: true,
-            });
-        }
-        if control.active != Some(expected_active) {
-            return Err(AppError::new(
-                "stateChanged",
-                "摄像机功能状态已改变，请重新选择。",
-                true,
-            ));
-        }
+        // expected_active 只用于前端表达「它以为现在是什么状态」；这里不再用它拒绝写入，
+        // 避免状态刚变过或预读失败时把用户的关闭操作直接挡掉。
+        let _ = expected_active;
         let Prepared::Property { siid, piid, value } = auxiliary::prepare(
             &schema,
             kind,
@@ -92,7 +84,9 @@ impl AppState {
         let sent = self
             .handle(
                 &cloud,
-                cloud.write_panel_property(&schema, siid, piid, value).await,
+                cloud
+                    .write_panel_property(&schema, siid, piid, value.clone())
+                    .await,
             )
             .await;
         if let Err(error) = sent {
@@ -100,30 +94,50 @@ impl AppState {
                 return Err(error);
             }
         }
-        let mut report = state;
-        for delay in crate::state::ui_control::delays(&[350, 800, 1500]) {
-            tokio::time::sleep(Duration::from_millis(delay)).await;
-            match self
-                .camera_auxiliary(home_id.clone(), generation, did.clone())
-                .await
-            {
-                Ok(actual) => {
-                    report = actual;
-                    let current = match kind {
-                        Kind::Alarm => &report.alarm,
-                        Kind::Light => &report.light,
-                    };
-                    if current.active == Some(active) {
-                        return Ok(auxiliary::Changed {
-                            report,
-                            confirmed: true,
-                        });
+        let mut report = local;
+        for round in 0..2 {
+            for delay in crate::state::ui_control::delays(&[350, 800, 1500]) {
+                tokio::time::sleep(Duration::from_millis(delay)).await;
+                match self
+                    .camera_auxiliary(home_id.clone(), generation, did.clone())
+                    .await
+                {
+                    Ok(actual) => {
+                        report = actual;
+                        let current = match kind {
+                            Kind::Alarm => &report.alarm,
+                            Kind::Light => &report.light,
+                        };
+                        if current.active == Some(active) {
+                            return Ok(auxiliary::Changed {
+                                report,
+                                confirmed: true,
+                            });
+                        }
+                    }
+                    Err(error)
+                        if matches!(error.kind.as_str(), "authExpired" | "staleContext") =>
+                    {
+                        return Err(error)
+                    }
+                    Err(_) => {}
+                }
+            }
+            if round == 0 {
+                // 第一轮读回还没到目标状态：设备忙时可能丢掉一次写入，再补发一次同样的命令。
+                let retry = self
+                    .handle(
+                        &cloud,
+                        cloud
+                            .write_panel_property(&schema, siid, piid, value.clone())
+                            .await,
+                    )
+                    .await;
+                if let Err(error) = retry {
+                    if !write_error_is_uncertain(&error) {
+                        return Err(error);
                     }
                 }
-                Err(error) if matches!(error.kind.as_str(), "authExpired" | "staleContext") => {
-                    return Err(error)
-                }
-                Err(_) => {}
             }
         }
         self.inner
