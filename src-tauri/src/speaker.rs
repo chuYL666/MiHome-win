@@ -480,7 +480,8 @@ mod tests {
     fn merge_tracks_fills_the_title_from_context() {
         let d = device();
         let primary = parse(&d, &json!({"code":0,"info":{"status":1,"volume":40}})).unwrap();
-        assert!(primary.has_song && primary.title.is_none());
+        // 主端点只回了状态和音量，没有任何曲目信息，所以标题得由 context 补。
+        assert!(!primary.has_song && primary.title.is_none());
         let context = parse(
             &d,
             &json!({"code":0,"info":{"device_player_status":{

@@ -231,9 +231,10 @@ mod tests {
 
     #[test]
     fn page_size_and_duplicates_are_rejected_before_catalog_or_session_work() {
-        let mut ids = (0..16).map(|n| n.to_string()).collect::<Vec<_>>();
+        let limit = crate::monitor::MAX_PAGE_CAMERAS;
+        let mut ids = (0..limit).map(|n| n.to_string()).collect::<Vec<_>>();
         assert!(crate::monitor::valid_page(&ids));
-        ids.push("16".into());
+        ids.push(limit.to_string());
         assert!(!crate::monitor::valid_page(&ids));
         assert!(!crate::monitor::valid_page(&[]));
         assert!(!crate::monitor::valid_page(&["one".into(), "one".into()]));

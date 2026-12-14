@@ -96,7 +96,7 @@ fn property_in(panel: &DevicePanel, service: &str, name: &str) -> Option<Propert
 /// Readings worth showing on the card caption, beyond the official layout.
 /// Only standard MIoT property names/units are accepted so we never surface a
 /// same-named setting (e.g. `target-temperature`) as an ambient reading.
-pub(super) fn extra_readings(panel: &DevicePanel) -> Vec<ExtraReading> {
+fn extra_readings(panel: &DevicePanel, items: &[TextItem]) -> Vec<ExtraReading> {
     let category = panel
         .spec_type
         .as_deref()
@@ -122,10 +122,14 @@ pub(super) fn extra_readings(panel: &DevicePanel) -> Vec<ExtraReading> {
             out.push(ExtraReading { property: p, label: "湿度", unit: "%", divisor: 1.0 });
         }
     } else if matches!(category, "water-purifier" | "water-dispenser") {
-        if let Some(p) = property_in(panel, "water-purifier", "temperature")
+        // 饮水机/净水机的「水温」是水的温度，不是常温：官方卡片布局里的
+        // water-dispenser.temperature 在多数机型上翻译成「常温温度」，直接拿来
+        // 当水温会让同一个读数显示两遍（一次常温温度、一次水温）。所以这条补读数
+        // 只在没有官方条目时才有意义，重复的属性在下面统一去掉。
+        let water = property_in(panel, "water-purifier", "temperature")
             .or_else(|| property_in(panel, "water-dispenser", "temperature"))
-            .filter(|p| matches!(p.unit.as_deref(), None | Some("celsius") | Some("℃") | Some("°c")))
-        {
+            .filter(|p| matches!(p.unit.as_deref(), None | Some("celsius") | Some("℃") | Some("°c")));
+        if let Some(p) = water {
             out.push(ExtraReading { property: p, label: "水温", unit: "℃", divisor: 1.0 });
         }
     } else if matches!(
@@ -139,6 +143,14 @@ pub(super) fn extra_readings(panel: &DevicePanel) -> Vec<ExtraReading> {
             out.push(ExtraReading { property: p, label: "剩余时间", unit: " 分钟", divisor });
         }
     }
+    // 官方卡片布局已经显示过的属性不再补一遍：同一个数值挂两个标签既占地方，
+    // 又会把「常温温度」误写成「水温」。
+    out.retain(|extra| {
+        !items.iter().any(|item| {
+            item.gate.primary.siid == extra.property.siid
+                && item.gate.primary.piid == extra.property.piid
+        })
+    });
     out
 }
 
@@ -291,7 +303,6 @@ pub(super) async fn compile(
         result.items=compile_items(config,device,&panel);
         return Ok(result);
     }
-    result.extras = extra_readings(&panel);
     if group_capable { result.group = super::switch_group::GroupPlan::new(device, panel.clone()); }
     result.switch_states = panel
         .services
@@ -304,6 +315,8 @@ pub(super) async fn compile(
     result.shortcut = compile_panel(config, device, &panel)?;
     result.meter = crate::energy::card_power(device, &panel).map(|(p, divisor)| (p.clone(), divisor));
     result.items = compile_items(config, device, &panel);
+    // 补读数要在官方布局的条目之后算：布局已经显示的属性不再补第二遍。
+    result.extras = extra_readings(&panel, &result.items);
     if !result.items.is_empty() && device.online {
         if let Some(urn) = panel.spec_type {
             match resources.language(cloud, urn).await {
@@ -1027,6 +1040,8 @@ mod tests {
     }
     fn plan(panel: DevicePanel, language: Value) -> DisplayPlan {
         let device:Device=serde_json::from_value(json!({"did":panel.did,"model":panel.model,"specType":panel.spec_type,"name":"fixture","online":true,"roomId":"r","roomName":"r"})).unwrap();
+        let items = compile_items(&config(), &device, &panel);
+        let extras = extra_readings(&panel, &items);
         DisplayPlan {
             group: None,
             switch_states: panel
@@ -1039,10 +1054,10 @@ mod tests {
                 })
                 .cloned()
                 .collect(),
-            items: compile_items(&config(), &device, &panel),
+            items,
             shortcut: compile_panel(&config(), &device, &panel).unwrap(),
             meter: None,
-            extras: extra_readings(&panel),
+            extras,
             device,
             language,
         }
@@ -1090,18 +1105,24 @@ mod tests {
     fn property(iid: u32, name: &str, format: &str, unit: &str, range: Value) -> Value {
         json!({"iid":iid,"type":format!("urn:miot-spec-v2:property:{name}:00000000:fixture:1"),"description":name,"format":format,"access":["read","notify","write"],"unit":unit,"value-range":range})
     }
+    /// 直接反序列化成 Property 的属性：spec 里的 iid 要换成 siid/piid。
+    fn model_property(siid: u32, piid: u32, name: &str, format: &str, unit: &str, range: Value) -> Value {
+        json!({"siid":siid,"piid":piid,"name":name,"description":name,"format":format,"access":["read","notify"],"unit":unit,"value-range":range})
+    }
+    /// 插座面板：真实机型的开关服务就叫 switch，卡片副标题才会带开关状态。
+    fn outlet_panel(properties: Value) -> DevicePanel {
+        let device:Device=serde_json::from_value(json!({"did":"fixture","model":"fixture.model","specType":"urn:miot-spec-v2:device:outlet:00000000:fixture:1","name":"fixture","online":true,"roomId":"r","roomName":"r"})).unwrap();
+        crate::spec::parse_panel(&device,&json!({"type":device.spec_type,"services":[{"iid":2,"type":"urn:miot-spec-v2:service:switch:00000000:fixture:1","description":"Switch","properties":properties}]})).unwrap()
+    }
     #[test]
     fn outlet_caption_shows_live_watts_only_while_on() {
         let mut plan = plan(
-            simple(
-                "outlet",
-                json!([property(1, "on", "bool", "none", Value::Null)]),
-            ),
+            outlet_panel(json!([property(1, "on", "bool", "none", Value::Null)])),
             Value::Null,
         );
         plan.shortcut = None;
         plan.meter = Some((
-            serde_json::from_value(property(9, "electric-power", "float", "watt", json!([0.0, 65535.0, 0.01]))).unwrap(),
+            serde_json::from_value(model_property(2, 9, "electric-power", "float", "watt", json!([0.0, 65535.0, 0.01]))).unwrap(),
             10.0,
         ));
         let on = describe(
@@ -1556,7 +1577,7 @@ mod tests {
             {"iid":4,"type":"urn:miot-spec-v2:service:environment:00000000:fixture:1",
              "description":"Environment","properties":[prop(7,"temperature","celsius")]}
         ]));
-        let extras = extra_readings(&panel);
+        let extras = extra_readings(&panel, &[]);
         assert_eq!(extras.len(), 1);
         assert_eq!(extras[0].property.name, "temperature");
         assert_eq!(extras[0].property.siid, 4);
@@ -1571,7 +1592,7 @@ mod tests {
             {"iid":10,"type":"urn:miot-spec-v2:service:enhance:00000000:fixture:1",
              "description":"Enhance","properties":[prop(35,"indoor-humidity-est","percentage")]}
         ]));
-        let extras = extra_readings(&panel);
+        let extras = extra_readings(&panel, &[]);
         assert_eq!(extras.len(), 2);
         assert_eq!(extras[1].property.name, "indoor-humidity-est");
         assert_eq!(extras[1].label, "湿度");
@@ -1584,7 +1605,7 @@ mod tests {
             {"iid":8,"type":"urn:miot-spec-v2:service:water-use-details:00000000:fixture:1",
              "description":"Usage","properties":[prop(2,"pure-water-output","none")]}
         ]));
-        let extras = extra_readings(&panel);
+        let extras = extra_readings(&panel, &[]);
         assert_eq!(extras.len(), 1);
         assert_eq!(extras[0].property.siid, 2);
         assert_eq!(extras[0].property.piid, 3);
@@ -1631,7 +1652,7 @@ mod tests {
                 prop(1,"status","none")
              ]}
         ]));
-        let extras = extra_readings(&washer);
+        let extras = extra_readings(&washer, &[]);
         assert_eq!(extras.len(), 1, "洗衣机应当有一条剩余时间读数");
         assert_eq!(extras[0].property.name, "left-time");
         assert_eq!(extras[0].property.siid, 4);
@@ -1655,7 +1676,7 @@ mod tests {
                  "description":"reservation-lefttime","format":"uint16","unit":"minutes","access":[]}
              ]}
         ]));
-        let extras = extra_readings(&washer);
+        let extras = extra_readings(&washer, &[]);
         assert_eq!(extras.len(), 1);
         assert_eq!(extras[0].property.name, "left-time");
         assert_eq!(extras[0].property.siid, 2);
@@ -1671,7 +1692,7 @@ mod tests {
                 prop(6,"left-time","minutes")
              ]}
         ]));
-        let cooker_extras = extra_readings(&cooker);
+        let cooker_extras = extra_readings(&cooker, &[]);
         assert_eq!(cooker_extras.len(), 1);
         assert_eq!(cooker_extras[0].property.name, "left-time");
         assert_eq!(cooker_extras[0].property.siid, 2);
@@ -1683,7 +1704,7 @@ mod tests {
             {"iid":2,"type":"urn:miot-spec-v2:service:cooker:00000000:fixture:1",
              "description":"Cooker","properties":[prop(6,"left-time","seconds")]}
         ]));
-        let extras = extra_readings(&cooker);
+        let extras = extra_readings(&cooker, &[]);
         assert_eq!(extras.len(), 1);
         assert_eq!(extras[0].divisor, 60.0);
         assert_eq!(extras[0].unit, " 分钟");
@@ -1694,6 +1715,6 @@ mod tests {
             {"iid":2,"type":"urn:miot-spec-v2:service:cooker:00000000:fixture:1",
              "description":"Cooker","properties":[prop(6,"left-time","none")]}
         ]));
-        assert!(extra_readings(&cooker).is_empty(), "没有单位的剩余时间不能当成分钟写进副标题");
+        assert!(extra_readings(&cooker, &[]).is_empty(), "没有单位的剩余时间不能当成分钟写进副标题");
     }
 }

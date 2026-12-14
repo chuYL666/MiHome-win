@@ -98,7 +98,11 @@ fn standard_layout_identity_and_unavailable_reads() {
 
     let spec = serde_json::from_str(include_str!("fixtures/expansion/cuco.plug.cp1.json")).unwrap();
     let (device, panel) = sample("cuco.plug.cp1", &spec);
-    assert!(compile(&config, &device, &panel).is_none());
+    // 插座按标准布局出卡片：主电源开关取自 switch 服务。
+    let plan = compile(&config, &device, &panel).expect("the plug has a standard outlet card");
+    assert_eq!(plan.controls.len(), 1);
+    assert_eq!(plan.controls[0].gate.primary.name, "on");
+    assert_eq!(plan.controls[0].display_label.as_deref(), Some("电源"));
 }
 
 #[test]
@@ -132,3 +136,4 @@ fn switch_card_checks_each_channel_mode_and_sensor_controls_cannot_write() {
         assert!(property_write(c, &describe_control(c, &Values::new()), &json!(20)).is_err());
     }
 }
+

@@ -19,7 +19,8 @@ use std::{
 use std::{net::Ipv4Addr, time::Instant};
 use tokio::sync::{Notify, OnceCell, OwnedSemaphorePermit, Semaphore};
 
-const MAX_PAGE_CAMERAS: usize = 25;
+/// 单页最多带多少台摄像头。监控墙有 25 格的布局，所以上限跟着它走。
+pub(crate) const MAX_PAGE_CAMERAS: usize = 25;
 /// 拉流并发上限：同一时刻最多 6 路在建立 RDT 流，其余摄像头按顺序排队，
 /// 一路成功就绪后再调度下一路。这个常数可按需调整。
 const MAX_ESTABLISHING_STREAMS: usize = 6;

@@ -38,9 +38,9 @@ mod manifest {
     /// `cargo:rustc-link-arg-tests` only reaches `[[test]]` targets and not
     /// the unit-test executable of the library.
     pub fn link_into_every_target() {
-        // Only the MSVC linker understands these switches; the GNU toolchain
-        // uses a different linker and needs no manifest to load the harness.
-        if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
+        // Windows 需要这份清单：它让系统加载 Common Controls v6，缺了它测试可执行
+        // 文件会在加载阶段以 STATUS_ENTRYPOINT_NOT_FOUND 退出。别的平台不需要。
+        if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
             return;
         }
         let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR is set by cargo");
@@ -50,9 +50,11 @@ mod manifest {
         embed_resource::compile_for_everything(&script, embed_resource::NONE)
             .manifest_required()
             .expect("compile the manifest resource");
-        // The linker writes a manifest of its own unless it is told not to, and
-        // that one would collide with the manifest carried by the resource.
-        println!("cargo:rustc-link-arg=/MANIFEST:NO");
+        // MSVC 的链接器默认还会自己生成一份清单，和资源里的这份重复，所以让它
+        // 别生成；GNU 的链接器本来就不生成清单。
+        if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+            println!("cargo:rustc-link-arg=/MANIFEST:NO");
+        }
     }
 
     /// Writes the manifest as a resource script, the same way tauri-winres
