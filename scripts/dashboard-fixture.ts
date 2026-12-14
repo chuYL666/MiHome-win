@@ -35,6 +35,9 @@ const devices: Device[] = [
   device('s1', '散热风扇', 'cuco.plug.cp1', '阿刺', true),
   // 共享摄像头：没有开关通道，deviceStates 里没有 source；仍要在名字后显示「共享」标签。
   device('s2', '楼梯外', 'chuanqmi.camera.ipc021', '杜杰', true),
+  // 洗衣机 / 电饭锅：工作完成气泡的铃铛开关（在线设备清单里能看到）。
+  device('w1', '阳台洗衣机', 'mijia.washer.s1', '阳台', true, 'urn:miot-spec-v2:device:washer:0000A00A:xiaomi:1'),
+  device('k1', '厨房电饭煲', 'chunmi.cooker.eh3', '厨房', true, 'urn:miot-spec-v2:device:cooker:0000A00B:xiaomi:1'),
 ];
 
 const states: Record<string, { on: boolean | null; pending?: boolean; readOnly?: boolean; source?: string; power?: string }> = {
@@ -48,6 +51,7 @@ const states: Record<string, { on: boolean | null; pending?: boolean; readOnly?:
   p6: { on: null },
   // 别人单台共享的插座：清单里同样有开关，来源写施主昵称。
   s1: { on: true, source: '阿莉' },
+  w1: { on: true }, k1: { on: true },
 };
 
 // 摄像头没有开关，在线就是工作中；放一个离线的，确认概览不会把它算进去。
@@ -106,6 +110,9 @@ const draw = () =>
         onAlertSwitch: () => {},
         alertDuration: duration,
         onAlertDuration: value => { duration = value; draw(); },
+        // 洗衣机/电饭锅工作完成气泡：示例只把洗衣机点亮，电饭锅保持默认关闭。
+        applianceAlertSwitches: { w1: true },
+        onApplianceAlertSwitch: () => {},
         onToggleDevice: (did, on) => {
           states[did] = { ...states[did], on };
           draw();

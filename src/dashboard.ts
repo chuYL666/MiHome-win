@@ -6,6 +6,7 @@ import type {DeviceStatusFilter} from './device-status-filter';
 import type {CameraAlertDuration,CameraAlertSwitches} from './camera-alerts';
 import {sampleDailySeries,sampleDailyTotals,sampleRoomSeries} from './dashboard-sample';
 import {cameraCareSupported} from './camera-profiles';
+import {applianceAlertSupported,type ApplianceAlertSwitches} from './appliance-alerts';
 
 /** 一条采样点只包含当场读到的字段，缺项留空，不做插值。 */
 export interface DashboardPoint{at:number;temperature?:number;humidity?:number;power?:number;tds?:number;weight?:number;water?:number}
@@ -554,7 +555,8 @@ function powerField(status:HomeCardStatus|undefined){
 }
 /** 与首页图标卡片、九宫格摄像头共用同一份在线/离线筛选偏好。 */
 export type DashboardStatusFilter=DeviceStatusFilter;
-export interface DashboardOptions{onRefresh?:()=>void;/** 从统计清单里点设备，直接打开它的卡片页。 */onOpenDevice?:(did:string)=>void;/** 在清单里直接开关设备（看板上的灯光/空调/插座）。 */onToggleDevice?:(did:string,on:boolean)=>void;/** 卡片显示偏好按 账号 + 家庭 存，和分屏档位一致。 */account?:string;homeId?:string;/** 「在线设备」清单里的勾选：同时控制首页设备图标卡片。 */statusFilter?:DashboardStatusFilter;onDeviceStatusFilter?:(show:DashboardStatusFilter)=>void;/** 每台摄像头的看家助手气泡通知开关。 */alertSwitches?:CameraAlertSwitches;onAlertSwitch?:(did:string,on:boolean)=>void;/** 气泡停留时长（7/25 秒），在监控清单头部切换。 */alertDuration?:CameraAlertDuration;onAlertDuration?:(value:CameraAlertDuration)=>void}
+export interface DashboardOptions{onRefresh?:()=>void;/** 从统计清单里点设备，直接打开它的卡片页。 */onOpenDevice?:(did:string)=>void;/** 在清单里直接开关设备（看板上的灯光/空调/插座）。 */onToggleDevice?:(did:string,on:boolean)=>void;/** 卡片显示偏好按 账号 + 家庭 存，和分屏档位一致。 */account?:string;homeId?:string;/** 「在线设备」清单里的勾选：同时控制首页设备图标卡片。 */statusFilter?:DashboardStatusFilter;onDeviceStatusFilter?:(show:DashboardStatusFilter)=>void;/** 每台摄像头的看家助手气泡通知开关。 */alertSwitches?:CameraAlertSwitches;onAlertSwitch?:(did:string,on:boolean)=>void;/** 气泡停留时长（7/25 秒），在监控清单头部切换。 */alertDuration?:CameraAlertDuration;onAlertDuration?:(value:CameraAlertDuration)=>void;
+ /** 洗衣机/电饭锅等工作完成气泡：每台家电一个开关，默认关闭。 */applianceAlertSwitches?:ApplianceAlertSwitches;onApplianceAlertSwitch?:(did:string,on:boolean)=>void;/** 只能盯本家庭设备的完成气泡：共享设备没有可轮询的上下文，不显示铃铛。 */applianceAlertDids?:ReadonlySet<string>}
 
 /** 看板上可开关的四张统计卡片。 */
 export type DashboardCard='temperature'|'humidity'|'energy'|'water';
@@ -609,6 +611,10 @@ interface DeviceSheetOptions{
  /** 气泡停留时长与切换回调：只在摄像头清单头部渲染。 */
  alertDuration?:CameraAlertDuration;
  onAlertDuration?:(value:CameraAlertDuration)=>void;
+ /** 洗衣机/电饭锅等工作完成气泡开关（在线设备清单和其他清单里出现时都显示）。 */
+ applianceAlertSwitches?:ApplianceAlertSwitches;
+ onApplianceAlertSwitch?:(did:string,on:boolean)=>void;
+ applianceAlertDids?:ReadonlySet<string>;
 }
 /** 气泡通知开关上的铃铛：开着是铃铛，关掉是同一个铃铛加一道斜线。 */
 function alertBellIcon(on:boolean):SVGSVGElement{
@@ -656,7 +662,7 @@ function alertDurationBar(current:CameraAlertDuration,change:(value:CameraAlertD
  return bar;
 }
 function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}):void{
- const {onOpen,filter=false,status,onStatusChange,states,sharedIds,onToggle,alertSwitches,onAlertSwitch}=options;
+ const {onOpen,filter=false,status,onStatusChange,states,sharedIds,onToggle,alertSwitches,onAlertSwitch,applianceAlertSwitches,onApplianceAlertSwitch,applianceAlertDids}=options;
  // 「在线设备」只是统计清单：只列在线/离线和型号，不给开关；
  // 「监控」摄像头没有电源开关，只有看家助手的气泡通知开关；
  // 灯光/空调/插座这三类清单才显示电源开关。
@@ -763,6 +769,27 @@ function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}
     alert.replaceChildren(alertBellIcon(next));
     alert.setAttribute('aria-label',`${device.name||device.model}：气泡通知${next?'已开启':'已关闭'}`);
     onAlertSwitch!(device.did,next);
+   });
+   row.append(alert);
+  }
+  // 洗衣机/电饭锅这些家电：工作完成时弹气泡。和摄像头铃铛同一套样式，
+  // 默认关着，点亮后才会在任务结束时提醒。
+  if(onApplianceAlertSwitch&&applianceAlertSupported(device)&&(!applianceAlertDids||applianceAlertDids.has(device.did))){
+   const alertOn=applianceAlertSwitches?.[device.did]===true;
+   const alert=element('button','dashboard-sheet-alert');
+   alert.type='button';
+   alert.setAttribute('role','switch');
+   alert.setAttribute('aria-checked',String(alertOn));
+   alert.setAttribute('aria-label',`${device.name||device.model}：完成气泡${alertOn?'已开启':'已关闭'}`);
+   alert.title=alertOn?'工作完成时在右下角弹气泡通知（点击关闭）':'工作完成时不弹气泡通知（点击开启）';
+   alert.dataset.focusKey=`dashboard-sheet-appliance-alert-${device.did}`;
+   alert.append(alertBellIcon(alertOn));
+   alert.addEventListener('click',()=>{
+    const next=!(alert.getAttribute('aria-checked')==='true');
+    alert.setAttribute('aria-checked',String(next));
+    alert.replaceChildren(alertBellIcon(next));
+    alert.setAttribute('aria-label',`${device.name||device.model}：完成气泡${next?'已开启':'已关闭'}`);
+    onApplianceAlertSwitch(device.did,next);
    });
    row.append(alert);
   }
@@ -970,7 +997,7 @@ export function dashboardSection(model:DashboardModel,options:DashboardOptions={
    node.addEventListener('blur',hideChipTip);
    node.addEventListener('click',()=>{
     hideChipTip();
-    deviceSheet(heading,devices,{onOpen:options.onOpenDevice,filter:kind==='filter',status:options.statusFilter,onStatusChange:options.onDeviceStatusFilter,states:model.deviceStates,sharedIds:model.sharedIds,onToggle:options.onToggleDevice,allowToggle,alertSwitches:alert?options.alertSwitches:undefined,onAlertSwitch:alert?options.onAlertSwitch:undefined,alertDuration:alert?options.alertDuration:undefined,onAlertDuration:alert?options.onAlertDuration:undefined});
+    deviceSheet(heading,devices,{onOpen:options.onOpenDevice,filter:kind==='filter',status:options.statusFilter,onStatusChange:options.onDeviceStatusFilter,states:model.deviceStates,sharedIds:model.sharedIds,onToggle:options.onToggleDevice,allowToggle,alertSwitches:alert?options.alertSwitches:undefined,onAlertSwitch:alert?options.onAlertSwitch:undefined,alertDuration:alert?options.alertDuration:undefined,onAlertDuration:alert?options.onAlertDuration:undefined,applianceAlertSwitches:options.applianceAlertSwitches,onApplianceAlertSwitch:options.onApplianceAlertSwitch,applianceAlertDids:options.applianceAlertDids});
    });
   }
   return node;
