@@ -4,6 +4,7 @@ import {dismissOutsideMenu} from './ui/dialog-dismiss';
 import type {Device,HomeCardStatus} from './types';
 import type {DeviceStatusFilter} from './device-status-filter';
 import type {CameraAlertDuration,CameraAlertSwitches} from './camera-alerts';
+import {sampleDailySeries,sampleDailyTotals,sampleRoomSeries} from './dashboard-sample';
 
 /** 一条采样点只包含当场读到的字段，缺项留空，不做插值。 */
 export interface DashboardPoint{at:number;temperature?:number;humidity?:number;power?:number;tds?:number;weight?:number;water?:number}
@@ -348,7 +349,16 @@ export function waterCard(water:DashboardWater|undefined,onOpen?:((did:string)=>
  const card=element('article','dashboard-card');
  card.dataset.metric='water';
  const devices=water?.devices??[];
+ // 账号下没有设备提供用水数据时，用示例曲线填满卡片并标注「示例」。
+ // 要求 water 已初始化（历史取过），避免加载中误当成「无设备」而闪一下假数据。
+ const demo=!!water&&!devices.length&&typeof water.today!=='number'&&(water.days?.length??0)<2;
  const head=element('header','dashboard-card-head',element('span','dashboard-card-label','用水统计'));
+ if(demo){
+  const badge=element('span','dashboard-card-demo','示例');
+  badge.title='账号下暂无设备提供用水数据，这里用示例曲线展示趋势';
+  head.append(badge);
+  card.dataset.demo='true';
+ }
  const list=devices.length?element('div','dashboard-energy-list'):undefined;
  if(list){
   const toggle=element('button','dashboard-energy-toggle',`${devices.length} 台设备`);
@@ -364,13 +374,15 @@ export function waterCard(water:DashboardWater|undefined,onOpen?:((did:string)=>
    list.hidden=open;
   });
   head.append(toggle);
- }else head.append(element('span','dashboard-card-when',water?'暂无用水设备':'读取中'));
+ }else if(!demo)head.append(element('span','dashboard-card-when',water?'暂无用水设备':'读取中'));
  card.append(head);
- const today=typeof water?.today==='number'?water.today:undefined;
+ const sampleDays=demo?sampleDailySeries('water'):undefined;
+ const sampleTotals=sampleDays?sampleDailyTotals(sampleDays):undefined;
+ const today=demo?sampleTotals?.today:typeof water?.today==='number'?water.today:undefined;
  card.append(element('p','dashboard-card-value',
   element('strong','',today===undefined?'--':liter(today)),
   element('span','dashboard-card-unit',today===undefined?'':'L 今日')));
- const month=typeof water?.month==='number'?water.month:undefined;
+ const month=demo?sampleTotals?.month:typeof water?.month==='number'?water.month:undefined;
  card.append(element('p','dashboard-energy-sub',`本月 ${liter(month)} L`));
  if(list){
   for(const device of devices){
@@ -383,25 +395,37 @@ export function waterCard(water:DashboardWater|undefined,onOpen?:((did:string)=>
   }
   card.append(list);
  }
- card.append(sparkline(water?.days??[],' L',true,'云端暂无每日用水记录'));
+ card.append(sparkline(demo?(sampleDays??[]):(water?.days??[]),' L',true,'云端暂无每日用水记录'));
  return card;
 }
 
 export function metricCard(metric:DashboardMetric,points:DashboardPoint[],climate?:{device?:string;manual?:boolean}):HTMLElement{
  const latest=latestSample(points,metric);
- const value=latest?.value;
- const series=chartSamples(points,metric);
+ let series=chartSamples(points,metric);
+ let value=latest?.value;
  const card=element('article','dashboard-card');
  card.dataset.metric=metric;
+ // 账号下没有任何设备为这项提供数据（一个读数都没有）时，用示例曲线把卡片填满，
+ // 并明确标注「示例」，让人能预览趋势又不误当成真实读数。
+ // 要求 climate 已初始化（历史取过）且没有指定温湿度来源设备，避免加载瞬间闪假数据。
+ const demo=value===undefined&&(metric==='temperature'||metric==='humidity')&&!!climate&&!climate.device;
  const head=element('header','dashboard-card-head',element('span','dashboard-card-label',FIELD_LABEL[metric]));
- // 标出读数来自哪台设备，避免「看板温度跟我桌上的温湿度计对不上」时无从判断。
- if(climate?.device&&(metric==='temperature'||metric==='humidity')){
+ if(demo){
+  series=sampleRoomSeries(metric);
+  const last=series[series.length-1]?.value;
+  if(last!==undefined)value=last;
+  const badge=element('span','dashboard-card-demo','示例');
+  badge.title='账号下暂无设备提供这项数据，这里用示例曲线展示趋势';
+  head.append(badge);
+  card.dataset.demo='true';
+ }else if(climate?.device&&(metric==='temperature'||metric==='humidity')){
+  // 标出读数来自哪台设备，避免「看板温度跟我桌上的温湿度计对不上」时无从判断。
   const source=element('span','dashboard-card-source',climate.device);
   source.title=climate.manual?`读数来源：${climate.device}（设置中手动指定）`:`读数来源：${climate.device}（自动接入的温湿度计）`;
   head.append(source);
  }
  // 超过 30 分钟没更新就在标题右边标出读数时刻，别把旧值当成当前值。
- if(latest&&Date.now()-latest.at>30*60*1000){
+ if(!demo&&latest&&Date.now()-latest.at>30*60*1000){
   const when=new Date(latest.at);
   head.append(element('span','dashboard-card-when',`${String(when.getHours()).padStart(2,'0')}:${String(when.getMinutes()).padStart(2,'0')}`));
   card.dataset.stale='true';
@@ -445,8 +469,17 @@ export function energyCard(energy:DashboardEnergy|undefined,onOpen?:((did:string
  const card=element('article','dashboard-card dashboard-energy');
  card.dataset.metric='energy';
  const devices=energy?.devices??[];
+ // 账号下没有设备提供用电数据时，用示例曲线填满卡片并标注「示例」。
+ // 要求 energy 已初始化（历史取过），避免加载中误当成「无设备」而闪一下假数据。
+ const demo=!!energy&&!devices.length&&typeof energy.today!=='number'&&typeof energy.power!=='number'&&(energy?.days?.length??0)<2;
  const head=element('header','dashboard-card-head',
   element('span','dashboard-card-label','用电统计'));
+ if(demo){
+  const badge=element('span','dashboard-card-demo','示例');
+  badge.title='账号下暂无设备提供用电数据，这里用示例曲线展示趋势';
+  head.append(badge);
+  card.dataset.demo='true';
+ }
  // 逐台明细默认折叠，点右上角设备数才展开，卡片先只留两个总数。
  const list=devices.length?element('div','dashboard-energy-list'):undefined;
  if(list){
@@ -463,12 +496,15 @@ export function energyCard(energy:DashboardEnergy|undefined,onOpen?:((did:string
    list.hidden=open;
   });
   head.append(toggle);
- }else head.append(element('span','dashboard-card-when','暂无计量设备'));
+ }else if(!demo)head.append(element('span','dashboard-card-when','暂无计量设备'));
  card.append(head);
- const today=typeof energy?.today==='number'?energy.today:undefined;
- const month=typeof energy?.month==='number'?energy.month:undefined;
+ const sampleDays=demo?sampleDailySeries('energy'):undefined;
+ const sampleTotals=sampleDays?sampleDailyTotals(sampleDays):undefined;
+ const today=demo?sampleTotals?.today:typeof energy?.today==='number'?energy.today:undefined;
+ const month=demo?sampleTotals?.month:typeof energy?.month==='number'?energy.month:undefined;
  // 主数值是「此刻所有计量设备在跑的功率之和」，电量是累计值，放副标。
- const power=typeof energy?.power==='number'&&Number.isFinite(energy.power)?energy.power:undefined;
+ // 示例状态没有「当前功率」这一概念，主数值直接用「今日」电量。
+ const power=demo?undefined:typeof energy?.power==='number'&&Number.isFinite(energy.power)?energy.power:undefined;
  const watts=power===undefined?undefined:powerText(power);
  card.append(element('p','dashboard-card-value',
   element('strong','',watts?watts.text:today===undefined?'--':kwh(today)),
@@ -487,7 +523,7 @@ export function energyCard(energy:DashboardEnergy|undefined,onOpen?:((did:string
   card.append(list);
  }
  // 每日总用电量：纵轴从 0 起，长度就是当天的总量，14 天连着看趋势。
- card.append(sparkline(energy?.days??[],' kWh',true,'近 14 天每日用电'));
+ card.append(sparkline(demo?(sampleDays??[]):(energy?.days??[]),' kWh',true,'近 14 天每日用电'));
  return card;
 }
 

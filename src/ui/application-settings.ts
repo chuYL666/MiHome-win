@@ -67,6 +67,14 @@ export class ApplicationSettingsController{
   const footer=element('footer','settings-about-description');
   for(const [label,page,glyph]of [['GitHub','github','link'],['问题反馈','feedback','info']]as const){const action=button(label,'settings-action settings-about-link',()=>{void this.updateAction(()=>api.openAppProject(page));});action.prepend(icon(glyph));footer.append(action);}
   const history=button('更新日志','settings-action settings-about-link',()=>{void this.updateAction(()=>api.openAppReleaseNotes());});history.prepend(icon('records'));history.dataset.focusKey='app-update-history';footer.append(history);card.append(footer);
+  // 免责声明：第三方客户端说明 + 使用风险提示。刻意用普通区块（不是 details/summary），
+  // 保证关于页只有「更新内容」一个可折叠摘要，也始终把声明呈现在用户眼前。
+  const disclaimer=element('section','settings-about-disclaimer');
+  disclaimer.append(
+   element('h3','settings-about-disclaimer-title','免责声明'),
+   element('p','settings-about-disclaimer-text','MiHome-win 是独立第三方客户端，与小米、米家无隶属关系，也不代表其官方立场。本软件通过小米米家官方接口与你本人的账号授权读写设备数据，请仅用于你有权管理的设备。软件按「现状」提供，不对因设备误操作、云端接口变更或数据丢失造成的损失承担责任；安防、用电等关键场景请勿完全依赖本软件。'),
+  );
+  card.append(disclaimer);
   return card;
  }
  async load(force=false):Promise<void>{if(!isTauri())return;const version=this.version;try{const data=await api.applicationSettings();if(version!==this.version)return;if(this.data&&this.data.update.revision>data.update.revision)data.update=this.data.update;if(data.scope!==this.data?.scope){this.assistant.setAccount(data.scope);++this.version;}else if(this.data&&this.pending&&!force){data.settings=this.data.settings;data.autostart=this.data.autostart;}this.data=data;this.error='';}catch{this.error='设置不可用';}this.changed();}

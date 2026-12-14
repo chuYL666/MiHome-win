@@ -44,7 +44,7 @@ export function mountDesktopFrame(native:DesktopWindow):HTMLElement {
   document.body.classList.add('desktop-framed');
   const bar=element('header','desktop-titlebar');
   const appIcon=element('img','icon');appIcon.src=appIconUrl;appIcon.alt='';appIcon.draggable=false;appIcon.dataset.iconName='desktop:app';appIcon.dataset.iconSource='project-brand';
-  const drag=element('div','desktop-title-drag',appIcon,element('span','','米家'));
+  const drag=element('div','desktop-title-drag',appIcon,element('span','','MiHome'));
   const actions=element('div','desktop-window-actions');
   const monitorActions=element('div','desktop-monitor-actions');
   const exit=element('button','desktop-monitor-action','退出监控');exit.type='button';exit.addEventListener('click',()=>window.dispatchEvent(new Event('monitor-exit')));

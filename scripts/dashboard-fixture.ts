@@ -60,18 +60,20 @@ const monitors: Device[] = [
 const root = document.getElementById('app')!;
 // ?duration=25 预置成 25 秒档，方便截图确认切换后的样子；默认 7 秒档。
 let duration = (Number(new URLSearchParams(location.search).get('duration')) === 25 ? 25 : 7) as 7 | 25;
+// ?demo=1：模拟账号下没有设备提供数据，四张统计卡走示例曲线。
+const demo = new URLSearchParams(location.search).get('demo') === '1';
 const draw = () =>
   root.replaceChildren(
     dashboardSection(
       {
-        points,
+        points: demo ? [] : points,
         devices,
         monitors,
         alertDevices: [...monitors, device('s3', '后门摄像头', 'chuanqmi.camera.ipc021', '杜杰', true)],
         deviceStates: states,
         sharedIds: new Set(['s1', 's2']),
-        climate: { device: '桌面温湿度计', manual: false },
-        energy: {
+        climate: { device: demo ? undefined : '桌面温湿度计', manual: false },
+        energy: demo ? { devices: [], days: [] } : {
           today: 0.52,
           month: 8.61,
           days: energyDays.map((value, index) => ({ at: now - (13 - index) * day, value })),
@@ -81,7 +83,7 @@ const draw = () =>
             { did: 'c', name: '空调伴侣', model: 'lumi.acpartner.mcn02', today: 0.07 },
           ],
         },
-        water: {
+        water: demo ? { devices: [], days: [] } : {
           today: 6.9,
           month: 108.9,
           days: waterDays.map((value, index) => ({ at: now - (13 - index) * day, value })),

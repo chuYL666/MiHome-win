@@ -156,6 +156,9 @@ button.dashboard-chip:focus-visible { outline:2px solid var(--accent,#7aa7ff); o
 .dashboard-card-head { display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
 .dashboard-card-when { font-size:11px; color:var(--text-tertiary,#a8b0b6); font-variant-numeric:tabular-nums; }
 .dashboard-card-source { min-width:0; max-width:60%; font-size:11px; color:var(--text-tertiary,#a8b0b6); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* 「示例」徽标：账号下没有设备为这张卡提供数据时，示例曲线旁边的小标签，提示不是真实读数。 */
+.dashboard-card-demo { flex:none; padding:0 6px; border-radius:999px; font-size:10px; line-height:16px; font-weight:600; letter-spacing:.02em; color:var(--text-secondary,#8c959c); background:var(--surface-tint,#eef2f6); box-shadow:inset 0 0 0 1px var(--border,#e2e7ec); }
+:root[data-theme="dark"] .dashboard-card-demo { color:#a8cadd; background:#2c4657; box-shadow:inset 0 0 0 1px #3f6a80; }
 .dashboard-card[data-stale="true"] .dashboard-card-value strong { color:var(--text-secondary,#8c959c); }
 .dashboard-card-value { margin:0; display:flex; align-items:baseline; gap:4px; }
 .dashboard-card-value strong { font-size:19px; line-height:22px; color:var(--text,#171717); font-variant-numeric:tabular-nums; }

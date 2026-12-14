@@ -34,7 +34,7 @@ pub async fn open(app: &tauri::AppHandle, owner: &tauri::WebviewWindow) -> Resul
                 tauri::WebviewUrl::App("monitor.html".into()),
             )
             .with_environment(webview.environment())
-            .title("米家监控")
+            .title("MiHome监控")
             .inner_size(SIZE.0, SIZE.1)
             .min_inner_size(MINIMUM.0, MINIMUM.1)
             .resizable(true)
