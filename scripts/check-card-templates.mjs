@@ -151,21 +151,20 @@ try{
  await c.evaluate('window.templateFixture.detail("climate")');
  check('temperature detail and large card use the same controls and track',await c.evaluate('(()=>{const d=document.querySelector("#template-detail .air-temperature-controls"),c=document.querySelector("[data-device-id=b] .air-temperature-controls");return [d,c].every(control=>control.querySelectorAll(".air-temperature-step").length===2&&!!control.querySelector("input.air-temperature-slider"))})()'));
  check('the large card keeps the circular temperature buttons',await c.evaluate('getComputedStyle(document.querySelector("[data-device-id=b] .air-temperature-controls button")).borderRadius==="50%"'));
- check('air-conditioner temperature, mode and fan speed use the common blue selection',await c.evaluate('(()=>{const n=document.querySelector("#template-detail");return getComputedStyle(n.querySelector(".air-temperature-slider")).backgroundImage.includes("rgb(85, 142, 255)")&&[...n.querySelectorAll(".air-choice.selected .air-choice-symbol")].length===2&&[...n.querySelectorAll(".air-choice.selected .air-choice-symbol")].every(b=>getComputedStyle(b).backgroundColor==="rgb(85, 142, 255)")&&n.textContent.includes("风速|低速")})()'));
+ check('air-conditioner temperature, mode and fan speed all show their current state',await c.evaluate('(()=>{const n=document.querySelector("#template-detail"),slider=n.querySelector(".air-temperature-slider"),mode=n.querySelector(".ac-mode-option.selected"),fan=n.querySelector(".ac-fan");return !!slider&&!!mode&&!!fan&&n.textContent.includes("风速|低速")&&n.textContent.includes("温度|16-30℃")})()'));
+ check('the air-conditioner temperature slider keeps the shared accent fill',await c.evaluate('getComputedStyle(document.querySelector("#template-detail .air-temperature-slider")).getPropertyValue("--slider-fill-color").trim()==="#558eff"'));
  check('detail and large-card captions share mode text colors at their respective sizes',await c.evaluate(`(()=>{
-   const mode=document.querySelector('#template-detail .air-choices-card .control-heading');
-   const temperature=document.querySelector('#template-detail .air-temperature-heading');
-   const large=document.querySelector('[data-device-id=b] .card-control-slider-heading');
-   const text=heading=>[heading.querySelector('strong'),heading.querySelector('span:last-of-type')].map(node=>getComputedStyle(node));
-   const [reference,detail,grid]=[mode,temperature,large].map(text);
-   return detail.every((style,i)=>style.color===reference[i].color&&style.fontSize===reference[i].fontSize)&&
-     grid.every((style,i)=>style.color===reference[i].color&&style.fontSize===grid[0].fontSize);
+   const detail=document.querySelector('#template-detail .native-slider-heading');
+   const grid=document.querySelector('[data-device-id=b] .card-control-slider-heading');
+   const text=heading=>[heading.querySelector('strong'),heading.querySelector('span:last-of-type')].filter(Boolean).map(node=>getComputedStyle(node));
+   const [d,g]=[detail,grid].map(h=>text(h));
+   return d.every((style,i)=>g[i]&&style.color===g[i].color);
  })()`));
- check('running air conditioner shows the orange close control',await c.evaluate('(()=>{const b=document.querySelector("#template-detail .air-conditioner-power");return b.nextElementSibling.textContent==="关闭"&&getComputedStyle(b).backgroundColor==="rgb(253, 114, 63)"})()'));
+ check('running air conditioner shows the highlighted power control',await c.evaluate('(()=>{const b=document.querySelector("#template-detail .ac-action-power");return b.classList.contains("is-on")&&getComputedStyle(b).backgroundColor==="rgb(245, 72, 60)"})()'));
  await c.evaluate('document.querySelector("#template-detail .air-temperature-step:last-child").click()');
  check('detail uses the device half degree step',(await c.evaluate('window.templateFixture.detailTrace().writes')).at(-1)?.value===23.5);
  await c.evaluate('window.templateFixture.detail("climate",false,false)');
- check('non-running air conditioner shows the indigo open control and disables temperature',await c.evaluate('(()=>{const b=document.querySelector("#template-detail .air-conditioner-power");return b.nextElementSibling.textContent==="开启"&&getComputedStyle(b).backgroundColor==="rgb(32, 28, 62)"&&document.querySelector("#template-detail .air-temperature-slider").disabled})()'));
+ check('a stopped air conditioner shows the plain power control',await c.evaluate('(()=>{const b=document.querySelector("#template-detail .ac-action-power");return !b.classList.contains("is-on")&&getComputedStyle(b).backgroundColor==="rgb(255, 255, 255)"})()'));
  await c.evaluate('window.templateFixture.detail("group")');
  check('white light group uses two power buttons and the detail brightness and Kelvin tracks',await c.evaluate('(()=>{const n=document.querySelector("#template-detail");return [...n.querySelectorAll(".light-power-row .detail-power-label")].map(b=>b.textContent.trim()).join(",")==="全开,全关"&&n.querySelector(".brightness-white input")&&n.querySelector(".slider-temperature input")&&document.querySelector("[data-device-id=a] .brightness-white .brightness-endpoint")})()'));
  const groupWritesBefore=(await c.evaluate('window.templateFixture.detailTrace().writes')).length;

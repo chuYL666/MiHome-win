@@ -86,12 +86,24 @@ pub fn open_app_release_notes() -> Result<()> {
 /// 反馈统一走仓库的 Issues，不再开邮件客户端：邮件里贴不了截图，也追不到进展。
 const REPOSITORY_URL: &str = "https://github.com/chuYL666/MiHome-win";
 
+/// 反馈页的模板：标题先标好是反馈，正文按现象、复现步骤、版本三段留好位置，
+/// 用户不用对着空白页想该写什么。查询串按表单规则转义，中文不会把链接拼坏。
+fn feedback_url() -> String {
+    let title = "【问题反馈】";
+    let body = "请在这里描述遇到的问题：\n\n1. 现象：\n2. 复现步骤：\n3. 设备型号与软件版本：\n";
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("title", title)
+        .append_pair("body", body)
+        .finish();
+    format!("{REPOSITORY_URL}/issues/new?{query}")
+}
+
 #[tauri::command]
 pub fn open_app_project(page: String) -> Result<()> {
     match page.as_str() {
         "github" | "star" => open_project_url(REPOSITORY_URL),
         // 新建 Issue 页，用户点一下就能写，不用先注册邮箱客户端。
-        "feedback" => open_project_url(&format!("{REPOSITORY_URL}/issues/new")),
+        "feedback" => open_project_url(&feedback_url()),
         _ => Err(issue("无效的项目链接。")),
     }
 }

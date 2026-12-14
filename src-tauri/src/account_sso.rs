@@ -150,7 +150,7 @@ mod tests {
             if let Some(gate)=&self.gate{tokio::select!{_=cancel.cancelled()=>return Err(AppError::stale()),_=gate.notified()=>{}}}
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             let user=if self.wrong{"2"}else{&c.user_id};
-            Ok(match sid {Sid::Mijia=>Session::Mijia(credentials(user)),Sid::OAuth=>Session::OAuth(OAuthCredentials{user_id:user.into(),service_token:"mock-oauth".into()}),Sid::Health=>Session::Health(HealthCredentials{user_id:user.into(),security:"AAECAwQFBgcICQoLDA0ODw==".into(),service_token:"mock-health".into(),c_user_id:"mock-cuser".into()})})
+            Ok(match sid {Sid::Mijia=>Session::Mijia(credentials(user)),Sid::OAuth|Sid::Mina=>Session::OAuth(OAuthCredentials{user_id:user.into(),service_token:"mock-oauth".into()}),Sid::Health=>Session::Health(HealthCredentials{user_id:user.into(),security:"AAECAwQFBgcICQoLDA0ODw==".into(),service_token:"mock-health".into(),c_user_id:"mock-cuser".into()})})
         })}
     }
     fn credentials(user:&str)->Credentials{Credentials{user_id:user.into(),security:"AAECAwQFBgcICQoLDA0ODw==".into(),service_token:"mock-mijia".into(),device_id:"mock-device".into(),region:"cn".into(),service_id:"mijia".into(),c_user_id:"mock-cuser".into()}}

@@ -60,7 +60,8 @@ function rememberSettingsFocus(page:HTMLElement,owner:SettingsOwner):void{
 }
 export function captureSettingsView(root:ParentNode,view:SettingsViewState):void{
  const page=root.querySelector<HTMLElement>('.settings-page'),owner=page&&owners.get(page);if(!page||owner?.view!==view)return;
- owner.panel.scrollTop=page.querySelector('.settings-scroll')?.scrollTop??owner.panel.scrollTop;
+ // 桌面面板还在异步加载时读到的 scrollTop 可能只是被钳制过的临时值，保留原目标位置。
+ owner.panel.scrollTop=page.querySelector('.settings-desktop-layout[data-loading=true]')?owner.panel.scrollTop:page.querySelector('.settings-scroll')?.scrollTop??owner.panel.scrollTop;
  // Desktop padding owns per-screen drafts; a second generic copy could revive a reset value.
  for(const input of page.querySelectorAll<HTMLInputElement>('input.settings-number[data-focus-key]')){if(input.closest('.settings-desktop-layout'))continue;const key=input.dataset.focusKey!;if(input.value!==input.defaultValue)(owner.panel.inputDrafts??={})[key]={value:input.value,baseline:input.defaultValue};else if(owner.panel.inputDrafts)delete owner.panel.inputDrafts[key];}
  view.sidebarScrollTop=page.querySelector('.settings-sidebar')?.scrollTop??view.sidebarScrollTop;
@@ -106,7 +107,9 @@ export function settingsPage(props:SettingsProps):HTMLElement{
  });
  scroll.id=`settings-panel-${category}`;scroll.dataset.settingsCategory=category;scroll.setAttribute('role','tabpanel');scroll.setAttribute('aria-labelledby',`settings-nav-${category}`);scroll.tabIndex=-1;
  page.append(element('div','settings-layout',sidebar,scroll));
- scroll.addEventListener('scroll',()=>{if(page.isConnected)panelView.scrollTop=scroll.scrollTop;},{passive:true});
+ // 桌面卡片设置是异步加载的：内容还没撑开时，程序化定位会被浏览器钳到更小的值，
+ // 这次钳制会额外触发一次 scroll 事件，不能当成用户滚动把目标位置覆盖掉。
+ scroll.addEventListener('scroll',()=>{if(page.isConnected&&!page.querySelector('.settings-desktop-layout[data-loading=true]'))panelView.scrollTop=scroll.scrollTop;},{passive:true});
  sidebar.addEventListener('scroll',()=>{if(page.isConnected)view.sidebarScrollTop=sidebar.scrollTop;},{passive:true});
  page.addEventListener('focusin',()=>rememberSettingsFocus(page,owner));
  const section=(id:string,title:string,card:HTMLElement,context='',subsection=false)=>{

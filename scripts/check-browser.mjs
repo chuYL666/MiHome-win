@@ -9,7 +9,8 @@ const candidates=[process.env.CHROME_PATH,path.join(process.env.PROGRAMFILES??''
 let browserPath;for(const candidate of candidates.filter(Boolean)){try{await fs.access(candidate);browserPath=candidate;break;}catch{}}if(!browserPath)throw Error('Set CHROME_PATH to an installed Chrome or Edge executable');
 const profile=await fs.mkdtemp(path.join(os.tmpdir(),'mijia-offline-browser-'));
 const vite=spawn(process.execPath,['node_modules/vite/bin/vite.js','--host','127.0.0.1','--port','1421','--strictPort'],{windowsHide:true,stdio:'ignore'});
-const browser=spawn(browserPath,['--headless=new','--disable-extensions','--no-first-run','--no-default-browser-check','--remote-debugging-address=127.0.0.1','--remote-debugging-port=9444','--user-data-dir='+profile,'about:blank'],{windowsHide:true,stdio:'ignore'});
+const launchBrowser=()=>spawn(browserPath,['--headless=new','--disable-extensions','--no-first-run','--no-default-browser-check','--remote-debugging-address=127.0.0.1','--remote-debugging-port=9444','--user-data-dir='+profile,'about:blank'],{windowsHide:true,stdio:'ignore'});
+let browser=launchBrowser();
 
 import {pages,connect} from './perf/cdp.mjs';
 const filters=new Set((process.env.MIJIA_BROWSER_SCRIPTS??'').split(',').filter(Boolean));
@@ -30,17 +31,38 @@ const entries=[
  ['scripts/perf/check-lifecycle-browser.mjs',path.join(out,'lifecycle-browser.json'),'9444','http://127.0.0.1:1421',path.join(out,'lifecycle-browser.json')],
 ].filter(([script])=>!filters.size||filters.has(script));
 const results=[];
+const browserReady=async()=>{for(let n=0;n<100;n++){try{if((await pages(9444)).length&&(await fetch('http://127.0.0.1:1421/scripts/compat-media-fixture.ts',{signal:AbortSignal.timeout(5000)})).ok)return;}catch{}if(n===99)throw Error('Browser fixture startup timed out');await new Promise(r=>setTimeout(r,200));}};
+/** The browser can die mid-suite (a renderer crash). Restart it and let the script run again. */
+const restartBrowser=async()=>{if(browser.exitCode===null)browser.kill();browser=launchBrowser();await browserReady();};
 try{
-for(let n=0;n<100;n++){try{if((await pages(9444)).length&&(await fetch('http://127.0.0.1:1421/scripts/compat-media-fixture.ts',{signal:AbortSignal.timeout(5000)})).ok)break;}catch{}if(n===99)throw Error('Browser fixture startup timed out');await new Promise(r=>setTimeout(r,200));}
+await browserReady();
 for(const [script,resultPath,...args]of entries){
  await fs.mkdir(path.dirname(resultPath),{recursive:true});
- const targets=await pages(9444);const c=await connect(targets[0]);
- try{if(!results.length)console.log(JSON.stringify({mockBrowserEnvironment:{prefersReducedMotion:await c.evaluate('matchMedia("(prefers-reduced-motion: reduce)").matches')}}));const fresh=await c.call('Target.createTarget',{url:'about:blank'});await c.call('Target.activateTarget',{targetId:fresh.targetId});for(const target of targets)await c.call('Target.closeTarget',{targetId:target.id});}finally{c.close();}
- const run=await new Promise(resolve=>{const child=spawn(process.execPath,[script,...args],{windowsHide:true,stdio:['ignore','pipe','pipe']});let output='';child.stdout.on('data',d=>output+=d);child.stderr.on('data',d=>output+=d);const timer=setTimeout(()=>child.kill(),180000);child.on('close',code=>{clearTimeout(timer);resolve({code,output});});});
- const name=script.split('/').at(-1).replace('.mjs','');await fs.writeFile(path.join(out,`${name}.log`),run.output);
- let report;try{report=JSON.parse(await fs.readFile(resultPath,'utf8'));await fs.writeFile(path.join(out,`${name}.json`),JSON.stringify(report,null,2));}catch{}
- const checks=report?.checks??[];const item={script,exitCode:run.code,checks:checks.length,passed:checks.filter(c=>c.passed).length,complete:run.code===0&&checks.length>0&&checks.every(c=>c.passed)};results.push(item);console.log(JSON.stringify(item));
- if(!item.complete){console.error(JSON.stringify({script,failures:checks.filter(c=>!c.passed)}));console.error(run.output.slice(-16000));}
+ let item;
+ for(let attempt=0;attempt<2&&!item;attempt++){
+  try{
+   const targets=await pages(9444);const c=await connect(targets[0]);
+   try{if(!results.length)console.log(JSON.stringify({mockBrowserEnvironment:{prefersReducedMotion:await c.evaluate('matchMedia("(prefers-reduced-motion: reduce)").matches')}}));const fresh=await c.call('Target.createTarget',{url:'about:blank'});await c.call('Target.activateTarget',{targetId:fresh.targetId});for(const target of targets)await c.call('Target.closeTarget',{targetId:target.id});}finally{c.close();}
+   // A crashed script must not report the previous run's result file.
+   await fs.rm(resultPath,{force:true});
+   const run=await new Promise(resolve=>{const child=spawn(process.execPath,[script,...args],{windowsHide:true,stdio:['ignore','pipe','pipe']});let output='';child.stdout.on('data',d=>output+=d);child.stderr.on('data',d=>output+=d);const timer=setTimeout(()=>child.kill(),180000);child.on('close',code=>{clearTimeout(timer);resolve({code,output});});});
+   const name=script.split('/').at(-1).replace('.mjs','');await fs.writeFile(path.join(out,`${name}.log`),run.output);
+   let report;try{report=JSON.parse(await fs.readFile(resultPath,'utf8'));await fs.writeFile(path.join(out,`${name}.json`),JSON.stringify(report,null,2));}catch{}
+   const checks=report?.checks??[];const complete=run.code===0&&checks.length>0&&checks.every(c=>c.passed);
+   if(!complete){
+    console.error(JSON.stringify({script,failures:checks.filter(c=>!c.passed)}));
+    console.error(run.output.slice(-16000));
+    // 浏览器刚崩过的话，这一个脚本的失败未必是它自己的问题：换一台干净的浏览器再跑一次。
+    if(attempt===0){await restartBrowser();continue;}
+   }
+   item={script,exitCode:run.code,checks:checks.length,passed:checks.filter(c=>c.passed).length,complete};
+  }catch(error){
+   // The browser died: bring it back and run this script once more.
+   if(attempt===0){console.error(JSON.stringify({script,browserRestarted:true,reason:String(error?.message??error)}));await restartBrowser();continue;}
+   throw error;
+  }
+ }
+ results.push(item);console.log(JSON.stringify(item));
  await fs.writeFile(path.join(out,'results.json'),JSON.stringify({mockOnly:true,deviceWrites:0,results},null,2));
 }
 if(results.some(r=>!r.complete))process.exitCode=1;

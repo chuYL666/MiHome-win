@@ -19,7 +19,7 @@ function check(name:string,value:unknown){checks.push({name,passed:!!value});if(
 const wait=()=>new Promise(resolve=>setTimeout(resolve,0));
 function fixture(onCommand?:(op:CameraOperation)=>void){
  const calls:{stop:number;start:number;play:number;pause:number;watch:number;clip:unknown[]}={stop:0,start:0,play:0,pause:0,watch:0,clip:[]};let paused=false;
- const source:CameraSource={cameraFeatures:async()=>({qualities:[],listen:true,talk:true,ptz:false,playback:true}),startCamera:async()=>{calls.start++;return'mock-session';},stopCamera:async()=>{calls.stop++;},readCamera:async()=>[],cameraCommand:async(_context,_id,op)=>{onCommand?.(op);return{state:op.kind==='record'&&op.enabled?'recording':'ready'};},cameraMicrophone:async()=>{},cameraScreenshot:async()=>null};
+ const source:CameraSource={cameraFeatures:async()=>({qualities:[],listen:true,talk:true,ptz:false,playback:true}),startCamera:async()=>{calls.start++;return'mock-session';},stopCamera:async()=>{calls.stop++;},readCamera:async()=>[],cameraCommand:async(_context,_id,op)=>{onCommand?.(op);return{state:op.kind==='record'&&op.enabled?'recording':'ready'};},cameraMicrophone:async()=>{},cameraScreenshot:async()=>null,cameraCare:async()=>({events:[]}),cameraCareThumbnail:async()=>''};
  const player=new CameraPlayer(()=>{},source);document.querySelector('#fixture')!.append(player.stage);
  Reflect.set(player,'context',{homeId:'mock-home',generation:1,did:'mock-camera'});Reflect.set(player,'online',true);Reflect.set(player,'session','mock-session');Reflect.set(player,'busy',true);
  player.video.muted=true;Object.defineProperty(player.video,'paused',{configurable:true,get:()=>paused});player.video.pause=()=>{paused=true;calls.pause++;};player.video.play=async()=>{paused=false;calls.play++;};
@@ -303,7 +303,9 @@ async function run(){
   Reflect.deleteProperty(player,'playClip');
   Reflect.set(player,'attachPlayer',()=>{});
   const click=(selector:string)=>stage.querySelector<HTMLButtonElement>(selector)!.click();
-  const visible=(selector:string)=>!!stage.querySelector(selector)?.getClientRects().length;
+  // 看家助手的事件行在浮条和事件列表里各有一份，浮条在事件页是收起的；
+  // 判定“可见”要按整棵子树找，不能只看第一个命中，否则会读到收起的那一份。
+  const visible=(selector:string)=>[...stage.querySelectorAll(selector)].some(node=>node.getClientRects().length>0);
   try{
    player.applyFeatures({qualities:[],listen:true,talk:false,ptz:false,playback:true,care:true});
    Reflect.set(player,'talkPending',true);Reflect.apply(Reflect.get(player,'updateButtons'),player,[]);

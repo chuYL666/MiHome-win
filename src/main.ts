@@ -37,6 +37,9 @@ import {dismissOnBackdrop} from './ui/dialog-dismiss';
 import {deviceSurfaces} from './ui/device-surfaces';
 import type {CameraPlayer} from './camera-page';
 import {cameraPageEligible} from './camera-eligibility';
+import {cameraCareSupported} from './camera-profiles';
+import {CameraAlertCenter,cameraAlertSeenKey,cameraAlertsKey,readCameraAlertSeen,readCameraAlertSwitches,writeCameraAlertSeen,writeCameraAlertSwitches,type CameraAlertSeen,type CameraAlertSwitches,type CameraAlertTarget} from './camera-alerts';
+import {listenCameraAlertClicks,notifyCameraAlert} from './camera-notify';
 import {loginPage} from './ui/login-page';
 import {IrRemoteState,isIrRemote} from './ir-remote';
 import {irRemotePage} from './ui/ir-remote-page';
@@ -514,6 +517,22 @@ export class App {
   private panelEpoch = 0;
   private presentationRoute=new DevicePresentationRoute();
   private cameraPlayer?:CameraPlayer;
+  /** 看家助手气泡通知：每台摄像头一个开关，报警时在右下角弹系统气泡。 */
+  private cameraAlertSwitches:CameraAlertSwitches={};
+  private cameraAlertSeen:CameraAlertSeen={};
+  private cameraAlertScope='';
+  private cameraAlertClicks?:Promise<(()=>void)|undefined>;
+  private pendingCameraAlarm?:{did:string;date:string;eventId:string};
+  private cameraAlerts=new CameraAlertCenter({
+   targets:()=>this.cameraAlertTargets(),
+   read:(context,date)=>this.transport.cameraCare(context,date),
+   switches:()=>this.cameraAlertSwitches,
+   setSwitch:(did,on)=>this.persistCameraAlertSwitch(did,on),
+   seen:()=>this.cameraAlertSeen,
+   saveSeen:seen=>{this.cameraAlertSeen=seen;writeCameraAlertSeen(cameraAlertSeenKey(this.session?.userId,this.snapshot?.homeId),seen);},
+   notify:alert=>notifyCameraAlert(alert),
+   open:(did,date,eventId)=>void this.openCameraAlarm(did,date,eventId),
+  });
   private mediaPageLoad?:{kind:'camera'|'doorbell';epoch:number;failed:boolean};
   private loadMediaDrawer(kind:'camera'|'doorbell',device:Device):HTMLElement{
     const epoch=this.panelEpoch;
@@ -525,7 +544,7 @@ export class App {
         if(current())this.cameraPlayer=new CameraPlayer(()=>{if(isCloudDoorbell(this.currentDevice()?.model??'')&&this.doorbell.view==='live'){this.cameraPlayer?.dispose();this.doorbell.view='events';this.render(true);}else this.closePanel();}, this.transport);
       }):import('./doorbell-player').then(({DoorbellPlayer})=>{
         if(current())this.doorbellPlayer=new DoorbellPlayer(()=>{this.doorbell.view='events';this.render(true);}, this.transport);
-      })).then(()=>{if(current()){this.mediaPageLoad=undefined;this.render(true);}},()=>{if(current()){pending.failed=true;this.render(true);}});
+      })).then(()=>{if(current()){this.mediaPageLoad=undefined;this.render(true);this.applyPendingCameraAlarm();}},()=>{if(current()){pending.failed=true;this.render(true);}});
       return pending;
     };
     if(load?.kind!==kind||load.epoch!==epoch)load=start();
@@ -831,6 +850,7 @@ export class App {
     if (this.homeRefreshTimer) clearTimeout(this.homeRefreshTimer);
     this.loginTimer = undefined; this.homeRefreshTimer = undefined;
     this.clearPanel(); this.panelRefreshTimer = undefined;
+    this.stopCameraAlerts();
     void this.application.load();this.session = undefined; this.accountProfile=undefined;this.profileError=false;this.homes = []; this.snapshot = undefined; this.selectedHomeId = '';
     this.homesLoading = false; this.homeBusy = false; this.homeError = undefined;
     this.roomId = '*'; this.homeMenuOpen = false; this.resetLocalView();
@@ -1069,6 +1089,7 @@ export class App {
       // 启动阶段 snapshot 还没就绪，采样与云端历史当时都会早退；首页一到就补上。
       this.startGreetingClock();
       this.startDashboardSampling();
+      this.startCameraAlerts();
       void this.pollSpeakerCards();
       void this.pollRouterCards();
       void this.refreshVisibleState();
@@ -1683,6 +1704,65 @@ export class App {
     }
     return devices;
   }
+  /** 看家助手气泡通知：只有支持看家助手的摄像头才会报事件。 */
+  private cameraAlertTargets():CameraAlertTarget[]{
+   const snapshot=this.snapshot;
+   if(!snapshot||!this.session?.loggedIn)return [];
+   const targets:CameraAlertTarget[]=[];
+   for(const device of snapshot.devices){
+    if(!cameraCareSupported(device.model))continue;
+    targets.push({did:device.did,name:device.name||device.model,context:{homeId:snapshot.homeId,generation:snapshot.generation,did:device.did}});
+   }
+   // 共享家庭里的摄像头用它自己家庭的上下文，和打开它的面板时保持一致。
+   for(const entry of this.sharedDeviceEntries()){
+    if(!cameraCareSupported(entry.device.model)||targets.some(target=>target.did===entry.device.did))continue;
+    targets.push({did:entry.device.did,name:entry.device.name||entry.device.model,context:{homeId:entry.home.id,generation:snapshot.generation,did:entry.device.did}});
+   }
+   return targets;
+  }
+  /** 开关和「已经报过的事件」按 账号 + 家庭 分开存，换家庭不会串。 */
+  private loadCameraAlertScope():void{
+   const scope=cameraAlertsKey(this.session?.userId,this.snapshot?.homeId)??'';
+   if(scope===this.cameraAlertScope)return;
+   this.cameraAlertScope=scope;
+   this.cameraAlertSwitches=readCameraAlertSwitches(scope||undefined);
+   this.cameraAlertSeen=readCameraAlertSeen(cameraAlertSeenKey(this.session?.userId,this.snapshot?.homeId));
+  }
+  private persistCameraAlertSwitch(did:string,on:boolean):void{
+   this.loadCameraAlertScope();
+   this.cameraAlertSwitches={...this.cameraAlertSwitches,[did]:on};
+   writeCameraAlertSwitches(cameraAlertsKey(this.session?.userId,this.snapshot?.homeId),this.cameraAlertSwitches);
+  }
+  /** 登录并选中家庭后开始盯看家助手事件；退出登录就停。 */
+  private startCameraAlerts():void{
+   this.loadCameraAlertScope();
+   this.cameraAlerts.start();
+   if(!this.cameraAlertClicks){
+    // 点击监听要一直挂着：系统只在气泡还挂在屏幕上的那几秒里回报点击。
+    this.cameraAlertClicks=listenCameraAlertClicks((did,date,eventId)=>{void this.openCameraAlarm(did,date,eventId);}).catch(()=>undefined);
+   }
+  }
+  private stopCameraAlerts():void{
+   this.cameraAlerts.stop();
+  }
+  /** 点气泡：打开这台摄像头，并直接播放那条报警录像。 */
+  private async openCameraAlarm(did:string,date:string,eventId:string):Promise<void>{
+   const snapshot=this.snapshot;
+   if(!snapshot)return;
+   const shared=this.sharedEntry(did);
+   const device=shared?.device??snapshot.devices.find(item=>item.did===did);
+   if(!device)return;
+   this.pendingCameraAlarm={did,date,eventId};
+   await this.openPanel(device,shared?.home.id);
+   this.applyPendingCameraAlarm();
+  }
+  /** 摄像头页面是异步加载的：等它就位后再把待播的报警录像放进去。 */
+  private applyPendingCameraAlarm():void{
+   const alarm=this.pendingCameraAlarm;
+   if(!alarm||!this.cameraPlayer||this.context?.did!==alarm.did)return;
+   this.pendingCameraAlarm=undefined;
+   void this.cameraPlayer.showCareEvent(alarm.date,alarm.eventId);
+  }
   /** The monitor tile leads the packing order so it always owns the first cell. */
   private gridOrder(ids:string[]):string[]{
     return this.monitorCardActive()?[MONITOR_CARD_ID,...ids]:ids;
@@ -1905,8 +1985,9 @@ export class App {
     if(ok){this.watchCardPower(did);this.refreshDashboard();}
   }
   private dashboardView():HTMLElement|undefined{
-    const snapshot=this.snapshot;
-    if(!snapshot||!snapshot.devices.length)return;
+   const snapshot=this.snapshot;
+   if(!snapshot||!snapshot.devices.length)return;
+   this.loadCameraAlertScope();
     // 共享设备也进看板：统计、品类清单、监控数量都按和自己家庭一样的逻辑走。
     const shared=this.sharedDeviceEntries();
     const sharedByDid=new Map(shared.map(entry=>[entry.device.did,entry]));
@@ -1919,7 +2000,7 @@ export class App {
         model:entry?.device.model,binding:{siid:state.siid,piid:state.piid},homeId:entry?.home.id,
         ...(this.dashboardToggleOverride[did]!==undefined?{on:this.dashboardToggleOverride[did]}:{})};
     }
-    return dashboardSection({points:this.dashboardPoints,devices,monitors,energy:this.dashboardEnergy,water:this.dashboardWater,climate:this.dashboardClimate,deviceStates,sharedIds:new Set(sharedByDid.keys())},{account:this.session?.userId,homeId:snapshot.homeId,onRefresh:()=>this.refreshDashboard(),onOpenDevice:did=>{const entry=sharedByDid.get(did);if(entry){void this.openPanel(entry.device,entry.home.id);return;}void this.openDesktopWidget(snapshot.homeId,did);},onToggleDevice:(did,on)=>void this.toggleDashboardSwitch(did,on,sharedByDid),statusFilter:this.homeStatusFilter,onDeviceStatusFilter:show=>{this.setDeviceStatusFilter(show);}});
+    return dashboardSection({points:this.dashboardPoints,devices,monitors,energy:this.dashboardEnergy,water:this.dashboardWater,climate:this.dashboardClimate,deviceStates,sharedIds:new Set(sharedByDid.keys())},{account:this.session?.userId,homeId:snapshot.homeId,onRefresh:()=>this.refreshDashboard(),onOpenDevice:did=>{const entry=sharedByDid.get(did);if(entry){void this.openPanel(entry.device,entry.home.id);return;}void this.openDesktopWidget(snapshot.homeId,did);},onToggleDevice:(did,on)=>void this.toggleDashboardSwitch(did,on,sharedByDid),statusFilter:this.homeStatusFilter,onDeviceStatusFilter:show=>{this.setDeviceStatusFilter(show);},alertSwitches:this.cameraAlertSwitches,onAlertSwitch:(did,on)=>this.cameraAlerts.setOn(did,on)});
   }
   /** 改在线/离线筛选：存偏好、刷新首页，并通知已经打开的九宫格窗口。 */
   private setDeviceStatusFilter(show:DeviceStatusFilter):void{

@@ -877,6 +877,16 @@ private ensureSecondary(lensId?:number,label?:string):void{
  /** A card in the strip opens the event browser on today's list and starts that
   * clip, which is the same path a tap on a list row takes. */
  private playStripEvent(event:CareEvent):void{void this.openCare().then(()=>this.playCare(event));}
+ /** 从右下角的气泡通知跳进来：打开那一天的事件列表，并直接播放这条报警录像。 */
+ async showCareEvent(date:string,eventId:string):Promise<void>{
+  if(!this.context)return;
+  const features=this.features??await this.loadFeatures(this.context);
+  if(features?.care!==true)return;
+  await this.openCare(date);
+  const event=this.care.find(eventId);
+  if(!event?.playbackAvailable)return;
+  await this.playCare(event);
+ }
  private async openCare(date=cameraDate(Date.now()/1000)):Promise<void>{
   if(!this.context||!this.features?.care||this.recordingOrTalking)return;
   const context={...this.context};

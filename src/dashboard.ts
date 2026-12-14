@@ -3,6 +3,7 @@ import {element} from './ui/dom';
 import {dismissOutsideMenu} from './ui/dialog-dismiss';
 import type {Device,HomeCardStatus} from './types';
 import type {DeviceStatusFilter} from './device-status-filter';
+import type {CameraAlertSwitches} from './camera-alerts';
 
 /** 一条采样点只包含当场读到的字段，缺项留空，不做插值。 */
 export interface DashboardPoint{at:number;temperature?:number;humidity?:number;power?:number;tds?:number;weight?:number;water?:number}
@@ -516,7 +517,7 @@ function powerField(status:HomeCardStatus|undefined){
 }
 /** 与首页图标卡片、九宫格摄像头共用同一份在线/离线筛选偏好。 */
 export type DashboardStatusFilter=DeviceStatusFilter;
-export interface DashboardOptions{onRefresh?:()=>void;/** 从统计清单里点设备，直接打开它的卡片页。 */onOpenDevice?:(did:string)=>void;/** 在清单里直接开关设备（看板上的灯光/空调/插座）。 */onToggleDevice?:(did:string,on:boolean)=>void;/** 卡片显示偏好按 账号 + 家庭 存，和分屏档位一致。 */account?:string;homeId?:string;/** 「在线设备」清单里的勾选：同时控制首页设备图标卡片。 */statusFilter?:DashboardStatusFilter;onDeviceStatusFilter?:(show:DashboardStatusFilter)=>void}
+export interface DashboardOptions{onRefresh?:()=>void;/** 从统计清单里点设备，直接打开它的卡片页。 */onOpenDevice?:(did:string)=>void;/** 在清单里直接开关设备（看板上的灯光/空调/插座）。 */onToggleDevice?:(did:string,on:boolean)=>void;/** 卡片显示偏好按 账号 + 家庭 存，和分屏档位一致。 */account?:string;homeId?:string;/** 「在线设备」清单里的勾选：同时控制首页设备图标卡片。 */statusFilter?:DashboardStatusFilter;onDeviceStatusFilter?:(show:DashboardStatusFilter)=>void;/** 每台摄像头的看家助手气泡通知开关。 */alertSwitches?:CameraAlertSwitches;onAlertSwitch?:(did:string,on:boolean)=>void}
 
 /** 看板上可开关的四张统计卡片。 */
 export type DashboardCard='temperature'|'humidity'|'energy'|'water';
@@ -565,12 +566,37 @@ interface DeviceSheetOptions{
  onToggle?:(did:string,on:boolean)=>void;
  /** 清单是否允许开关：只有灯光/空调/插座传 true，在线统计和监控清单都不给开关。 */
  allowToggle?:boolean;
+ /** 看家助手气泡通知开关：只有摄像头清单有。 */
+ alertSwitches?:CameraAlertSwitches;
+ onAlertSwitch?:(did:string,on:boolean)=>void;
+}
+/** 气泡通知开关上的铃铛：开着是铃铛，关掉是同一个铃铛加一道斜线。 */
+function alertBellIcon(on:boolean):SVGSVGElement{
+ const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
+ svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('class','icon');svg.setAttribute('aria-hidden','true');
+ svg.dataset.iconName=on?'dashboard:alert-bell-on':'dashboard:alert-bell-off';
+ const bell=document.createElementNS(ns,'path');
+ bell.setAttribute('d','M12 4a4.7 4.7 0 0 0-4.7 4.7v3L5.8 14.4h12.4l-1.5-2.7v-3A4.7 4.7 0 0 0 12 4Z');
+ bell.setAttribute('fill','none');bell.setAttribute('stroke','currentColor');bell.setAttribute('stroke-width','1.8');bell.setAttribute('stroke-linejoin','round');
+ const clapper=document.createElementNS(ns,'path');
+ clapper.setAttribute('d','M10 17.4a2 2 0 0 0 4 0');
+ clapper.setAttribute('fill','none');clapper.setAttribute('stroke','currentColor');clapper.setAttribute('stroke-width','1.8');clapper.setAttribute('stroke-linecap','round');
+ svg.append(bell,clapper);
+ if(!on){
+  const slash=document.createElementNS(ns,'path');
+  slash.setAttribute('d','M4.8 4 19.2 20');
+  slash.setAttribute('stroke','currentColor');slash.setAttribute('stroke-width','1.8');slash.setAttribute('stroke-linecap','round');
+  svg.append(slash);
+ }
+ return svg;
 }
 function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}):void{
- const {onOpen,filter=false,status,onStatusChange,states,sharedIds,onToggle}=options;
+ const {onOpen,filter=false,status,onStatusChange,states,sharedIds,onToggle,alertSwitches,onAlertSwitch}=options;
  // 「在线设备」只是统计清单：只列在线/离线和型号，不给开关；
- // 「监控」摄像头也没有开关；只有灯光/空调/插座这三类清单才显示开关。
+ // 「监控」摄像头没有电源开关，只有看家助手的气泡通知开关；
+ // 灯光/空调/插座这三类清单才显示电源开关。
  const showToggle=!filter&&options.allowToggle===true&&!!onToggle;
+ const showAlert=!filter&&!!onAlertSwitch;
  closeDeviceSheet();
  openSheetTitle=title;
  const overlay=element('div','dashboard-sheet');
@@ -650,6 +676,25 @@ function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}
    });
    row.append(toggle);
   }else row.append(element('span','dashboard-sheet-state',device.online?'在线':'离线'));
+  // 看家助手气泡通知开关：摄像头没有电源开关，这里给的是「要不要弹报警气泡」。
+  if(showAlert){
+   const alertOn=alertSwitches?.[device.did]!==false;
+   const alert=element('button','dashboard-sheet-alert');
+   alert.type='button';
+   alert.setAttribute('role','switch');
+   alert.setAttribute('aria-checked',String(alertOn));
+   alert.setAttribute('aria-label',`${device.name||device.model}：气泡通知${alertOn?'已开启':'已关闭'}`);
+   alert.dataset.focusKey=`dashboard-sheet-alert-${device.did}`;
+   alert.append(alertBellIcon(alertOn));
+   alert.addEventListener('click',()=>{
+    const next=!(alert.getAttribute('aria-checked')==='true');
+    alert.setAttribute('aria-checked',String(next));
+    alert.replaceChildren(alertBellIcon(next));
+    alert.setAttribute('aria-label',`${device.name||device.model}：气泡通知${next?'已开启':'已关闭'}`);
+    onAlertSwitch!(device.did,next);
+   });
+   row.append(alert);
+  }
   return row;
  };
  if(filter){
@@ -835,7 +880,7 @@ export function dashboardSection(model:DashboardModel,options:DashboardOptions={
  const overview=element('div','dashboard-overview');
  // 有设备时整块可点，展开清单；一台都没有就只是数字。
  type ChipKind='filter'|'category';
- const chip=(label:string,value:string,extra:string,devices:Device[],kind:ChipKind,allowToggle=false)=>{
+ const chip=(label:string,value:string,extra:string,devices:Device[],kind:ChipKind,allowToggle=false,alert=false)=>{
   const node=element(devices.length?'button':'div','dashboard-chip',
    element('span','dashboard-chip-label',label),element('strong','',value));
   if(extra)node.append(element('span','dashboard-chip-extra',extra));
@@ -852,7 +897,7 @@ export function dashboardSection(model:DashboardModel,options:DashboardOptions={
    node.addEventListener('blur',hideChipTip);
    node.addEventListener('click',()=>{
     hideChipTip();
-    deviceSheet(heading,devices,{onOpen:options.onOpenDevice,filter:kind==='filter',status:options.statusFilter,onStatusChange:options.onDeviceStatusFilter,states:model.deviceStates,sharedIds:model.sharedIds,onToggle:options.onToggleDevice,allowToggle});
+    deviceSheet(heading,devices,{onOpen:options.onOpenDevice,filter:kind==='filter',status:options.statusFilter,onStatusChange:options.onDeviceStatusFilter,states:model.deviceStates,sharedIds:model.sharedIds,onToggle:options.onToggleDevice,allowToggle,alertSwitches:alert?options.alertSwitches:undefined,onAlertSwitch:alert?options.onAlertSwitch:undefined});
    });
   }
   return node;
@@ -862,7 +907,7 @@ export function dashboardSection(model:DashboardModel,options:DashboardOptions={
   chip('灯光',String(lights.length),'台工作中',allLights,'category',true),
   chip('空调',String(airs.length),'台工作中',allAirs,'category',true),
   chip('插座',String(plugs.length),'台工作中',allPlugs,'category',true),
-  chip('监控',String(monitorsOn.length),'台工作中',model.monitors,'category'),
+  chip('监控',String(monitorsOn.length),'台工作中',model.monitors,'category',false,true),
  );
  section.append(overview);
  // 清单开着的时候，设备列表一刷新就按新数据重开一次：摄像头掉线了，

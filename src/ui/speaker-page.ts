@@ -14,7 +14,10 @@ type Props=Omit<ControlEnvironment,'busy'>&{
  panel:DevicePanel;cached:boolean;busy:boolean;state:SpeakerState;artwork:()=>HTMLElement;back:()=>void;
  play:(track:Track)=>void;pending:(track:Track)=>boolean;setPlayback:(property:Property,value:Json)=>void;
 };
-const transportButtons=[['next','下一首'],['playback','播放控制'],['previous','上一首']] as const;
+// 播放控制的顺序按用户直觉：左边上一首，右边下一首。
+export const speakerTransportOrder=['previous','playback','next'] as const;
+const transportLabels={previous:'上一首',playback:'播放控制',next:'下一首'} as const;
+const transportButtons=speakerTransportOrder.map(direction=>[direction,transportLabels[direction]] as const);
 
 export function speakerTransport(...controls: HTMLElement[]): HTMLElement {
  return element('div','speaker-transport device-control-unit',...controls);

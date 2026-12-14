@@ -1452,6 +1452,7 @@ mod desktop {
                 Some(vec!["--autostart"]),
             ))
             .plugin(tauri_plugin_dialog::init())
+            .plugin(tauri_plugin_notification::init())
             .plugin(tauri_plugin_updater::Builder::new().build())
             .plugin(crate::desktop_widgets::wallpaper_plugin())
             .on_window_event(crate::app_runtime::Runtime::event)

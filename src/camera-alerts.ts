@@ -1,0 +1,159 @@
+import {cameraDate} from './camera-time';
+import type {CareEvent,CareReport} from './camera-care';
+import type {DeviceContext} from './types';
+
+/**
+ * 看家助手气泡通知：每台摄像头一个开关。开关打开的摄像头一旦出现新的报警事件，
+ * 就在电脑右下角弹一个系统气泡；点气泡直接跳到这台摄像头并播放那段报警录像。
+ * 这里只放纯逻辑，通知和跳转由调用方接进来，方便离线自检用假传输跑。
+ */
+
+/** 每台摄像头的开关：`false` 表示用户把气泡关了。 */
+export type CameraAlertSwitches=Record<string,boolean>;
+
+/** 已经报过的报警事件，避免重启后把旧事件再弹一遍。 */
+export type CameraAlertSeen=Record<string,string[]>;
+
+export function cameraAlertsKey(account:string|undefined,homeId:string|undefined):string|undefined{
+ if(!account)return;
+ return `mijia.camera-alerts.v1:${JSON.stringify([account,homeId??''])}`;
+}
+
+export function cameraAlertSeenKey(account:string|undefined,homeId:string|undefined):string|undefined{
+ if(!account)return;
+ return `mijia.camera-alerts.seen.v1:${JSON.stringify([account,homeId??''])}`;
+}
+
+function readJson(key:string|undefined):unknown{
+ if(!key)return undefined;
+ try{const raw=localStorage.getItem(key);return raw===null?undefined:JSON.parse(raw);}catch{return undefined;}
+}
+
+export function readCameraAlertSwitches(key:string|undefined):CameraAlertSwitches{
+ const value=readJson(key);
+ if(!value||typeof value!=='object'||Array.isArray(value))return{};
+ const switches:CameraAlertSwitches={};
+ for(const[did,on]of Object.entries(value as Record<string,unknown>))if(typeof on==='boolean')switches[did]=on;
+ return switches;
+}
+
+export function writeCameraAlertSwitches(key:string|undefined,switches:CameraAlertSwitches):void{
+ if(!key)return;
+ try{localStorage.setItem(key,JSON.stringify(switches));}catch{/* 存不下也不影响这次的开关状态。 */}
+}
+
+export function readCameraAlertSeen(key:string|undefined):CameraAlertSeen{
+ const value=readJson(key);
+ if(!value||typeof value!=='object'||Array.isArray(value))return{};
+ const seen:CameraAlertSeen={};
+ for(const[did,ids]of Object.entries(value as Record<string,unknown>)){
+  if(!Array.isArray(ids))continue;
+  seen[did]=ids.filter((id):id is string=>typeof id==='string');
+ }
+ return seen;
+}
+
+export function writeCameraAlertSeen(key:string|undefined,seen:CameraAlertSeen):void{
+ if(!key)return;
+ try{localStorage.setItem(key,JSON.stringify(seen));}catch{/* 存不下就当这次没记住，下次再报一遍。 */}
+}
+
+/** 开关默认是开的：气泡是这个功能本身，开关是用来「关掉某台摄像头」的。 */
+export function cameraAlertSwitchOn(switches:CameraAlertSwitches,did:string):boolean{
+ return switches[did]!==false;
+}
+
+export interface CameraAlertTarget{did:string;name:string;context:DeviceContext}
+
+export interface CameraAlert{
+ did:string;
+ name:string;
+ date:string;
+ event:CareEvent;
+}
+
+export interface CameraAlertCenterOptions{
+ /** 当前家庭里能报看家助手事件的摄像头。 */
+ targets:()=>CameraAlertTarget[];
+ read:(context:DeviceContext,date:string)=>Promise<CareReport>;
+ switches:()=>CameraAlertSwitches;
+ setSwitch:(did:string,on:boolean)=>void;
+ seen:()=>CameraAlertSeen;
+ saveSeen:(seen:CameraAlertSeen)=>void;
+ /** 弹系统气泡。 */
+ notify:(alert:CameraAlert)=>void|Promise<void>;
+ /** 点气泡之后：跳到这台摄像头并播放报警录像。 */
+ open:(did:string,date:string,eventId:string)=>void;
+ now?:()=>number;
+ /** 轮询间隔，默认一分钟。 */
+ interval?:number;
+}
+
+/** 每台摄像头最多记住这么多个事件，够用又不至于把本地存储撑大。 */
+const seenLimit=60;
+
+export class CameraAlertCenter{
+ private timer?:ReturnType<typeof setTimeout>;
+ private polling=false;
+ private epoch=0;
+ private started=false;
+ constructor(private options:CameraAlertCenterOptions){}
+ get interval():number{return this.options.interval??60_000;}
+ /** 某台摄像头的气泡开关。 */
+ isOn(did:string):boolean{return cameraAlertSwitchOn(this.options.switches(),did);}
+ /** 改开关：打开时立刻查一次，不用等下一轮轮询。 */
+ setOn(did:string,on:boolean):void{
+  this.options.setSwitch(did,on);
+  if(on)void this.poll();
+ }
+ start():void{
+  if(this.started)return;
+  this.started=true;
+  this.schedule(8000);
+ }
+ stop():void{
+  this.started=false;++this.epoch;
+  if(this.timer!==undefined)clearTimeout(this.timer);
+  this.timer=undefined;
+ }
+ private schedule(delay:number):void{
+  if(!this.started)return;
+  if(this.timer!==undefined)clearTimeout(this.timer);
+  this.timer=setTimeout(()=>{this.timer=undefined;void this.poll().finally(()=>this.schedule(this.interval));},delay);
+ }
+ /** 查一轮所有开着气泡的摄像头，把新出现的事件弹出来。 */
+ async poll():Promise<void>{
+  if(this.polling)return;
+  const targets=this.options.targets().filter(target=>this.isOn(target.did));
+  if(!targets.length)return;
+  this.polling=true;
+  const epoch=++this.epoch;
+  const date=cameraDate((this.options.now??Date.now)()/1000);
+  const seen=this.options.seen();
+  try{
+   for(const target of targets){
+    if(epoch!==this.epoch)return;
+    let report:CareReport;
+    try{report=await this.options.read(target.context,date);}catch{continue;}
+    if(epoch!==this.epoch)return;
+    const events=report.events??[];
+    if(!(target.did in seen)){
+     // 第一次盯上这台摄像头：把今天已有的事件记下来，不要把旧报警再弹一遍。
+     seen[target.did]=events.map(event=>event.id).slice(0,seenLimit);
+     continue;
+    }
+    const known=new Set(seen[target.did]);
+    for(const event of events){
+     if(known.has(event.id))continue;
+     known.add(event.id);
+     await this.report({did:target.did,name:target.name,date,event});
+    }
+    seen[target.did]=events.map(event=>event.id).slice(0,seenLimit);
+   }
+   this.options.saveSeen(seen);
+  }finally{this.polling=false;}
+ }
+ private async report(alert:CameraAlert):Promise<void>{
+  try{await this.options.notify(alert);}catch{/* 弹不出来就算了，不能影响下一轮轮询。 */}
+ }
+}

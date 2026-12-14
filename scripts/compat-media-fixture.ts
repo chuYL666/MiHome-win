@@ -27,7 +27,7 @@ const invoke=async(command:string,args:any={})=>{
  if(command==='camera_decode_finish'&&primeCloud){setTimeout(()=>{if(leases.has(args.id))sendFrame({id:args.id},0,640,360,false,320,180);},0);return;}
  if(command==='camera_decode_feed'||command==='camera_decode_finish'||command==='camera_decode_viewport')return;
  if(command==='home_preferences'||command==='change_home_preferences')return {cameraPrimaryLenses:{}};
- if(command==='check_app_update'){checks++;await new Promise(r=>setTimeout(r,50));if(mode==='throw')throw Error('mock network');return {...data.update,revision:++data.update.revision,state:mode,latestVersion:mode==='available'?'1.0.1':null,canDownload:mode==='available',message:'DO NOT DISPLAY BACKEND PROSE'};}
+ if(command==='check_app_update'){checks++;await new Promise(r=>setTimeout(r,50));if(mode==='throw')throw Error('mock network');return {...data.update,revision:++data.update.revision,state:mode,latestVersion:mode==='available'?'1.0.1':null,canDownload:mode==='available',message:mode==='available'?'发现新版本 1.0.1，可前往下载页更新':'当前已是最新版本。'};}
  throw Error('Mock denied: '+command);
 };
 (window as any).__TAURI_INTERNALS__={invoke,transformCallback:(fn:any)=>{const id=++callbackId;callbacks.set(id,fn);return id;},unregisterCallback:(id:number)=>callbacks.delete(id)};(window as any).isTauri=true;

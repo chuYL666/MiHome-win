@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "@tauri-apps/api": "^2.8.0",
+    "@tauri-apps/plugin-notification": "2.8.1",
     "echarts": "6.1.0",
     "mpegts.js": "1.8.2",
     "qrcode-generator": "2.0.4"

@@ -270,7 +270,7 @@ export class Tile {
   const viewKey=JSON.stringify([this.revision,this.device.name,this.device.online,unavailable]);if(this.viewKey!==viewKey){this.viewKey=viewKey;this.page.update(context,this.device,{loading:unavailable});}this.page.syncControls(this.quality,this.recording);
   if(unavailable){this.disposePlayer();this.page.unavailable(row.state);this.status(row.state);return;}
   // 离线时播放器已经拆掉，恢复在线后必须重新起一次流，不然一直停在「摄像机离线」。
-  if(recoveredRow){this.reconnectSoon();return;}
+  if(recoveredRow)this.reconnectSoon();
   if(this.failed)return;
   const cloud=this.page.controls.mode==='cloud';
   if(cloud)this.events.length=0;

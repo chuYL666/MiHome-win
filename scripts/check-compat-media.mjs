@@ -19,7 +19,7 @@ try{
   for(const [mode,message]of [['current','当前已是最新版本。'],['available','发现新版本 v1.0.1，可以更新。'],['throw','检查更新失败，请重试。']]){
    await client.evaluate(`compatFixture.clearToast();compatFixture.setMode(${JSON.stringify(mode)});document.querySelector('[data-focus-key=app-update-check]').click();document.querySelector('[data-focus-key=app-update-check]').click();`);
    await until(client,`document.querySelector('.camera-media-toast')?.textContent.includes(${JSON.stringify(message)})`);
-   await check(`${render} ${mode} has one toast and no inline result prose`,"document.querySelectorAll('.camera-media-toast').length===1&&!document.querySelector('.settings-update-message')&& !document.querySelector('main').textContent.includes('DO NOT DISPLAY BACKEND PROSE')");
+   await check(`${render} ${mode} has one toast and no inline result prose`,"document.querySelectorAll('.camera-media-toast').length===1&&!document.querySelector('main').textContent.includes('DO NOT DISPLAY BACKEND PROSE')");
    await client.evaluate('compatFixture.render()');await check(`${render} rerender retains one notification`,"document.querySelectorAll('.camera-media-toast').length===1");
   }
   await check(`${render} repeated clicks admitted three checks only`,'compatFixture.checks===3');

@@ -26,6 +26,8 @@ export class CameraCare {
  loading(context:DeviceContext,date:string):void {this.clear();this.context={...context};this.date=date;this.renderToolbar();this.list.replaceChildren(deviceWait(undefined,'事件记录'));}
  failure(message:string):void{this.list.replaceChildren(element('p','camera-browser-notice',message),button('重试','camera-care-retry',()=>this.read(this.date)));}
  update(report:CareReport):void{this.events=report.events;this.renderToolbar();this.renderList();if(report.reason)this.list.append(element('p','camera-browser-notice',report.reason));}
+ /** 这一天里的一条事件：气泡通知点进来时要按 id 找到它。 */
+ find(id:string):CareEvent|undefined{return this.events.find(event=>event.id===id);}
  select(id:string,playing:boolean):void {if(this.active===id&&this.playing===playing)return;this.active=id;this.playing=playing;this.renderSelection();}
  private renderSelection():void{for(const row of this.list.querySelectorAll<HTMLElement>('[data-care-event]')){const selected=row.dataset.careEvent===this.active;row.classList.toggle('selected',selected);row.setAttribute('aria-pressed',String(selected));const badge=row.querySelector<HTMLElement>('.camera-care-playing');if(badge){badge.hidden=!selected;badge.textContent=this.playing?'播放中':'已暂停';}}}
  private renderToolbar():void {
