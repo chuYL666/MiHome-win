@@ -60,6 +60,8 @@ pub(super) struct ExtraReading {
     pub property: Property,
     pub(super) label: &'static str,
     pub(super) unit: &'static str,
+    /// 把原始读数换算成显示单位（秒 → 分钟用 60，其余为 1）。
+    pub(super) divisor: f64,
 }
 pub(super) struct DisplayPlan {
     pub shortcut: Option<CardPlan>,
@@ -108,7 +110,7 @@ pub(super) fn extra_readings(panel: &DevicePanel) -> Vec<ExtraReading> {
         if let Some(p) = property_in(panel, "environment", "temperature")
             .filter(|p| matches!(p.unit.as_deref(), None | Some("celsius") | Some("℃") | Some("°c")))
         {
-            out.push(ExtraReading { property: p, label: "温度", unit: "℃" });
+            out.push(ExtraReading { property: p, label: "温度", unit: "℃", divisor: 1.0 });
         }
         // Some AC models expose indoor humidity on the `enhance` service rather
         // than `environment`; accept both, preferring a true environment sensor.
@@ -117,17 +119,111 @@ pub(super) fn extra_readings(panel: &DevicePanel) -> Vec<ExtraReading> {
             .or_else(|| property_in(panel, "enhance", "indoor-humidity-est"))
             .filter(|p| matches!(p.unit.as_deref(), Some("percentage") | Some("percent")));
         if let Some(p) = humidity {
-            out.push(ExtraReading { property: p, label: "湿度", unit: "%" });
+            out.push(ExtraReading { property: p, label: "湿度", unit: "%", divisor: 1.0 });
         }
     } else if matches!(category, "water-purifier" | "water-dispenser") {
         if let Some(p) = property_in(panel, "water-purifier", "temperature")
             .or_else(|| property_in(panel, "water-dispenser", "temperature"))
             .filter(|p| matches!(p.unit.as_deref(), None | Some("celsius") | Some("℃") | Some("°c")))
         {
-            out.push(ExtraReading { property: p, label: "水温", unit: "℃" });
+            out.push(ExtraReading { property: p, label: "水温", unit: "℃", divisor: 1.0 });
+        }
+    } else if matches!(
+        category,
+        "washer" | "dryer" | "clothes-dryer" | "cooker" | "pressure-cooker" | "multi-function-cooking-pot"
+    ) {
+        // 洗衣/烹饪进行中的剩余时间。官方卡片布局（home_status_config）里洗衣机只配了
+        // 状态与模式、电饭煲一条都没有，所以这里补一条标准读数，卡片副标题才有得显示。
+        // 只认 left-time：预约用的是 reservation-left-time（另一个属性），不会混进来。
+        if let Some((p, divisor)) = remaining_property(panel) {
+            out.push(ExtraReading { property: p, label: "剩余时间", unit: " 分钟", divisor });
         }
     }
     out
+}
+
+/// 工作剩余时间的属性名：只认这几个，预约/倒计时（reservation-、delay-）一律不算。
+const REMAINING_NAMES: &[&str] = &["left-time", "remaining-time", "remaining-wash-time"];
+
+/// 洗衣机/干衣机/电饭锅的剩余时间属性（值按 divisor 换算成分钟）。
+/// 先按常见 service 顺序查找，再找时间服务（service 名以 "-time" 结尾，
+/// 例如 washer-time / dryer-time / cooker-time），最后在全设备范围内兜底，
+/// 绝不猜一个同名但含义不同的属性。
+pub(super) fn remaining_property(panel: &DevicePanel) -> Option<(Property, f64)> {
+    const CANDIDATES: &[(&str, &str)] = &[
+        ("washer", "left-time"),
+        ("washer", "remaining-time"),
+        ("washer", "remaining-wash-time"),
+        ("time", "left-time"),
+        ("dryer", "left-time"),
+        ("dryer", "remaining-time"),
+        ("clothes-dryer", "left-time"),
+        ("cleanfly-dryer", "left-time"),
+        ("cooker", "left-time"),
+        ("cooker", "remaining-time"),
+        ("pressure-cooker", "left-time"),
+        ("electric-cooker", "left-time"),
+    ];
+    for (service, name) in CANDIDATES {
+        if let Some(found) = remaining_minutes(property_in(panel, service, name)) {
+            return Some(found);
+        }
+    }
+    // 真实机型把工作剩余时间放在时间服务里（service 名是 washer-time 而不是 washer），
+    // 这里按服务族找，同一个服务里同名属性只认一个。
+    for service in panel.services.iter().filter(|s| s.name.ends_with("-time")) {
+        for name in REMAINING_NAMES {
+            let mut fields = service
+                .properties
+                .iter()
+                .filter(|p| p.name == *name && p.access.iter().any(|a| a == "read"));
+            let Some(first) = fields.next() else { continue };
+            if fields.next().is_some() { continue; }
+            if let Some(found) = remaining_minutes(Some(first.clone())) {
+                return Some(found);
+            }
+        }
+    }
+    // 兜底：部分电饭煲把 left-time 放在 custom / custom-property 服务里。
+    // 全设备范围内找候选；同名多个时优先工作剩余时间 left-time，
+    // 其次时间服务里的那个，绝不随便挑一个。
+    let mut hits: Vec<(Property, f64)> = panel
+        .services
+        .iter()
+        .flat_map(|s| s.properties.iter())
+        .filter(|p| REMAINING_NAMES.contains(&p.name.as_str()))
+        .filter_map(|p| remaining_minutes(Some(p.clone())))
+        .collect();
+    if hits.len() == 1 {
+        return Some(hits.remove(0));
+    }
+    if hits.len() > 1 {
+        if let Some(index) = hits.iter().position(|(p, _)| p.name == "left-time") {
+            return Some(hits.remove(index));
+        }
+        let timed = hits.iter().position(|(p, _)| {
+            panel.services.iter().any(|s| {
+                s.name.ends_with("-time")
+                    && s.properties
+                        .iter()
+                        .any(|sp| sp.siid == p.siid && sp.piid == p.piid)
+            })
+        });
+        if let Some(index) = timed {
+            return Some(hits.remove(index));
+        }
+    }
+    None
+}
+
+/// 只接受分钟制或秒制的剩余时间，返回（属性, 换算成分钟的除数）。
+fn remaining_minutes(property: Option<Property>) -> Option<(Property, f64)> {
+    let p = property?;
+    match p.unit.as_deref() {
+        Some("minutes") => Some((p, 1.0)),
+        Some("seconds") => Some((p, 60.0)),
+        _ => None,
+    }
 }
 struct TextItem {
     item: Value,
@@ -465,6 +561,15 @@ fn meter_text(plan: &DisplayPlan, readings: &Readings) -> Option<String> {
     Some(format!("{number}W"))
 }
 
+/// 换算后的读数值：秒制剩余时间换算成分钟，其余保持原值不动。
+fn extra_value(extra: &ExtraReading, raw: Option<Value>) -> Option<Value> {
+    let raw = raw?;
+    if extra.divisor == 1.0 {
+        return Some(raw);
+    }
+    raw.as_f64().map(|value| json!(value / extra.divisor))
+}
+
 /// Format one extra reading as e.g. `温度 25.5℃`. Values are live-only so a
 /// stale cached reading never masquerades as the current ambient condition.
 fn extra_text(extra: &ExtraReading, plan: &DisplayPlan, readings: &Readings) -> Option<String> {
@@ -472,7 +577,7 @@ fn extra_text(extra: &ExtraReading, plan: &DisplayPlan, readings: &Readings) -> 
     if !readings.live.contains(&address) {
         return None;
     }
-    let value = readings.statuses.get(&address)?.as_f64()?;
+    let value = readings.statuses.get(&address)?.as_f64()? / extra.divisor;
     if !value.is_finite() {
         return None;
     }
@@ -692,7 +797,7 @@ fn extra_fields(
         }
         fields.push(StatusField {
             id: field_id(&extra.property),
-            value: readings.statuses.get(&address).cloned(),
+            value: extra_value(extra, readings.statuses.get(&address).cloned()),
             text: extra_text(extra, plan, readings).unwrap_or_default(),
             writable: false,
             visible: true,
@@ -1505,5 +1610,90 @@ mod tests {
         assert_eq!(temp.text, "温度 25.5℃");
         assert!(temp.visible);
         assert!(temp.live);
+    }
+    #[test]
+    fn washer_time_service_remaining_minutes_reach_the_caption() {
+        // 真实机型把工作剩余时间放在 washer-time 服务里（service 名不是 washer），
+        // 只认 washer / time 会漏掉，卡片副标题就少了剩余时间。
+        let washer = spec_panel("washer", json!([
+            {"iid":2,"type":"urn:miot-spec-v2:service:washer:00000000:fixture:1",
+             "description":"Washer","properties":[
+                prop(3,"status","none"),
+                prop(4,"mode","none")
+             ]},
+            {"iid":4,"type":"urn:miot-spec-v2:service:washer-time:00000000:fixture:1",
+             "description":"时间相关","properties":[
+                prop(1,"left-time","minutes"),
+                prop(2,"delay-time","hours")
+             ]},
+            {"iid":5,"type":"urn:miot-spec-v2:service:washer-status:00000000:fixture:1",
+             "description":"洗衣机状态","properties":[
+                prop(1,"status","none")
+             ]}
+        ]));
+        let extras = extra_readings(&washer);
+        assert_eq!(extras.len(), 1, "洗衣机应当有一条剩余时间读数");
+        assert_eq!(extras[0].property.name, "left-time");
+        assert_eq!(extras[0].property.siid, 4);
+        assert_eq!(extras[0].property.piid, 1);
+        assert_eq!(extras[0].label, "剩余时间");
+        assert_eq!(extras[0].unit, " 分钟");
+        assert_eq!(extras[0].divisor, 1.0);
+    }
+    #[test]
+    fn washer_and_cooker_expose_remaining_minutes_for_the_caption() {
+        // 洗衣机的预约剩余时间在另一个（不可读的）属性上，不能被当成工作剩余时间。
+        let washer = spec_panel("washer", json!([
+            {"iid":2,"type":"urn:miot-spec-v2:service:washer:00000000:fixture:1",
+             "description":"Washer","properties":[
+                prop(3,"status","none"),
+                prop(4,"left-time","minutes")
+             ]},
+            {"iid":3,"type":"urn:miot-spec-v2:service:data-logging:00000000:fixture:1",
+             "description":"Data Logging","properties":[
+                {"iid":9,"type":"urn:miot-spec-v2:property:reservation-lefttime:00000000:fixture:1",
+                 "description":"reservation-lefttime","format":"uint16","unit":"minutes","access":[]}
+             ]}
+        ]));
+        let extras = extra_readings(&washer);
+        assert_eq!(extras.len(), 1);
+        assert_eq!(extras[0].property.name, "left-time");
+        assert_eq!(extras[0].property.siid, 2);
+        assert_eq!(extras[0].property.piid, 4);
+        assert_eq!(extras[0].label, "剩余时间");
+        assert_eq!(extras[0].unit, " 分钟");
+        assert_eq!(extras[0].divisor, 1.0);
+
+        let cooker = spec_panel("cooker", json!([
+            {"iid":2,"type":"urn:miot-spec-v2:service:cooker:00000000:fixture:1",
+             "description":"Cooker","properties":[
+                prop(3,"status","none"),
+                prop(6,"left-time","minutes")
+             ]}
+        ]));
+        let cooker_extras = extra_readings(&cooker);
+        assert_eq!(cooker_extras.len(), 1);
+        assert_eq!(cooker_extras[0].property.name, "left-time");
+        assert_eq!(cooker_extras[0].property.siid, 2);
+        assert_eq!(cooker_extras[0].label, "剩余时间");
+    }
+    #[test]
+    fn seconds_based_remaining_time_is_converted_to_minutes() {
+        let cooker = spec_panel("cooker", json!([
+            {"iid":2,"type":"urn:miot-spec-v2:service:cooker:00000000:fixture:1",
+             "description":"Cooker","properties":[prop(6,"left-time","seconds")]}
+        ]));
+        let extras = extra_readings(&cooker);
+        assert_eq!(extras.len(), 1);
+        assert_eq!(extras[0].divisor, 60.0);
+        assert_eq!(extras[0].unit, " 分钟");
+    }
+    #[test]
+    fn unitless_remaining_time_is_not_guessed_as_minutes() {
+        let cooker = spec_panel("cooker", json!([
+            {"iid":2,"type":"urn:miot-spec-v2:service:cooker:00000000:fixture:1",
+             "description":"Cooker","properties":[prop(6,"left-time","none")]}
+        ]));
+        assert!(extra_readings(&cooker).is_empty(), "没有单位的剩余时间不能当成分钟写进副标题");
     }
 }

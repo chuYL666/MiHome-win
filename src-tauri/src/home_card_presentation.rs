@@ -135,6 +135,8 @@ struct ControlPlan {
     appearance: Option<&'static str>,
     curtain_opening: Option<Property>,
     display_label: Option<&'static str>,
+    /// 读数换算：秒制剩余时间除以 60 才是分钟，其余保持原值。
+    divisor: f64,
 }
 struct PresentationPlan {
     template: String,
@@ -350,7 +352,7 @@ fn compile_supplemental(device: &Device, panel: &DevicePanel, urn: &str, categor
     let template = digest(&("standard-large-v1", urn, crate::widget_layout::device_fingerprint(device), fields));
     let mut controls = Vec::new();
     let mut rows = Vec::new();
-    let mut make = |p: &Property, kind, title: &'static str, unit: &str, dependency: Option<(&Property, Value)>| {
+    let mut make = |p: &Property, kind, title: &'static str, unit: &str, divisor: f64, dependency: Option<(&Property, Value)>| {
         let id = digest(&(&template, p.siid, p.piid));
         let (dependencies, operations) = dependency.map_or_else(|| (vec![], vec![]), |(dep, value)| {
             let matcher = json!({"value": value});
@@ -365,6 +367,7 @@ fn compile_supplemental(device: &Device, panel: &DevicePanel, urn: &str, categor
             },
             curtain_opening: curtain.then(|| curtain_opening_property(panel, p.siid)).flatten().cloned(),
             display_label: Some(title),
+            divisor,
             gate: CardPlan { device: device.clone(), kind: "control", card_type: kind, primary: p.clone(),
                 target: p.clone(), operations, dependencies, unresolved_dependency: false, urn: urn.into() } });
         id
@@ -387,7 +390,7 @@ fn compile_supplemental(device: &Device, panel: &DevicePanel, urn: &str, categor
         }).collect();
         if !(2..=4).contains(&channels.len()) { return None; }
         rows.push(channels.into_iter().enumerate().map(|(i, (p, mode))|
-            make(p, 1, ["开关 1", "开关 2", "开关 3", "开关 4"][i], "", mode)).collect());
+            make(p, 1, ["开关 1", "开关 2", "开关 3", "开关 4"][i], "", 1.0, mode)).collect());
     } else if matches!(category, "air-conditioner" | "air-condition-outlet") {
         if panel.services.iter().filter(|s| s.name == "air-conditioner").count() != 1 {
             return None;
@@ -406,8 +409,8 @@ fn compile_supplemental(device: &Device, panel: &DevicePanel, urn: &str, categor
             .or_else(|| valid(&["air-conditioner"], "mode", |p| p.value_list.is_some()).map(|(p, kind)| (p, kind, "模式")))
             .or_else(|| [(&["fan-control"][..], "fan-level"), (&["fan-control"][..], "speed-level"), (&["air-conditioner"][..], "fan-level")]
                 .into_iter().find_map(|(services, role)| valid(services, role, |_| true).map(|(p, kind)| (p, kind, "风速"))))?;
-        rows.push(vec![make(on, 1, "电源", "", None)]);
-        rows.push(vec![make(p, kind, label, display_unit(p), Some((on, json!(true))))]);
+        rows.push(vec![make(on, 1, "电源", "", 1.0, None)]);
+        rows.push(vec![make(p, kind, label, display_unit(p), 1.0, Some((on, json!(true))))]);
     } else {
         let (services, fields): (&[&str], &[(&str, &str)]) = match category {
             "fan" | "ceiling-fan" => (&["fan", "ceiling-fan", "fan-control"], &[("fan-level", "风速"), ("speed-level", "风速"), ("stepless-fan-level", "风速")]),
@@ -427,37 +430,55 @@ fn compile_supplemental(device: &Device, panel: &DevicePanel, urn: &str, categor
         }) {
             let power = unique(services, "on");
             if power.is_some_and(|p| [true, false].into_iter().any(|v| power_value(p, v).is_none())) { return None; }
-            if let Some(on) = power.filter(|p| writable(p)) { rows.push(vec![make(on, 1, "电源", "", None)]); }
-            rows.push(vec![make(p, kind, title, display_unit(p), power.map(|on| {
+            if let Some(on) = power.filter(|p| writable(p)) { rows.push(vec![make(on, 1, "电源", "", 1.0, None)]); }
+            rows.push(vec![make(p, kind, title, display_unit(p), 1.0, power.map(|on| {
                 let value = power_value(on, true).expect("checked power binding");
                 (on, json!(semantic_value(on, &value)))
             }))]);
         } else {
             let sensors = ["air-monitor", "air-quality-sensor", "environment", "temperature-humidity-sensor", "thermometer", "weather-sensor"];
-            let fields: &[(&[&str], &str, &str)] = match category {
-                "temperature-humidity-sensor" | "thermometer" | "weather-sensor" | "air-monitor" | "air-quality-sensor" | "air-fresh" | "fresh-air" => &[
-                    (&sensors, "temperature", "温度"), (&sensors, "relative-humidity", "湿度"),
-                    (&sensors, "pm2.5-density", "PM2.5"), (&sensors, "co2-density", "二氧化碳"),
-                ],
-                "water-purifier" => &[( &["tds-sensor", "water-purifier"], "tds-in", "进水 TDS"), (&["tds-sensor", "water-purifier"], "tds-out", "出水 TDS")],
-                "fridge" | "refrigerator" => &[( &["refrigerating-room", "refrigerating-chamber"], "temperature", "冷藏温度"), (&["freezing-room", "freezing-chamber"], "temperature", "冷冻温度")],
-                "washer" => &[( &["washer"], "status", "洗衣状态"), (&["washer", "time"], "left-time", "剩余时间"), (&["washer", "time"], "remaining-time", "剩余时间"), (&["washer", "time"], "remaining-wash-time", "剩余时间")],
-                _ => &[],
-            };
-            let mut seen = HashSet::new();
-            let mut readings: Vec<_> = fields.iter().rev().filter_map(|&(services, name, title)| {
-                let p = unique(services, name)?;
-                (p.format != "string" && p.format != "bool" && seen.insert(title)).then_some((p, title))
-            }).collect();
-            if readings.is_empty() && matches!(category, "fridge" | "refrigerator") {
-                for (description, title) in [("Freezing Chamber", "冷冻温度"), ("Refrigerating Chamber", "冷藏温度")] {
-                    let mut fields = panel.services.iter().filter(|s| s.name == "fridge-chamber" && s.description == description)
-                        .flat_map(|s| &s.properties).filter(|p| p.name == "temperature" && p.unit.as_deref() == Some("celsius") && readable(p));
-                    if let Some(p) = fields.next().filter(|_| fields.next().is_none()) { readings.push((p, title)); }
+            let mut readings: Vec<(&Property, &'static str, f64)> = Vec::new();
+            // 剩余时间与卡片副标题共用同一份查找。真实机型把它放在
+            // washer-time 服务里，只认 washer / time 服务名会漏掉。
+            let remaining = super::status::remaining_property(panel);
+            if category == "washer" {
+                // 洗衣状态：washer 家族服务（washer / washer-status）里的 status 属性。
+                if let Some(p) = washer_state_property(panel) {
+                    readings.push((p, "洗衣状态", 1.0));
+                }
+                if let Some((property, divisor)) = &remaining {
+                    readings.push((property, "剩余时间", *divisor));
+                }
+            } else {
+                let fields: &[(&[&str], &str, &'static str)] = match category {
+                    "temperature-humidity-sensor" | "thermometer" | "weather-sensor" | "air-monitor" | "air-quality-sensor" | "air-fresh" | "fresh-air" => &[
+                        (&sensors, "temperature", "温度"), (&sensors, "relative-humidity", "湿度"),
+                        (&sensors, "pm2.5-density", "PM2.5"), (&sensors, "co2-density", "二氧化碳"),
+                    ],
+                    "water-purifier" => &[( &["tds-sensor", "water-purifier"], "tds-in", "进水 TDS"), (&["tds-sensor", "water-purifier"], "tds-out", "出水 TDS")],
+                    "fridge" | "refrigerator" => &[( &["refrigerating-room", "refrigerating-chamber"], "temperature", "冷藏温度"), (&["freezing-room", "freezing-chamber"], "temperature", "冷冻温度")],
+                    _ => &[],
+                };
+                let mut seen = HashSet::new();
+                for &(services, name, title) in fields.iter().rev() {
+                    let Some(p) = unique(services, name) else { continue; };
+                    if p.format == "string" || p.format == "bool" || !seen.insert(title) { continue; }
+                    readings.push((p, title, 1.0));
+                }
+                if readings.is_empty() && matches!(category, "fridge" | "refrigerator") {
+                    for (description, title) in [("Freezing Chamber", "冷冻温度"), ("Refrigerating Chamber", "冷藏温度")] {
+                        let mut fields = panel.services.iter().filter(|s| s.name == "fridge-chamber" && s.description == description)
+                            .flat_map(|s| &s.properties).filter(|p| p.name == "temperature" && p.unit.as_deref() == Some("celsius") && readable(p));
+                        if let Some(p) = fields.next().filter(|_| fields.next().is_none()) { readings.push((p, title, 1.0)); }
+                    }
                 }
             }
             if readings.len() < 2 { return None; }
-            rows.push(readings.into_iter().rev().take(3).map(|(p,title)| make(p, READING, title, display_unit(p), None)).collect());
+            rows.push(readings.into_iter().rev().take(3).map(|(p,title,divisor)| {
+                // 秒制剩余时间换算成分钟，和卡片副标题的口径保持一致。
+                let unit = if divisor != 1.0 { " 分钟" } else { display_unit(p) };
+                make(p, READING, title, unit, divisor, None)
+            }).collect());
         }
     }
     Some(PresentationPlan { template, rows, controls })
@@ -505,7 +526,7 @@ fn compile_generic(device: &Device, panel: &DevicePanel, urn: &str, category: &s
     let template = digest(&("generic-large-v1", urn, crate::widget_layout::device_fingerprint(device), fields));
     let mut controls = Vec::new();
     let mut rows = Vec::new();
-    let mut make = |p: &Property, kind, title: &'static str, unit: &str, dependency: Option<(&Property, Value)>| {
+    let mut make = |p: &Property, kind, title: &'static str, unit: &str, divisor: f64, dependency: Option<(&Property, Value)>| {
         let id = digest(&(&template, p.siid, p.piid));
         let (dependencies, operations) = dependency.map_or_else(|| (vec![], vec![]), |(dep, value)| {
             let matcher = json!({"value": value});
@@ -513,7 +534,7 @@ fn compile_generic(device: &Device, panel: &DevicePanel, urn: &str, category: &s
         });
         controls.push(ControlPlan { id: id.clone(), item: json!({"prop":{"prop_unit":unit}}), actions: vec![],
             appearance: match kind { 4 => Some("temperature"), _ => None },
-            curtain_opening: None, display_label: Some(title),
+            curtain_opening: None, display_label: Some(title), divisor,
             gate: CardPlan { device: device.clone(), kind: "control", card_type: kind, primary: p.clone(),
                 target: p.clone(), operations, dependencies, unresolved_dependency: false, urn: urn.into() } });
         id
@@ -544,14 +565,14 @@ fn compile_generic(device: &Device, panel: &DevicePanel, urn: &str, category: &s
     }).filter(|p| adjustment(p).is_some())).flatten();
 
     if let Some(on) = power {
-        rows.push(vec![make(on, 1, "电源", "", None)]);
+        rows.push(vec![make(on, 1, "电源", "", 1.0, None)]);
     }
     if let Some(p) = adjustment_prop {
         let (kind, title) = adjustment_names.iter().find(|(name, _)| *name == p.name)
             .map(|(_name, title)| (adjustment(p).unwrap_or(5), *title)).unwrap_or((5, "调节"));
         let dependency = power.and_then(|on| [true, false].into_iter().find_map(|v| power_value(on, v))
             .map(|v| (on, json!(semantic_value(on, &v)))));
-        rows.push(vec![make(p, kind, title, display_unit(p), dependency)]);
+        rows.push(vec![make(p, kind, title, display_unit(p), 1.0, dependency)]);
     }
 
     // Readings for capability-only devices (router / cooker / camera storage / etc.).
@@ -564,6 +585,8 @@ fn compile_generic(device: &Device, panel: &DevicePanel, urn: &str, category: &s
         ("storage-free-space", "剩余存储"), ("battery-level", "电量"), ("playing-state", "播放状态"),
     ];
     let mut seen = HashSet::new();
+    // 剩余时间与卡片副标题共用同一份查找：秒制在这里也换算成分钟。
+    let remaining = super::status::remaining_property(panel);
     let readings: Vec<_> = reading_fields.iter().rev().filter_map(|&(name, title)| {
         let mut matches = panel.services.iter().flat_map(|s| &s.properties)
             .filter(|p| p.name == name && readable(p) && p.format != "string" && p.format != "bool");
@@ -572,7 +595,14 @@ fn compile_generic(device: &Device, panel: &DevicePanel, urn: &str, category: &s
         seen.insert(title).then_some((p, title))
     }).collect();
     if !readings.is_empty() {
-        rows.push(readings.into_iter().rev().take(3).map(|(p, title)| make(p, READING, title, display_unit(p), None)).collect());
+        rows.push(readings.into_iter().rev().take(3).map(|(p, title)| {
+            let divisor = remaining.as_ref()
+                .filter(|(property, _)| property.siid == p.siid && property.piid == p.piid)
+                .map(|(_, divisor)| *divisor)
+                .unwrap_or(1.0);
+            let unit = if divisor != 1.0 { " 分钟" } else { display_unit(p) };
+            make(p, READING, title, unit, divisor, None)
+        }).collect());
     }
 
     // A device only qualifies when the rules found a real control or at least one reading.
@@ -582,6 +612,24 @@ fn compile_generic(device: &Device, panel: &DevicePanel, urn: &str, category: &s
 
 fn readable(p: &Property) -> bool {
     p.unsupported_reason.is_none() && p.access.iter().any(|a| a == "read")
+}
+
+/// 洗衣机的运行状态属性：washer 家族服务（washer / washer-status）里唯一的 status 属性。
+/// 只按服务族和标准属性名匹配，绝不认型号。
+fn washer_state_property(panel: &DevicePanel) -> Option<&Property> {
+    let mut fields = panel
+        .services
+        .iter()
+        .filter(|s| s.name == "washer" || s.name == "washer-status")
+        .flat_map(|s| s.properties.iter())
+        .filter(|p| {
+            p.name == "status"
+                && readable(p)
+                && p.format != "string"
+                && p.format != "bool"
+        });
+    let first = fields.next()?;
+    fields.next().is_none().then_some(first)
 }
 
 fn display_unit(p: &Property) -> &str {
@@ -776,6 +824,7 @@ fn compile_control(
         curtain_opening: (appearance == Some("curtain-position"))
             .then(|| curtain_opening_property(panel, primary.siid)).flatten().cloned(),
         display_label: None,
+        divisor: 1.0,
         gate: CardPlan {
             device: device.clone(),
             kind: "control",
@@ -908,6 +957,10 @@ fn describe_control(c: &ControlPlan, values: &Values) -> CardControl {
         actual.and_then(truth).map(Value::Bool)
     } else if g.card_type == 2 {
         action.map(|a| Value::String(action_token(a)))
+    } else if c.divisor != 1.0 {
+        // 秒制读数换算成分钟，和卡片副标题说的是同一件事。
+        actual
+            .and_then(|v| v.as_f64().map(|n| json!(n / c.divisor)))
     } else {
         actual.cloned()
     };
@@ -969,6 +1022,16 @@ fn describe_control(c: &ControlPlan, values: &Values) -> CardControl {
             }
         }),
         state: actual.map(|v| {
+            // 秒制读数先换算成分钟，卡片上写的和副标题说的是同一件事。
+            if g.card_type == READING && c.divisor != 1.0 {
+                let minutes = v.as_f64().map(|n| n / c.divisor).unwrap_or_default();
+                let number = if minutes.fract() == 0.0 {
+                    format!("{minutes:.0}")
+                } else {
+                    format!("{minutes:.1}")
+                };
+                return format!("{number} 分钟");
+            }
             let text = semantic_value(&g.primary, v);
             if g.card_type == READING { format!("{}{}", label(&text), display_unit(&g.primary)) } else { text }
         }),
@@ -1545,6 +1608,42 @@ mod tests {
     }
     #[test]
     fn generic_categories_are_in_the_whitelist() { generic_categories_are_eligible(); }
+    #[test]
+    fn washer_large_card_keeps_the_remaining_minutes_reading() {
+        // 真实机型：剩余时间在 washer-time 服务里，洗衣状态在 washer-status 服务里。
+        // 两者都不叫 washer，只按旧的服务名匹配会整条读数都找不到。
+        let services = vec![
+            service(2, "washer", vec![prop(1, "on", "bool", json!({}))], &[]),
+            service(4, "washer-time", vec![prop(1, "left-time", "uint16", json!({"unit":"minutes"}))], &[]),
+            service(5, "washer-status", vec![prop(1, "status", "uint8", json!({"access":["read","notify"],"value-list":[{"value":0,"description":"Idle"},{"value":1,"description":"Washing"}]}))], &[]),
+        ];
+        let (device, panel) = fixture_panel("washer", services);
+        let urn = device.spec_type.clone().unwrap();
+        let plan = compile_supplemental(&device, &panel, &urn, "washer")
+            .expect("洗衣机的标准大卡片应当编译得出来");
+        let labels: Vec<&str> = plan.controls.iter().filter_map(|c| c.display_label).collect();
+        assert!(labels.contains(&"剩余时间"), "大卡片应当有剩余时间读数：{labels:?}");
+        assert!(labels.contains(&"洗衣状态"), "大卡片应当有洗衣状态读数：{labels:?}");
+        let remaining = plan.controls.iter().find(|c| c.display_label == Some("剩余时间")).unwrap();
+        assert_eq!(remaining.gate.primary.siid, 4);
+        assert_eq!(remaining.gate.primary.piid, 1);
+        assert_eq!(remaining.divisor, 1.0);
+    }
+    #[test]
+    fn washer_large_card_converts_seconds_into_minutes() {
+        let services = vec![
+            service(2, "washer", vec![prop(1, "on", "bool", json!({}))], &[]),
+            service(4, "washer-time", vec![prop(1, "left-time", "uint16", json!({"unit":"seconds"}))], &[]),
+            service(5, "washer-status", vec![prop(1, "status", "uint8", json!({"access":["read","notify"]}))], &[]),
+        ];
+        let (device, panel) = fixture_panel("washer", services);
+        let urn = device.spec_type.clone().unwrap();
+        let plan = compile_supplemental(&device, &panel, &urn, "washer")
+            .expect("洗衣机的标准大卡片应当编译得出来");
+        let remaining = plan.controls.iter().find(|c| c.display_label == Some("剩余时间")).unwrap();
+        assert_eq!(remaining.divisor, 60.0, "秒制剩余时间要换算成分钟");
+        assert_eq!(remaining.item["prop"]["prop_unit"], json!(" 分钟"));
+    }
     #[test]
     fn ambiguous_categories_are_not_generic() {
         // Camera's core is the live view (not renderable in a home card) and its

@@ -63,6 +63,13 @@ describe('official homepage state presentation',()=>{
     }]};
     expect(cardCaption(cooker,'厨房',[status])).toBe('厨房 | 剩余 12 分钟');
   });
+  it('hides the cooker remaining minutes once it switches to keep warm',()=>{
+    const cooker={...device,model:'xiaomi.cooker.v1',specType:'urn:miot-spec-v2:device:cooker:0000A00B:xiaomi-cooker:1'};
+    const field={id:'2:3',value:12,text:'12',writable:false,visible:true,live:true,gates:[],
+      format:{kind:'number' as const,label:'剩余时间',options:[],unit:' 分钟',precision:0,min:0,max:120,integral:true,percentage:false}};
+    expect(cardCaption(cooker,'厨房',[{did:cooker.did,text:'保温中',fields:[field]}])).toBe('厨房 | 保温中');
+    expect(cardCaption(cooker,'厨房',[{did:cooker.did,text:'烹饪中',fields:[field]}])).toBe('厨房 | 剩余 12 分钟');
+  });
   it('optimistically changes only a supported power card and keeps the desired intent explicit',()=>{
     const on=cardDisplay(card,device,'on',true);expect(cardActive(on,device)).toBe(true);expect(cardIntent(on)).toBe('off');
     const off=cardDisplay(on,device,'off',true);expect(cardActive(off,device)).toBe(false);expect(cardIntent(off)).toBe('on');

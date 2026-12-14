@@ -1599,7 +1599,8 @@ export class App {
    * 每次渲染都重算一遍太浪费，按「目录数据 + 当前家庭」缓存。
    */
   private sharedMap():Map<string,SharedDeviceEntry>{
-    const data=this.households.data,homeId=this.snapshot?.homeId;
+    // households 在部分离线/模拟环境里还没建好，这里按空目录处理，别让整张卡片网格崩掉。
+    const data=this.households?.data,homeId=this.snapshot?.homeId;
     if(this.sharedCache&&this.sharedCache.data===data&&this.sharedCache.homeId===homeId)return this.sharedCache.map;
     const local=new Set((this.snapshot?.devices??[]).map(device=>device.did));
     const map=new Map<string,SharedDeviceEntry>();

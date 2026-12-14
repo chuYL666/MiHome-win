@@ -35,7 +35,9 @@ export function cardCaption(device:Device,room:string,statuses:HomeCardStatus[]=
   if(remainingCategories.has(category)&&device.online){
     const remaining=liveField(statuses,device.did,'剩余时间'),minutes=numeric(remaining,1,600);
     const unit=remaining?.format.unit??'';
-    if(minutes!==undefined&&/分钟|hour|min|秒|second/i.test(unit)&&!endedState.test(stateTextOf(liveField(statuses,device.did,'洗衣状态'))))
+    // 结束态同时看状态字段（洗衣机的洗衣状态）与卡片主状态文本（电饭煲的烹饪中/保温）。
+    const state=[stateTextOf(liveField(statuses,device.did,'洗衣状态')),observed?.text??''].join(' ');
+    if(minutes!==undefined&&/分钟|hour|min|秒|second/i.test(unit)&&!endedState.test(state))
       return [room,`剩余 ${Math.round(minutes)} 分钟`].filter(Boolean).join(' | ');
   }
   let status=device.online?(projected??observed?.text)?.trim():'离线';
