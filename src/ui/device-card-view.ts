@@ -8,9 +8,9 @@ import {homeShortcut} from './home-shortcut';
 import {officialIcon} from '../icons';
 import {cardSize,type CardSize} from '../card-size';
 /** Desktop card markup, independent of arrangement, drag, account, and IPC. */
-export function deviceCardView(o:{size?:CardSize;device:Device;shortcut:HomeCardEntry|undefined;pending:boolean;artwork:HTMLElement;caption:string;/** 名称后面挂的小标签，用来区分别人共享过来的设备。 */badge?:string;selected:boolean;open:()=>void;activate:(intent:HomeCardIntent)=>void;presentation?:HomeCardPresentation;activateControl?:(id:string,value:Json)=>void}):HTMLElement {
+export function deviceCardView(o:{size?:CardSize;device:Device;shortcut:HomeCardEntry|undefined;pending:boolean;artwork:HTMLElement;caption:string;/** 名称后面挂的小标签，用来区分别人共享过来的设备。 */badge?:string;selected:boolean;open:()=>void;activate:(intent:HomeCardIntent)=>void;presentation?:HomeCardPresentation;activateControl?:(id:string,value:Json)=>void;/** 设备是否真在工作（非仅在线）：由调用方按实时状态判定，和电源开关卡片共用 is-active 高亮。 */working?:boolean}):HTMLElement {
  const {device,shortcut}=o;
- const card=element('article',`device-card${!device.online?' offline':''}${cardActive(shortcut,device)?' is-active':''}`);
+ const card=element('article',`device-card${!device.online?' offline':''}${cardActive(shortcut,device)?' is-active':''}${o.working?' is-working':''}`);
  card.dataset.deviceId=device.did;card.dataset.focusKey=`device-${device.did}`;card.tabIndex=-1;
  if(batteryOnlyCleaner(device))card.dataset.batteryOnly='true';
  card.dataset.cardSize=cardSize(o.size);

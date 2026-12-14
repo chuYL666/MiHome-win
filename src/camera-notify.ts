@@ -1,51 +1,44 @@
-import type {CameraAlert} from './camera-alerts';
+import {invoke} from '@tauri-apps/api/core';
+import {listen} from '@tauri-apps/api/event';
+import type {CameraAlert,CameraAlertDuration} from './camera-alerts';
 
 /**
- * 右下角气泡走系统通知：Windows 会把气泡挂在任务栏右下角，几秒后自动收起，
- * 点气泡时系统把动作回传给这里（只有气泡还在屏幕上时才回传，正好是这几秒）。
- * 插件按需加载，离线自检和监控窗口都不会因此多背一个依赖。
+ * 摄像头报警气泡走 Windows 系统通知：右下角弹出，几秒后自动收进通知中心。
+ *
+ * 发送和点击回传都走 Rust 自己的 command（camera_alert_notify）：它把点击回调挂在
+ * toast 上，横幅还在屏幕上时点、收进通知中心后再点，都会 emit `camera-alert-click`。
+ * 不用通知插件的 onAction——它在 Windows 上是一次性通道，气泡过期那一下就把通道
+ * 关了，之后再点通知中心里的那条就完全没有回传（表现为「点了没反应」）。
  */
-
-type NotificationModule=typeof import('@tauri-apps/plugin-notification');
-let loaded:Promise<NotificationModule>|undefined;
-
-async function notificationModule():Promise<NotificationModule>{
- if(!loaded)loaded=import('@tauri-apps/plugin-notification');
- return loaded;
-}
 
 function clock(seconds:number):string{
  return new Date(seconds*1000).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',hour12:false});
 }
 
 /** 弹一个摄像头报警气泡。系统不允许通知时安静跳过，不打扰用户。 */
-export async function notifyCameraAlert(alert:CameraAlert):Promise<void>{
- const {isPermissionGranted,requestPermission,sendNotification}=await notificationModule();
- let granted=await isPermissionGranted();
- if(!granted)granted=(await requestPermission())==='granted';
- if(!granted)return;
- await sendNotification({
+export async function notifyCameraAlert(alert:CameraAlert,duration:CameraAlertDuration=7):Promise<void>{
+ await invoke('camera_alert_notify',{
   title:`${alert.name} 报警`,
   body:`${alert.event.kind} ${clock(alert.event.time)} · 点击查看录像`,
-  extra:{did:alert.did,date:alert.date,eventId:alert.event.id},
+  did:alert.did,
+  date:alert.date,
+  eventId:alert.event.id,
+  duration,
  });
 }
 
+/** 气泡点击回传的事件载荷。 */
+interface CameraAlertClick{did:string;date:string;eventId:string}
+
 /**
- * 监听气泡上的点击。气泡弹出后系统只在这一小段时间里回报点击，
- * 所以监听要一直挂着，不能等报警发生了才注册。
+ * 监听气泡上的点击。监听要一直挂着：点击可能在气泡弹出后几秒内发生，
+ * 也可能是用户稍后从通知中心点那条通知——两条路径都走同一个事件。
  */
 export async function listenCameraAlertClicks(open:(did:string,date:string,eventId:string)=>void):Promise<()=>void>{
- const {onAction}=await notificationModule();
- const listener=await onAction(event=>{
-  if(event.actionId!=='tap')return;
-  const extra=event.notification?.extra;
-  if(!extra)return;
-  const did=typeof extra.did==='string'?extra.did:'';
-  const date=typeof extra.date==='string'?extra.date:'';
-  const eventId=typeof extra.eventId==='string'?extra.eventId:'';
-  if(!did||!date||!eventId)return;
-  open(did,date,eventId);
+ return listen<CameraAlertClick>('camera-alert-click',event=>{
+  const {did,date,eventId}=event.payload??{} as Partial<CameraAlertClick>;
+  if(typeof did==='string'&&typeof date==='string'&&typeof eventId==='string'&&did&&date&&eventId){
+   open(did,date,eventId);
+  }
  });
- return ()=>{void listener.unregister();};
 }

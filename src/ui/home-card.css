@@ -6,6 +6,9 @@
 .device-card-content { position:absolute; inset:0; display:flex; flex-direction:column; justify-content:space-between; min-width:0; min-height:0; padding:clamp(12px,min(6cqw,8cqh),22px); container-type:size; pointer-events:none; }
 /* The visible shortcut's projected state drives the card fill. */
 .device-card:not(.offline):where(.is-active:not(.has-template-header),.has-template-header:has(.card-template-header .device-shortcut.is-on)) { background:var(--card-active-background); }
+/* 设备真的在工作（剩余时间/工作态读数/开关量，非仅在线）：和电源开关卡片同一套高亮，
+   大卡片也照样生效——工作态不依赖是否有电源快捷按钮。 */
+.device-card:not(.offline).is-working { background:var(--card-active-background); }
 .device-card { --card-control-off-bg:rgb(204,216,225); --card-control-off-fg:#52616b; cursor:pointer; }
 .device-card-open { position:absolute;inset:0;border:0;border-radius:inherit;background:transparent;padding:0;z-index:0; }
 .device-card-top,.device-card-label { pointer-events:none; }

@@ -64,3 +64,38 @@ export function cardDisplay(card:HomeCardEntry,device:Device,value:Json|undefine
 export function cardActive(card:HomeCardEntry|undefined,device:Device):boolean {
   return !!card&&device.online&&!batteryOnlyCleaner(device)&&card.highlight;
 }
+
+/**
+ * 设备是否真的「在工作中」——给卡片背景高亮用，和电源开关卡片同一套 is-active 样式。
+ * 关键：**在线不等于工作**。只读设备上报的真实运行状态，不碰 device.online。
+ *
+ * 三类可靠信号（任一命中即工作）：
+ * 1. 剩余时间读数有效且状态不是结束态（洗衣机/干衣机/电饭锅正在洗/煮）；
+ * 2. 主状态文本是明确的工作词（烹饪中、洗衣中、烘干中、运行中…）且不是结束态；
+ * 3. 布尔开关量（开/电源，或任意可见的 boolean field）读到 true——插座、风扇这类
+ *    没有独立电源卡片、但确实开着工作的设备。
+ */
+const workingState=/烹饪|煮|洗衣|洗涤|脱水|漂洗|烘干|干燥|运行中|运行中|工作中|正在|制水|制冰|净化中|扫地|拖地|busy|running|cooking|washing|drying/i;
+export function deviceCardWorking(device:Device,statuses:HomeCardStatus[]=[]):boolean {
+  if(batteryOnlyCleaner(device))return false;
+  const observed=statuses.find(status=>status.did===device.did);
+  if(!observed||!observed.fields?.length)return false;
+  const fields=observed.fields.filter(field=>field.live&&field.visible);
+  if(!fields.length)return false;
+  const stateText=[observed.text??'',...fields.map(field=>stateTextOf(field))].join(' ');
+  // 明确的结束态一律不点亮，哪怕还残留着剩余时间读数。
+  if(endedState.test(stateText))return false;
+  // 1. 剩余时间：和 cardCaption 用同一判定，非结束态下还在走时就是工作。
+  const remaining=fields.find(field=>field.format.label==='剩余时间');
+  const minutes=numeric(remaining,1,600),unit=remaining?.format.unit??'';
+  if(minutes!==undefined&&/分钟|hour|min|秒|second/i.test(unit))return true;
+  // 2. 主状态文本命中工作词。
+  if(workingState.test(observed.text??''))return true;
+  // 3. 明确的「开关/电源」布尔量读到 true。只认电源类字段：童锁、指示灯这类
+  //    布尔量开着不代表设备在工作，不能被误点亮。switch_states 的 label 为空，也算电源量。
+  return fields.some(field=>{
+    if(field.format.kind!=='boolean'||field.value!==true)return false;
+    const label=field.format.label.trim();
+    return label===''||/^(开关|电源|开|on|power|主开关)$/i.test(label);
+  });
+}

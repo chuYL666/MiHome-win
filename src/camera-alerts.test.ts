@@ -1,5 +1,5 @@
 import {beforeEach,expect,it} from 'vitest';
-import {CameraAlertCenter,cameraAlertSeenKey,cameraAlertsKey,cameraAlertSwitchOn,readCameraAlertSeen,readCameraAlertSwitches,writeCameraAlertSeen,writeCameraAlertSwitches,type CameraAlert,type CameraAlertSeen,type CameraAlertSwitches,type CameraAlertTarget} from './camera-alerts';
+import {CameraAlertCenter,cameraAlertSeenKey,cameraAlertsKey,cameraAlertSwitchOn,readCameraAlertDuration,writeCameraAlertDuration,readCameraAlertSeen,readCameraAlertSwitches,writeCameraAlertSeen,writeCameraAlertSwitches,type CameraAlert,type CameraAlertSeen,type CameraAlertSwitches,type CameraAlertTarget} from './camera-alerts';
 import type {CareEvent,CareReport} from './camera-care';
 
 function stubStorage(){
@@ -38,6 +38,14 @@ it('keeps the bubble off until the user turns it on',()=>{
  expect(cameraAlertSwitchOn({},'a')).toBe(false);
  expect(cameraAlertSwitchOn({a:false},'a')).toBe(false);
  expect(cameraAlertSwitchOn({a:true},'a')).toBe(true);
+});
+
+it('defaults the bubble duration to 7 seconds and remembers 25 when chosen',()=>{
+ expect(readCameraAlertDuration()).toBe(7);
+ writeCameraAlertDuration(25);
+ expect(readCameraAlertDuration()).toBe(25);
+ writeCameraAlertDuration(7);
+ expect(readCameraAlertDuration()).toBe(7);
 });
 
 it('stores the switches per account and home',()=>{

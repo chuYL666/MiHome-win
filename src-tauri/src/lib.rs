@@ -12,6 +12,8 @@ mod bathroom;
 pub mod camera;
 #[cfg(feature = "desktop")]
 pub mod camera_decode;
+#[cfg(feature = "desktop")]
+mod camera_alert;
 pub mod capabilities;
 pub mod ceiling_fan;
 pub mod cloud;
@@ -1571,6 +1573,7 @@ mod desktop {
                 camera_care_video_part,
                 camera_care_video_close,
                 camera_cloud_save,
+                crate::camera_alert::camera_alert_notify,
                 vacuum,
                 vacuum_map,
                 change_vacuum,

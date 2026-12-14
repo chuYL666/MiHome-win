@@ -3,7 +3,7 @@ import {element} from './ui/dom';
 import {dismissOutsideMenu} from './ui/dialog-dismiss';
 import type {Device,HomeCardStatus} from './types';
 import type {DeviceStatusFilter} from './device-status-filter';
-import type {CameraAlertSwitches} from './camera-alerts';
+import type {CameraAlertDuration,CameraAlertSwitches} from './camera-alerts';
 
 /** 一条采样点只包含当场读到的字段，缺项留空，不做插值。 */
 export interface DashboardPoint{at:number;temperature?:number;humidity?:number;power?:number;tds?:number;weight?:number;water?:number}
@@ -493,7 +493,7 @@ export function energyCard(energy:DashboardEnergy|undefined,onOpen?:((did:string
 
 /** 看板清单里每台设备的开关读数与写入通道。 */
 export interface DashboardDeviceState{on:boolean|null;pending?:boolean;readOnly?:boolean;source?:string;power?:string;model?:string;/** 直接写属性用的通道（首页卡片或共享设备探测到的 on）。 */binding?:{siid:number;piid:number};/** 写入要用的家庭 id（共享设备用施主家庭）。 */homeId?:string}
-export interface DashboardModel{points:DashboardPoint[];devices:Device[];monitors:Device[];energy?:DashboardEnergy;water?:DashboardWater;/** 温度/湿度的来源设备（手动指定或自动接入的温湿度计）。 */climate?:{device?:string;manual?:boolean};/** 每台设备当前的开关状态，供分类清单显示和直接开关。 */deviceStates?:Record<string,DashboardDeviceState>;/** 共享设备的 did：清单里在设备名后挂「共享」标签，和家庭自有设备区分。 */sharedIds?:ReadonlySet<string>}
+export interface DashboardModel{points:DashboardPoint[];devices:Device[];monitors:Device[];energy?:DashboardEnergy;water?:DashboardWater;/** 温度/湿度的来源设备（手动指定或自动接入的温湿度计）。 */climate?:{device?:string;manual?:boolean};/** 每台设备当前的开关状态，供分类清单显示和直接开关。 */deviceStates?:Record<string,DashboardDeviceState>;/** 共享设备的 did：清单里在设备名后挂「共享」标签，和家庭自有设备区分。 */sharedIds?:ReadonlySet<string>;/** 「监控」清单里要列设备的范围：所有支持看家助手的摄像头（含未加入九宫格的），让每台能弹气泡的摄像头都有开关。统计数字仍用 monitors。 */alertDevices?:Device[]}
 
 /** 从首页卡片状态里取设备已格式化的实时功率文案（如「12.3W」），看板清单直接复用。 */
 export function cardPowerText(status:HomeCardStatus|undefined):string|undefined{
@@ -517,7 +517,7 @@ function powerField(status:HomeCardStatus|undefined){
 }
 /** 与首页图标卡片、九宫格摄像头共用同一份在线/离线筛选偏好。 */
 export type DashboardStatusFilter=DeviceStatusFilter;
-export interface DashboardOptions{onRefresh?:()=>void;/** 从统计清单里点设备，直接打开它的卡片页。 */onOpenDevice?:(did:string)=>void;/** 在清单里直接开关设备（看板上的灯光/空调/插座）。 */onToggleDevice?:(did:string,on:boolean)=>void;/** 卡片显示偏好按 账号 + 家庭 存，和分屏档位一致。 */account?:string;homeId?:string;/** 「在线设备」清单里的勾选：同时控制首页设备图标卡片。 */statusFilter?:DashboardStatusFilter;onDeviceStatusFilter?:(show:DashboardStatusFilter)=>void;/** 每台摄像头的看家助手气泡通知开关。 */alertSwitches?:CameraAlertSwitches;onAlertSwitch?:(did:string,on:boolean)=>void}
+export interface DashboardOptions{onRefresh?:()=>void;/** 从统计清单里点设备，直接打开它的卡片页。 */onOpenDevice?:(did:string)=>void;/** 在清单里直接开关设备（看板上的灯光/空调/插座）。 */onToggleDevice?:(did:string,on:boolean)=>void;/** 卡片显示偏好按 账号 + 家庭 存，和分屏档位一致。 */account?:string;homeId?:string;/** 「在线设备」清单里的勾选：同时控制首页设备图标卡片。 */statusFilter?:DashboardStatusFilter;onDeviceStatusFilter?:(show:DashboardStatusFilter)=>void;/** 每台摄像头的看家助手气泡通知开关。 */alertSwitches?:CameraAlertSwitches;onAlertSwitch?:(did:string,on:boolean)=>void;/** 气泡停留时长（7/25 秒），在监控清单头部切换。 */alertDuration?:CameraAlertDuration;onAlertDuration?:(value:CameraAlertDuration)=>void}
 
 /** 看板上可开关的四张统计卡片。 */
 export type DashboardCard='temperature'|'humidity'|'energy'|'water';
@@ -569,6 +569,9 @@ interface DeviceSheetOptions{
  /** 看家助手气泡通知开关：只有摄像头清单有。 */
  alertSwitches?:CameraAlertSwitches;
  onAlertSwitch?:(did:string,on:boolean)=>void;
+ /** 气泡停留时长与切换回调：只在摄像头清单头部渲染。 */
+ alertDuration?:CameraAlertDuration;
+ onAlertDuration?:(value:CameraAlertDuration)=>void;
 }
 /** 气泡通知开关上的铃铛：开着是铃铛，关掉是同一个铃铛加一道斜线。 */
 function alertBellIcon(on:boolean):SVGSVGElement{
@@ -590,6 +593,31 @@ function alertBellIcon(on:boolean):SVGSVGElement{
  }
  return svg;
 }
+/** 气泡时长切换条：两档分段按钮，当前档位高亮。整条不抢焦点，点了只调 onAlertDuration。 */
+function alertDurationBar(current:CameraAlertDuration,change:(value:CameraAlertDuration)=>void):HTMLElement{
+ const bar=element('div','dashboard-sheet-duration',
+  element('span','dashboard-sheet-duration-label','气泡停留'));
+ const group=element('div','dashboard-sheet-duration-group');
+ group.setAttribute('role','group');
+ group.setAttribute('aria-label','气泡停留时长');
+ for(const seconds of [7,25]as const){
+  const option=element('button',`dashboard-sheet-duration-option${seconds===current?' checked':''}`,seconds===7?'约 7 秒':'约 25 秒');
+  option.type='button';
+  option.setAttribute('aria-pressed',String(seconds===current));
+  option.dataset.focusKey=`dashboard-sheet-duration-${seconds}`;
+  option.addEventListener('click',()=>{
+   if(seconds===current)return;
+   change(seconds);
+   // 重画前先把这条的状态翻过来，避免等看板重绘的间隙按钮还是旧的。
+   for(const node of group.querySelectorAll<HTMLButtonElement>('.dashboard-sheet-duration-option')){
+    const on=node===option;node.classList.toggle('checked',on);node.setAttribute('aria-pressed',String(on));
+   }
+  });
+  group.append(option);
+ }
+ bar.append(group);
+ return bar;
+}
 function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}):void{
  const {onOpen,filter=false,status,onStatusChange,states,sharedIds,onToggle,alertSwitches,onAlertSwitch}=options;
  // 「在线设备」只是统计清单：只列在线/离线和型号，不给开关；
@@ -608,6 +636,9 @@ function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}
  panel.append(element('header','dashboard-sheet-head',
   element('h3','dashboard-sheet-title',title),
   count));
+ // 摄像头清单额外给一个气泡时长切换：Windows 气泡只有短(约7秒)/长(约25秒)两档，
+ // 用户按「想不想多看一会儿」自己选。放在头部，和每台设备的铃铛开关同屏。
+ if(showAlert&&options.onAlertDuration)panel.append(alertDurationBar(options.alertDuration??7,options.onAlertDuration));
  const list=element('div','dashboard-sheet-list');
  // 清单列的是该品类下的全部设备，所以「在线」和「正在工作」分别写清楚。
  const metaText=(device:Device,on:boolean|null):string=>{
@@ -899,7 +930,7 @@ export function dashboardSection(model:DashboardModel,options:DashboardOptions={
    node.addEventListener('blur',hideChipTip);
    node.addEventListener('click',()=>{
     hideChipTip();
-    deviceSheet(heading,devices,{onOpen:options.onOpenDevice,filter:kind==='filter',status:options.statusFilter,onStatusChange:options.onDeviceStatusFilter,states:model.deviceStates,sharedIds:model.sharedIds,onToggle:options.onToggleDevice,allowToggle,alertSwitches:alert?options.alertSwitches:undefined,onAlertSwitch:alert?options.onAlertSwitch:undefined});
+    deviceSheet(heading,devices,{onOpen:options.onOpenDevice,filter:kind==='filter',status:options.statusFilter,onStatusChange:options.onDeviceStatusFilter,states:model.deviceStates,sharedIds:model.sharedIds,onToggle:options.onToggleDevice,allowToggle,alertSwitches:alert?options.alertSwitches:undefined,onAlertSwitch:alert?options.onAlertSwitch:undefined,alertDuration:alert?options.alertDuration:undefined,onAlertDuration:alert?options.onAlertDuration:undefined});
    });
   }
   return node;
@@ -909,7 +940,7 @@ export function dashboardSection(model:DashboardModel,options:DashboardOptions={
   chip('灯光',String(lights.length),'台工作中',allLights,'category',true),
   chip('空调',String(airs.length),'台工作中',allAirs,'category',true),
   chip('插座',String(plugs.length),'台工作中',allPlugs,'category',true),
-  chip('监控',String(monitorsOn.length),'台工作中',model.monitors,'category',false,true),
+  chip('监控',String(monitorsOn.length),'台工作中',model.alertDevices??model.monitors,'category',false,true),
  );
  section.append(overview);
  // 清单开着的时候，设备列表一刷新就按新数据重开一次：摄像头掉线了，

@@ -58,6 +58,8 @@ const monitors: Device[] = [
 ];
 
 const root = document.getElementById('app')!;
+// ?duration=25 预置成 25 秒档，方便截图确认切换后的样子；默认 7 秒档。
+let duration = (Number(new URLSearchParams(location.search).get('duration')) === 25 ? 25 : 7) as 7 | 25;
 const draw = () =>
   root.replaceChildren(
     dashboardSection(
@@ -65,6 +67,7 @@ const draw = () =>
         points,
         devices,
         monitors,
+        alertDevices: [...monitors, device('s3', '后门摄像头', 'chuanqmi.camera.ipc021', '杜杰', true)],
         deviceStates: states,
         sharedIds: new Set(['s1', 's2']),
         climate: { device: '桌面温湿度计', manual: false },
@@ -96,6 +99,8 @@ const draw = () =>
         // ?alerts=off 时保持默认（全部关着），截图里能看到「刚装上就是这个状态」。
         alertSwitches: new URLSearchParams(location.search).get('alerts')==='off'?{}:{ m1: true },
         onAlertSwitch: () => {},
+        alertDuration: duration,
+        onAlertDuration: value => { duration = value; draw(); },
         onToggleDevice: (did, on) => {
           states[did] = { ...states[did], on };
           draw();

@@ -2519,7 +2519,7 @@ dependencies = [
 
 [[package]]
 name = "mijia-desktop"
-version = "1.3.38"
+version = "1.3.39"
 dependencies = [
  "aes",
  "axum",
@@ -2555,6 +2555,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "tauri-plugin-wallpaper",
+ "tauri-winrt-notification",
  "tokio",
  "tokio-util",
  "url",

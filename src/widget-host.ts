@@ -11,7 +11,7 @@ import {getCurrentWindow} from '@tauri-apps/api/window';
 import {desktopWidgets,widgetSizeAvailable,externalIntentSupersedes,type WidgetView,type HostCard,type HostFrame} from './desktop-widgets';
 import {deviceCardView} from './ui/device-card-view';
 import {deviceArtwork,deviceArtworkKey} from './ui/device-artwork';
-import {cardCaption,cardDisplay,cardReportedIntent,cardActive} from './home-cards';
+import {cardCaption,cardDisplay,cardReportedIntent,cardActive,deviceCardWorking} from './home-cards';
 import {confirmGroupCaption,projectCardStatus,retainConfirmedStatus} from './home-card-display';
 import type {DisplayIntent} from './local-display-intent';
 import {updateHomeShortcut} from './ui/home-shortcut';
@@ -169,14 +169,14 @@ class LiveCard {
   if(shortcut&&(view.error||!this.interactive))shortcut={...shortcut,enabled:false};
   const pending=!!this.operations.get(device.did)?.pending||!!view.pending;
   if(!this.card||this.card.dataset.deviceId!==device.did){
-   this.drag.dispose();this.press.clear();this.card=deviceCardView({device,shortcut,pending,artwork:deviceArtwork(device),caption:this.caption(view),selected:false,open:()=>{if(this.interactive&&!this.drag.suppressOpen&&!menu)void desktopWidgets.open(this.id).catch(report);},activate:this.activate});
+   this.drag.dispose();this.press.clear();this.card=deviceCardView({device,shortcut,pending,artwork:deviceArtwork(device),caption:this.caption(view),selected:false,open:()=>{if(this.interactive&&!this.drag.suppressOpen&&!menu)void desktopWidgets.open(this.id).catch(report);},activate:this.activate,working:deviceCardWorking(device,view.status?[view.status]:[])});
    this.press.bind(this.card,device.did);this.drag.bind(this.card,report);if(this.kind)this.drag.native('started',this.kind);
    this.surface.replaceChildren(this.card);this.root.replaceChildren(this.surface);
   }else{
    const heading=this.card.querySelector('.device-name-text')??this.card.querySelector('h3');if(heading&&heading.textContent!==device.name)heading.textContent=device.name;
    const art=this.card.querySelector<HTMLElement>('.device-artwork');if(art&&art.dataset.artworkKey!==deviceArtworkKey(device))art.replaceWith(deviceArtwork(device));
    const caption=this.card.querySelector('.device-room'),text=view.error?'设备暂不可用':this.caption(view);if(caption&&caption.textContent!==text)caption.textContent=text;
-   this.card.classList.toggle('is-active',cardActive(shortcut,device));this.card.classList.toggle('offline',!device.online);
+   this.card.classList.toggle('is-active',cardActive(shortcut,device));this.card.classList.toggle('is-working',deviceCardWorking(device,view.status?[view.status]:[]));this.card.classList.toggle('offline',!device.online);
    const old=this.card.querySelector('.device-status');if(old)updateHomeShortcut(old,device,shortcut,pending,this.activate);
   }
   const size=cardSize(view.geometry.size);this.card.dataset.cardSize=size;updateCardControls(this.card,this.templateControls.presentation,(id,value)=>this.templateControls.write(id,value),this.interactive&&!this.gesturing&&!view.error);this.applyMetrics(this.card,size);this.scheduleRegions();

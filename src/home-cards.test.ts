@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {cardActive,cardCaption,cardDisplay,cardIntent,cardReportedIntent} from './home-cards';
+import {cardActive,cardCaption,cardDisplay,cardIntent,cardReportedIntent,deviceCardWorking} from './home-cards';
 import type {Device,HomeCardEntry} from './types';
 const device:Device={did:'d',name:'Outlet',model:'fixture.only',online:true,roomId:'r',roomName:'Room'};
 const card:HomeCardEntry={did:'d',kind:'power',selected:false,visible:true,highlight:false,enabled:true,reason:null,binding:{siid:2,piid:1},action:'on',cardType:1};
@@ -85,5 +85,38 @@ describe('official homepage state presentation',()=>{
     const curtain={...card,kind:'curtain' as const,selected:true,action:'close' as const,cardType:3};
     const moving=cardDisplay(curtain,device,'open',true);
     expect(cardActive(moving,device)).toBe(false);expect(cardIntent(moving)).toBe('pause');expect(cardReportedIntent(curtain)).toBe(null);
+  });
+});
+
+describe('device card working highlight',()=>{
+  const cooker={...device,did:'cooker',model:'xiaomi.cooker.v1',specType:'urn:miot-spec-v2:device:cooker:0000A00B:xiaomi-cooker:1'};
+  const numberField=(label:string,value:number,unit:string)=>({id:'2:3',value,text:String(value),writable:false,visible:true,live:true,gates:[],
+    format:{kind:'number' as const,label,options:[],unit,precision:0,min:0,max:600,integral:true,percentage:false}});
+  const boolField=(label:string,value:boolean)=>({id:'2:1',value,text:value?'开':'关',writable:true,visible:true,live:true,gates:[],
+    format:{kind:'boolean' as const,label,options:[],unit:'',precision:null,min:null,max:null,integral:false,percentage:false}});
+
+  it('never lights up from online status alone',()=>{
+    // 在线但没有真实运行状态：不点亮——在线不等于工作。
+    expect(deviceCardWorking({...cooker,online:true},[])).toBe(false);
+    expect(deviceCardWorking({...cooker,online:true},[{did:'cooker',text:'',fields:[]}])).toBe(false);
+    // 非实时的旧读数也不算。
+    const stale={...numberField('剩余时间',12,' 分钟'),live:false};
+    expect(deviceCardWorking(cooker,[{did:'cooker',text:'烹饪中',fields:[stale]}])).toBe(false);
+  });
+  it('lights the cooker while cooking via remaining time, but not while keeping warm',()=>{
+    const remaining=numberField('剩余时间',28,' 分钟');
+    expect(deviceCardWorking(cooker,[{did:'cooker',text:'烹饪中',fields:[remaining]}])).toBe(true);
+    expect(deviceCardWorking(cooker,[{did:'cooker',text:'保温中',fields:[remaining]}])).toBe(false);
+    expect(deviceCardWorking(cooker,[{did:'cooker',text:'预约中',fields:[remaining]}])).toBe(false);
+  });
+  it('lights an explicit working state text even without a remaining-time field',()=>{
+    const state={id:'2:2',value:'washing',text:'洗衣中',writable:false,visible:true,live:true,gates:[],
+      format:{kind:'enum' as const,label:'洗衣状态',options:[{value:'washing',text:'洗衣中'}],unit:'',precision:null,min:null,max:null,integral:false,percentage:false}};
+    expect(deviceCardWorking({...cooker,did:'washer'},[{did:'washer',text:'洗衣中',fields:[state]}])).toBe(true);
+    expect(deviceCardWorking({...cooker,did:'washer'},[{did:'washer',text:'已完成',fields:[state]}])).toBe(false);
+  });
+  it('lights a device whose boolean switch reads on, and dims when off',()=>{
+    expect(deviceCardWorking(device,[{did:'d',text:'开',fields:[boolField('开关',true)]}])).toBe(true);
+    expect(deviceCardWorking(device,[{did:'d',text:'关',fields:[boolField('开关',false)]}])).toBe(false);
   });
 });

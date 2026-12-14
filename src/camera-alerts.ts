@@ -11,6 +11,21 @@ import type {DeviceContext} from './types';
 /** 每台摄像头的开关：`false` 表示用户把气泡关了。 */
 export type CameraAlertSwitches=Record<string,boolean>;
 
+/**
+ * 气泡停留时长，秒。Windows 系统气泡原生只有「短」「长」两档（约 7 秒 / 25 秒），
+ * 没有 10 秒这种精确值，所以给用户一个 7 / 25 的开关按使用场景自己选。
+ * 这是全局偏好（不按账号/家庭隔离）：只是个显示时长，换账号不必重设。
+ */
+export type CameraAlertDuration=7|25;
+const cameraAlertDurationKey='mijia.camera-alert-duration.v1';
+/** 默认 7 秒：和原来的短气泡一致，不打扰用户。 */
+export function readCameraAlertDuration():CameraAlertDuration{
+ try{return localStorage.getItem(cameraAlertDurationKey)==='25'?25:7;}catch{return 7;}
+}
+export function writeCameraAlertDuration(value:CameraAlertDuration):void{
+ try{localStorage.setItem(cameraAlertDurationKey,String(value));}catch{/* 存不下也不影响这次的时长。 */}
+}
+
 /** 已经报过的报警事件，避免重启后把旧事件再弹一遍。 */
 export type CameraAlertSeen=Record<string,string[]>;
 

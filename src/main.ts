@@ -38,7 +38,7 @@ import {deviceSurfaces} from './ui/device-surfaces';
 import type {CameraPlayer} from './camera-page';
 import {cameraPageEligible} from './camera-eligibility';
 import {cameraCareSupported} from './camera-profiles';
-import {CameraAlertCenter,cameraAlertSeenKey,cameraAlertsKey,readCameraAlertSeen,readCameraAlertSwitches,writeCameraAlertSeen,writeCameraAlertSwitches,type CameraAlertSeen,type CameraAlertSwitches,type CameraAlertTarget} from './camera-alerts';
+import {CameraAlertCenter,cameraAlertSeenKey,cameraAlertsKey,readCameraAlertDuration,writeCameraAlertDuration,readCameraAlertSeen,readCameraAlertSwitches,writeCameraAlertSeen,writeCameraAlertSwitches,type CameraAlertDuration,type CameraAlertSeen,type CameraAlertSwitches,type CameraAlertTarget} from './camera-alerts';
 import {listenCameraAlertClicks,notifyCameraAlert} from './camera-notify';
 import {loginPage} from './ui/login-page';
 import {IrRemoteState,isIrRemote} from './ir-remote';
@@ -73,7 +73,7 @@ import './theme.css';
 import './ui/quiet-feedback.css';
 import { api } from './api';
 import { PropertyOperations,type PropertyReply } from './property-operations';
-import {cardActive,cardCaption,cardDisplay,cardReportedIntent} from './home-cards';
+import {cardActive,cardCaption,cardDisplay,cardReportedIntent,deviceCardWorking} from './home-cards';
 import {appendPoint,cardPowerText,cardPowerWatts,collectMetrics,dashboardSection,loadPoints,mergeHistory,type DashboardEnergy,type DashboardPoint,type DashboardWater} from './dashboard';
 import {RouterState,routerPageEligible,routerRateText} from './router';
 import {routerPage} from './ui/router-page';
@@ -519,6 +519,8 @@ export class App {
   private cameraPlayer?:CameraPlayer;
   /** 看家助手气泡通知：每台摄像头一个开关，报警时在右下角弹系统气泡。 */
   private cameraAlertSwitches:CameraAlertSwitches={};
+  /** 气泡停留时长（7/25 秒）：全局偏好，用户在监控清单里切换。 */
+  private cameraAlertDuration:CameraAlertDuration=readCameraAlertDuration();
   private cameraAlertSeen:CameraAlertSeen={};
   private cameraAlertScope='';
   private cameraAlertClicks?:Promise<(()=>void)|undefined>;
@@ -530,7 +532,7 @@ export class App {
    setSwitch:(did,on)=>this.persistCameraAlertSwitch(did,on),
    seen:()=>this.cameraAlertSeen,
    saveSeen:seen=>{this.cameraAlertSeen=seen;writeCameraAlertSeen(cameraAlertSeenKey(this.session?.userId,this.snapshot?.homeId),seen);},
-   notify:alert=>notifyCameraAlert(alert),
+   notify:alert=>notifyCameraAlert(alert,this.cameraAlertDuration),
    open:(did,date,eventId)=>void this.openCameraAlarm(did,date,eventId),
   });
   private mediaPageLoad?:{kind:'camera'|'doorbell';epoch:number;failed:boolean};
@@ -1733,6 +1735,12 @@ export class App {
    this.cameraAlertSwitches={...this.cameraAlertSwitches,[did]:on};
    writeCameraAlertSwitches(cameraAlertsKey(this.session?.userId,this.snapshot?.homeId),this.cameraAlertSwitches);
   }
+  /** 切换气泡停留时长（7/25 秒）：全局偏好，存本地并重画看板让开关状态同步。 */
+  private setCameraAlertDuration(duration:CameraAlertDuration):void{
+   this.cameraAlertDuration=duration;
+   writeCameraAlertDuration(duration);
+   this.render();
+  }
   /** 登录并选中家庭后开始盯看家助手事件；退出登录就停。 */
   private startCameraAlerts():void{
    this.loadCameraAlertScope();
@@ -2000,7 +2008,10 @@ export class App {
         model:entry?.device.model,binding:{siid:state.siid,piid:state.piid},homeId:entry?.home.id,
         ...(this.dashboardToggleOverride[did]!==undefined?{on:this.dashboardToggleOverride[did]}:{})};
     }
-    return dashboardSection({points:this.dashboardPoints,devices,monitors,energy:this.dashboardEnergy,water:this.dashboardWater,climate:this.dashboardClimate,deviceStates,sharedIds:new Set(sharedByDid.keys())},{account:this.session?.userId,homeId:snapshot.homeId,onRefresh:()=>this.refreshDashboard(),onOpenDevice:did=>{const entry=sharedByDid.get(did);if(entry){void this.openPanel(entry.device,entry.home.id);return;}void this.openDesktopWidget(snapshot.homeId,did);},onToggleDevice:(did,on)=>void this.toggleDashboardSwitch(did,on,sharedByDid),statusFilter:this.homeStatusFilter,onDeviceStatusFilter:show=>{this.setDeviceStatusFilter(show);},alertSwitches:this.cameraAlertSwitches,onAlertSwitch:(did,on)=>this.cameraAlerts.setOn(did,on)});
+    // 「监控」清单要覆盖每一台能弹气泡的摄像头（含未加入九宫格的），否则用户
+    // 收到某台摄像头的报警却找不到关掉它的开关。统计台数仍按 monitors。
+    const alertDevices=devices.filter(device=>cameraCareSupported(device.model));
+    return dashboardSection({points:this.dashboardPoints,devices,monitors,alertDevices,energy:this.dashboardEnergy,water:this.dashboardWater,climate:this.dashboardClimate,deviceStates,sharedIds:new Set(sharedByDid.keys())},{account:this.session?.userId,homeId:snapshot.homeId,onRefresh:()=>this.refreshDashboard(),onOpenDevice:did=>{const entry=sharedByDid.get(did);if(entry){void this.openPanel(entry.device,entry.home.id);return;}void this.openDesktopWidget(snapshot.homeId,did);},onToggleDevice:(did,on)=>void this.toggleDashboardSwitch(did,on,sharedByDid),statusFilter:this.homeStatusFilter,onDeviceStatusFilter:show=>{this.setDeviceStatusFilter(show);},alertSwitches:this.cameraAlertSwitches,onAlertSwitch:(did,on)=>this.cameraAlerts.setOn(did,on),alertDuration:this.cameraAlertDuration,onAlertDuration:value=>this.setCameraAlertDuration(value)});
   }
   /** 改在线/离线筛选：存偏好、刷新首页，并通知已经打开的九宫格窗口。 */
   private setDeviceStatusFilter(show:DeviceStatusFilter):void{
@@ -2253,7 +2264,10 @@ export class App {
       const device=this.deviceIndex.find(this.snapshot?.devices,card.dataset.deviceId);if(!device)continue;
       const state=this.displayedHomeCard(device),operation=this.homeCardOps.get(device.did);
       const caption=card.querySelector('.device-room'),text=this.deviceCardCaption(device);if(caption&&caption.textContent!==text)caption.textContent=text;
+      // 高亮=真的在工作：电源开关卡片是 is-active，其余设备（剩余时间/工作态读数）
+      // 用 is-working，两者共用同一套背景样式，大卡片也生效。
       card.classList.toggle('is-active',cardActive(state,device));
+      card.classList.toggle('is-working',deviceCardWorking(device,this.homeCards?.statuses));
       card.dataset.shortcutPending=String(!!operation?.pending);
       const old=card.querySelector('.device-status');
       if(old)updateHomeShortcut(old,device,state,!!operation?.pending||!!(state?.kind==='power'&&this.propertyOps.get(this.operationKey(device.did,state.binding.siid,state.binding.piid))?.pending),intent=>this.activateHomeCard(device,intent));
@@ -2373,7 +2387,7 @@ export class App {
       });
     };
     const session=this.templateSession(device);
-    const card=deviceCardView({size:this.visibleCardSize(device.did),device,shortcut,pending:!!this.homeCardOps.get(device.did)?.pending||!!this.sharedSwitches[device.did]?.pending,artwork:this.deviceArtwork(device),caption:this.deviceCardCaption(device),badge:shared?'共享':undefined,selected:this.context?.did===device.did,open,activate:intent=>this.activateHomeCard(device,intent),presentation:session?.presentation,activateControl:(id,value)=>{if(!this.arrangement&&!this.drag.active)session?.write(id,value);}});
+    const card=deviceCardView({size:this.visibleCardSize(device.did),device,shortcut,pending:!!this.homeCardOps.get(device.did)?.pending||!!this.sharedSwitches[device.did]?.pending,artwork:this.deviceArtwork(device),caption:this.deviceCardCaption(device),badge:shared?'共享':undefined,selected:this.context?.did===device.did,open,activate:intent=>this.activateHomeCard(device,intent),presentation:session?.presentation,activateControl:(id,value)=>{if(!this.arrangement&&!this.drag.active)session?.write(id,value);},working:deviceCardWorking(device,this.homeCards?.statuses)});
     if(speakerMetadataSupported(device.model)){
       card.dataset.speaker='true';
       const playback=this.speakerPlaybackFor(device);
