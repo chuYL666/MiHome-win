@@ -134,10 +134,20 @@ fn url_text(v: &Value) -> Option<String> {
         })
         .map(str::to_owned)
 }
-/// 连接设备的接入频段。真机 `wifiprotocol` 常年是空串，可靠来源是
-/// `events[].text` 里的「2.4GHz接入」/「5GHz接入」；按事件时间取最新一条，
-/// 只认这两个明确频段，离线/其它文案一律不标注。
+/// 连接设备的接入方式：WiFi 频段（`2.4G WiFi` / `5G WiFi`）或 `有线`。
+/// 真机 `wifiprotocol` 常年是空串，可靠来源是 `events[].text` 里的
+/// 「2.4GHz接入」/「5GHz接入」/「有线接入」；按事件时间取最新一条，
+/// 离线/其它文案一律不标注。网线连接的电视等终端没有 WiFi 频段，
+/// 事件里认不出来时再看 `connectionType` 是否标明有线。
 fn wifi_band(device: &Value) -> Option<String> {
+    let is_wired = |label: &str| {
+        let lower = label.to_ascii_lowercase();
+        label.contains("有线")
+            || label.contains("网线")
+            || label.contains("以太")
+            || lower.contains("ethernet")
+            || lower.contains("wired")
+    };
     let from_events = device["events"].as_array().map(|events| {
         events
             .iter()
@@ -147,6 +157,8 @@ fn wifi_band(device: &Value) -> Option<String> {
                     Some((event["originatedTime"].as_u64().unwrap_or(0), "2.4G WiFi"))
                 } else if label.contains("5GHz") {
                     Some((event["originatedTime"].as_u64().unwrap_or(0), "5G WiFi"))
+                } else if is_wired(label) {
+                    Some((event["originatedTime"].as_u64().unwrap_or(0), "有线"))
                 } else {
                     None
                 }
@@ -154,7 +166,23 @@ fn wifi_band(device: &Value) -> Option<String> {
             .max_by_key(|(time, _)| *time)
             .map(|(_, band)| band.to_owned())
     }).flatten();
-    from_events.or_else(|| text(&device["wifiprotocol"]))
+    if from_events.is_some() {
+        return from_events;
+    }
+    if let Some(kind) = text(&device["connectionType"]) {
+        let lower = kind.to_ascii_lowercase();
+        if is_wired(&kind) || matches!(lower.as_str(), "lan" | "cable") {
+            return Some("有线".to_owned());
+        }
+    }
+    text(&device["wifiprotocol"]).map(|raw| {
+        let lower = raw.to_ascii_lowercase();
+        if is_wired(&raw) || matches!(lower.as_str(), "lan" | "ethernet") {
+            "有线".to_owned()
+        } else {
+            raw
+        }
+    })
 }
 /// The router's `device_list` mixes connected and stale clients in one array,
 /// which is why the phone app shows 10 while counting the array gives 19.
@@ -550,6 +578,19 @@ mod tests {
         assert_eq!(clients[1].band.as_deref(), Some("5G WiFi"), "取时间最新的接入事件");
         assert_eq!(clients[2].band, None, "离线文案不标注频段");
         assert_eq!(clients[3].band.as_deref(), Some("2.4G"), "无 events 时兼容旧 wifiprotocol");
+    }
+    #[test]
+    fn wired_clients_are_labelled_wired_not_wifi() {
+        let clients = decode_clients(&json!({"devices":[
+            {"name":"电视","online":1,"wifiprotocol":"","connectionType":"ethernet","signal":0},
+            {"name":"机顶盒","online":1,"wifiprotocol":"","events":[{"text":"有线接入","originatedTime":50}]},
+            {"name":"旧固件电视","online":1,"wifiprotocol":"有线","connectionType":""},
+            {"name":"Switch","online":1,"connectionType":"lan"}
+        ]}));
+        assert_eq!(clients[0].band.as_deref(), Some("有线"));
+        assert_eq!(clients[1].band.as_deref(), Some("有线"), "事件里的有线接入也要认");
+        assert_eq!(clients[2].band.as_deref(), Some("有线"), "wireless 字段写着有线的老数据");
+        assert_eq!(clients[3].band.as_deref(), Some("有线"));
     }
     #[test]
     fn zero_count_online_must_not_hide_the_terminals_that_are_actually_up() {

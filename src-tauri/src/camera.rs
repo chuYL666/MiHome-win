@@ -788,8 +788,15 @@ impl Sessions {
                     let uid = config.uid.as_deref().map(|s| s.as_str()).ok_or_else(|| {
                         err("videoTransportUnavailable", "云端未提供远程视频标识。")
                     })?;
-                    let peer = relay_list::connect(uid, &config.servers, &worker_stop)
-                        .or_else(|error| relay::connect(uid, &worker_stop).map_err(|_| error))?;
+                    let peer = match relay_list::connect(uid, &config.servers, &worker_stop) {
+                        Ok(peer) => peer,
+                        Err(list_error) => relay::connect(uid, &config.servers, &worker_stop)
+                            .map_err(|punch| match punch.kind.as_str() {
+                                // 中继明确说设备离线 / 不认前缀时，比「没发现候选」更说明问题。
+                                "videoDeviceOffline" | "videoRelayRejected" => punch,
+                                _ => list_error,
+                            })?,
+                    };
                     transport::Connection::from_relay(peer)
                 };
                 let local = || -> Result<transport::Connection> {

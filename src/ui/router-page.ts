@@ -1,13 +1,19 @@
 import {deviceSurfaces} from './device-surfaces';
 import type {RouterPageProps as Props} from './router-page-props';
-import {routerPublicSpeed,routerSpeed} from '../router';
+import {routerClientLink,routerPublicSpeed,routerSpeed} from '../router';
 import {button,element} from './dom';
 import {officialIcon} from '../icons';
 import {deviceWait} from './device-loading';
 import {missingReadingText} from '../logic';
 
-function networkIllustration():SVGSVGElement {
- const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 400 400');svg.setAttribute('aria-hidden','true');
+/** 网线接入的小图标：和 WiFi 频段标签并排，一眼分出有线/无线。 */
+function wiredIcon():SVGSVGElement {
+ const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
+ svg.setAttribute('viewBox','0 0 16 16');svg.setAttribute('aria-hidden','true');svg.setAttribute('class','router-client-wired-icon');
+ svg.innerHTML='<path fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" d="M2.5 5.5h11v4h-2.8v2.5H5.3V9.5H2.5z"/><path fill="currentColor" d="M5 7h1.1v1H5zm2.45 0h1.1v1h-1.1zm2.45 0H11v1H9.9z"/>';
+ return svg;
+}
+function networkIllustration():SVGSVGElement { const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 400 400');svg.setAttribute('aria-hidden','true');
  // Independent geometric illustration; vendor package artwork is not bundled.
  svg.innerHTML='<g fill="#dce5f0" opacity=".48"><path d="m65 125 80-46 80 46-80 46zM145 200l80-46 80 46-80 46zM65 275l80-46 80 46-80 46zM225 125l60-35 60 35-60 35z"/><path d="m65 125 80 46v28l-80-46zm80 75 80 46v28l-80-46zm-80 75 80 46v28l-80-46zm160-150 60 35v28l-60-35z" fill="#d0dcec"/><path d="m145 171 80-46v28l-80 46zm80 75 80-46v28l-80 46zm-80 75 80-46v28l-80 46zm140-161 60-35v28l-60 35z" fill="#e8eef7"/></g><g fill="#6da5ff"><ellipse cx="285" cy="126" rx="47" ry="27" opacity=".04"/><ellipse cx="285" cy="126" rx="34" ry="20" opacity=".09"/><ellipse cx="285" cy="126" rx="21" ry="12" opacity=".15"/><ellipse cx="285" cy="126" rx="12" ry="7" opacity=".28"/></g>';
  return svg;
@@ -112,11 +118,12 @@ export function routerPage(p:Props):HTMLElement {
     }
     const meta=[client.ip,client.company].filter(Boolean).join(' · ');
     const nameLine=element('div','router-client-name-line',element('strong','router-client-name',label));
-    // 接入频段做成名字后面的小标签：2.4G 蓝、5G 紫，连哪个频段标哪个。
-    const band=client.band?.trim();
-    if(band){
-      const tag=element('span','router-client-band',band==='5G WiFi'?'5G WiFi':'2.4G WiFi');
-      tag.dataset.band=band==='5G WiFi'?'5g':'2.4g';
+    // 接入方式标签：2.4G 青绿、5G 靛紫、网线（有线）灰色带网口图标；
+    // 网线连接的电视不再因为认不出频段就没有标签，也不会被误标成 2.4G。
+    const link=routerClientLink(client.band);
+    if(link){
+      const tag=element('span',`router-client-band${link.kind==='wired'?' is-wired':''}`,link.kind==='wired'?wiredIcon():null,link.label);
+      tag.dataset.band=link.kind;
       nameLine.append(tag);
     }
     const item=element('li',`router-client${client.online?'':' offline'}`,avatar,

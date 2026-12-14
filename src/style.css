@@ -1323,6 +1323,10 @@ button.detail-power-card:disabled .native-power { opacity:.5; }
 .router-client-band[data-band="5g"] { background:var(--band-5g-bg,#ece9fb); color:var(--band-5g-fg,#6247c4); }
 :root[data-theme="dark"] .router-client-band[data-band="2.4g"] { background:#153d31; color:#5fd7a6; }
 :root[data-theme="dark"] .router-client-band[data-band="5g"] { background:#332a5c; color:#b3a2f2; }
+/* 网线接入标签：中性灰，名字前带网口图标。 */
+.router-client-band.is-wired { display:inline-flex; align-items:center; gap:3px; background:var(--band-wired-bg,#eef1f5); color:var(--band-wired-fg,#4f5b6b); }
+.router-client-wired-icon { width:11px; height:11px; flex:none; }
+:root[data-theme="dark"] .router-client-band[data-band="wired"] { background:#2a3038; color:#c2cbd6; }
 .router-client-meta { font-size:11px; line-height:15px; color:var(--text-muted,#9aa2ad); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .router-client-tag { flex:none; padding:2px 7px; border-radius:999px; background:var(--surface-subtle,#f6f8fb); color:var(--text-muted,#9aa2ad); font-size:10px; font-weight:600; }
 .router-metrics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; }

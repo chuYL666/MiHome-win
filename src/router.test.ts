@@ -1,5 +1,5 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
-import {routerModel,routerPageEligible,routerPublicSpeed,routerSpeed,RouterState} from './router';
+import {routerClientLink,routerModel,routerPageEligible,routerPublicSpeed,routerSpeed,RouterState} from './router';
 import type {Device,DeviceContext,DevicePanel,Property,RouterReport} from './types';
 const context:DeviceContext={homeId:'home',generation:1,did:'router-fixture'};
 const report:RouterReport={did:context.did,model:routerModel,fetchedAt:1,network:'ok',internet:'ok',connected:true,uploadBps:0,downloadBps:1918,wifi7:true,
@@ -28,6 +28,16 @@ describe('verified router projection and read lifecycle',()=>{
    expect(routerPublicSpeed(panel([upload,{...upload,piid:4}]),'up')).toBeUndefined();
  });
  it('uses the actual decimal speed units and keeps unknown values empty',()=>{expect(routerSpeed(0)).toEqual({value:'0',unit:'KB/S'});expect(routerSpeed(1918)).toEqual({value:'2',unit:'KB/S'});expect(routerSpeed(999999)).toEqual({value:'1000',unit:'KB/S'});expect(routerSpeed(1000000)).toEqual({value:'1',unit:'MB/S'});for(const value of [undefined,null,-1,Infinity,NaN,1.1])expect(routerSpeed(value)).toEqual({value:'--',unit:''});});
+ it('labels wired clients as wired and never mislabels unknown links as 2.4G',()=>{
+   expect(routerClientLink('有线')).toEqual({kind:'wired',label:'有线'});
+   expect(routerClientLink('2.4G')).toEqual({kind:'2.4g',label:'2.4G WiFi'});
+   expect(routerClientLink('2.4G WiFi')).toEqual({kind:'2.4g',label:'2.4G WiFi'});
+   expect(routerClientLink('5G WiFi')).toEqual({kind:'5g',label:'5G WiFi'});
+   expect(routerClientLink('5G')).toEqual({kind:'5g',label:'5G WiFi'});
+   expect(routerClientLink('')).toBeUndefined();
+   expect(routerClientLink(null)).toBeUndefined();
+   expect(routerClientLink('未知')).toBeUndefined();
+ });
  it('serializes polling and prevents late former-context reads from repopulating state',async()=>{vi.useFakeTimers();let resolve!:(r:RouterReport)=>void;const read=vi.fn(()=>new Promise<RouterReport>(r=>resolve=r)),changed=vi.fn(),s=new RouterState(read,changed,vi.fn());s.bind(context,'account');const p=s.load(context);await s.load(context);expect(read).toHaveBeenCalledTimes(1);s.close();resolve(report);await p;await vi.advanceTimersByTimeAsync(30000);expect(s.report).toBeUndefined();expect(read).toHaveBeenCalledTimes(1);});
  it('clears private reports on account changes and cancels periodic reads',async()=>{vi.useFakeTimers();const read=vi.fn(async()=>report),s=new RouterState(read,vi.fn(),vi.fn());s.bind(context,'one');await s.load(context);expect(s.report).toBe(report);s.bind(context,'two');expect(s.report).toBeUndefined();await vi.advanceTimersByTimeAsync(20000);expect(read).toHaveBeenCalledTimes(1);s.close();});
  it('rejects a response for another device and never ignores expired authentication',async()=>{vi.useFakeTimers();const failed=vi.fn(),s=new RouterState(async()=>({...report,did:'other'}),vi.fn(),failed);s.bind(context,'a');await s.load(context);expect(s.error?.kind).toBe('protocol');expect(s.report).toBeUndefined();s.close();const r=new RouterState(async()=>{throw{kind:'authExpired',message:'expired',retryable:false};},vi.fn(),failed);r.bind(context,'a');await r.load(context);await vi.advanceTimersByTimeAsync(30000);expect(r.error?.kind).toBe('authExpired');expect(failed).toHaveBeenCalledTimes(2);r.close();});

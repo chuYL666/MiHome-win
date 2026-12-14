@@ -31,6 +31,17 @@ export function routerSpeed(value:number|null|undefined):{value:string;unit:stri
  if(typeof value!=='number'||!Number.isSafeInteger(value)||value<0)return{value:'--',unit:''};
  return value>=1000000?{value:(value/1000000).toFixed(0),unit:'MB/S'}:{value:(value/1000).toFixed(0),unit:'KB/S'};
 }
+export type RouterClientLink={kind:'2.4g'|'5g'|'wired';label:string};
+/** 连接设备的接入方式标签：WiFi 频段，或者网线（有线）。认不出的值不显示，避免把有线电视误标成 2.4G。 */
+export function routerClientLink(band:string|null|undefined):RouterClientLink|undefined{
+ const value=band?.trim();
+ if(!value)return;
+ const lower=value.toLowerCase();
+ if(value.includes('有线')||value.includes('网线')||lower.includes('ethernet')||lower.includes('wired')||lower==='lan')return{kind:'wired',label:'有线'};
+ if(value.includes('5G')||value.includes('5GHz')||lower.includes('5g'))return{kind:'5g',label:'5G WiFi'};
+ if(value.includes('2.4')||lower.includes('2g'))return{kind:'2.4g',label:'2.4G WiFi'};
+ return;
+}
 /** WAN 速率给卡片用的一行文案；路由器上报的是字节/秒。 */
 export function routerRateText(value:number|null|undefined):string|undefined{
  if(typeof value!=='number'||!Number.isFinite(value)||value<0)return;

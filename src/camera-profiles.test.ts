@@ -33,6 +33,13 @@ describe('shared camera storage profiles',()=>{
   }
   expect(new Set(basic[0].models).size).toBe(basic[0].models.length);
  });
+ it('offers care to the dual-lens camera even though its thumbnails were never verified one by one',()=>{
+  // 与 Rust 侧 care() 同口径：有媒体档案的机型都能看看家助手，
+  // 否则双摄在设备页能看事件、看板却不给铃铛和气泡。
+  expect(cameraMediaProfile('isa.camera.hlmax')).toBeDefined();
+  expect(cameraCareSupported('isa.camera.hlmax')).toBe(true);
+  expect(cameraLensCount('isa.camera.hlmax')).toBe(2);
+ });
  it('does not hand private features to an unknown model in an adapted brand',()=>{
   for(const model of ['lumi.camera.aq2','chuangmi.camera.zzz999','xiaomi.camera.notlisted']){
    expect(cameraMediaProfile(model)).toBeUndefined();
