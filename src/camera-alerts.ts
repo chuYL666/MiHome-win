@@ -112,6 +112,8 @@ export class CameraAlertCenter{
  private polling=false;
  private epoch=0;
  private started=false;
+ /** 本次打开软件的时间（秒）：只推送这之后产生的告警，打开前的历史告警不弹。 */
+ private armedAt=0;
  constructor(private options:CameraAlertCenterOptions){}
  get interval():number{return this.options.interval??60_000;}
  /** 某台摄像头的气泡开关。 */
@@ -128,6 +130,15 @@ export class CameraAlertCenter{
  start():void{
   if(this.started)return;
   this.started=true;
+  const now=this.options.now??Date.now;
+  this.armedAt=Math.floor(now()/1000);
+  // 每次打开软件都重新取基线：上次会话记住的事件不算数。
+  // 首轮轮询只把当时已有的事件记为已知，不弹气泡，避免重启时把关闭期间攒下的历史告警全弹一遍。
+  const seen=this.options.seen();
+  if(Object.keys(seen).length){
+   for(const did of Object.keys(seen))delete seen[did];
+   this.options.saveSeen(seen);
+  }
   this.schedule(8000);
  }
  stop():void{
@@ -165,6 +176,8 @@ export class CameraAlertCenter{
     for(const event of events){
      if(known.has(event.id))continue;
      known.add(event.id);
+     // 只推送打开软件之后产生的告警：打开前发生、只是晚一点才在云端列表里出现的事件也吞掉。
+     if(this.armedAt&&event.time<this.armedAt)continue;
      await this.report({did:target.did,name:target.name,date,event});
     }
     seen[target.did]=events.map(event=>event.id).slice(0,seenLimit);

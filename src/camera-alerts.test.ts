@@ -119,3 +119,27 @@ it('keeps polling when one camera fails to answer',async()=>{
  await instance.poll();
  expect(alerts).toEqual([]);
 });
+
+it('only reports alarms that happen after the app opens, not the history from before',async()=>{
+ const events={a:[event('old1'),event('old2')]};
+ const {instance,alerts}=center({events,switches:{a:true},seen:{a:['evenOlder']}});
+ instance.start();
+ await instance.poll();
+ expect(alerts).toEqual([]);
+ // 新事件：时间在打开软件之后
+ events.a=[...events.a,event('fresh',Math.floor(Date.now()/1000)+2)];
+ await instance.poll();
+ expect(alerts.map(alert=>alert.event.id)).toEqual(['fresh']);
+ instance.stop();
+});
+
+it('swallows an old alarm that only shows up in the list after the app opened',async()=>{
+ const events:{a:CareEvent[]}={a:[]};
+ const {instance,alerts}=center({events,switches:{a:true}});
+ instance.start();
+ await instance.poll();
+ events.a=[event('late',Math.floor(Date.now()/1000)-120)];
+ await instance.poll();
+ expect(alerts).toEqual([]);
+ instance.stop();
+});

@@ -5,6 +5,7 @@ import type {Device,HomeCardStatus} from './types';
 import type {DeviceStatusFilter} from './device-status-filter';
 import type {CameraAlertDuration,CameraAlertSwitches} from './camera-alerts';
 import {sampleDailySeries,sampleDailyTotals,sampleRoomSeries} from './dashboard-sample';
+import {cameraCareSupported} from './camera-profiles';
 
 /** 一条采样点只包含当场读到的字段，缺项留空，不做插值。 */
 export interface DashboardPoint{at:number;temperature?:number;humidity?:number;power?:number;tds?:number;weight?:number;water?:number}
@@ -529,7 +530,7 @@ export function energyCard(energy:DashboardEnergy|undefined,onOpen?:((did:string
 
 /** 看板清单里每台设备的开关读数与写入通道。 */
 export interface DashboardDeviceState{on:boolean|null;pending?:boolean;readOnly?:boolean;source?:string;power?:string;model?:string;/** 直接写属性用的通道（首页卡片或共享设备探测到的 on）。 */binding?:{siid:number;piid:number};/** 写入要用的家庭 id（共享设备用施主家庭）。 */homeId?:string}
-export interface DashboardModel{points:DashboardPoint[];devices:Device[];monitors:Device[];energy?:DashboardEnergy;water?:DashboardWater;/** 温度/湿度的来源设备（手动指定或自动接入的温湿度计）。 */climate?:{device?:string;manual?:boolean};/** 每台设备当前的开关状态，供分类清单显示和直接开关。 */deviceStates?:Record<string,DashboardDeviceState>;/** 共享设备的 did：清单里在设备名后挂「共享」标签，和家庭自有设备区分。 */sharedIds?:ReadonlySet<string>;/** 「监控」清单里要列设备的范围：所有支持看家助手的摄像头（含未加入九宫格的），让每台能弹气泡的摄像头都有开关。统计数字仍用 monitors。 */alertDevices?:Device[]}
+export interface DashboardModel{points:DashboardPoint[];devices:Device[];monitors:Device[];energy?:DashboardEnergy;water?:DashboardWater;/** 温度/湿度的来源设备（手动指定或自动接入的温湿度计）。 */climate?:{device?:string;manual?:boolean};/** 每台设备当前的开关状态，供分类清单显示和直接开关。 */deviceStates?:Record<string,DashboardDeviceState>;/** 共享设备的 did：清单里在设备名后挂「共享」标签，和家庭自有设备区分。 */sharedIds?:ReadonlySet<string>;/** 「监控」清单里要列设备的范围：九宫格监控的全部摄像头，再补上支持看家助手的其他摄像头（含未加入九宫格的），保证清单与「N 台工作中」的统计口径一致，每台能弹气泡的摄像头也都有开关。统计数字仍用 monitors。 */alertDevices?:Device[]}
 
 /** 从首页卡片状态里取设备已格式化的实时功率文案（如「12.3W」），看板清单直接复用。 */
 export function cardPowerText(status:HomeCardStatus|undefined):string|undefined{
@@ -744,7 +745,8 @@ function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}
    row.append(toggle);
   }else row.append(element('span','dashboard-sheet-state',device.online?'在线':'离线'));
   // 看家助手气泡通知开关：摄像头没有电源开关，这里给的是「要不要弹报警气泡」。
-  if(showAlert){
+  // 列表里包含九宫格监控的全部机型，个别型号不支持看家助手，就没有铃铛可给。
+  if(showAlert&&cameraCareSupported(device.model)){
    const alertOn=alertSwitches?.[device.did]===true;
    const alert=element('button','dashboard-sheet-alert');
    alert.type='button';

@@ -55,6 +55,9 @@ const monitors: Device[] = [
   device('m1', '客厅摄像头', 'chuangmi.camera.069a01', '客厅', true),
   device('m2', '门口摄像头', 'chuangmi.camera.049a01', '玄关', true),
   device('m3', '车库摄像头', 'chuangmi.camera.051a01', '车库', false),
+  // 监控名单里有、但机型不支持看家助手的摄像头：以前因此不出现在「监控」清单里，
+  // 统计数字与清单台数对不上；现在照样列出，只是没有气泡铃铛开关。
+  device('m4', '阳台摄像头', 'isa.camera.cw500', '阳台', true),
 ];
 
 const root = document.getElementById('app')!;

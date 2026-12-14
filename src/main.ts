@@ -38,7 +38,7 @@ import {deviceSurfaces} from './ui/device-surfaces';
 import type {CameraPlayer} from './camera-page';
 import {cameraPageEligible} from './camera-eligibility';
 import {cameraCareSupported} from './camera-profiles';
-import {CameraAlertCenter,cameraAlertSeenKey,cameraAlertsKey,readCameraAlertDuration,writeCameraAlertDuration,readCameraAlertSeen,readCameraAlertSwitches,writeCameraAlertSeen,writeCameraAlertSwitches,type CameraAlertDuration,type CameraAlertSeen,type CameraAlertSwitches,type CameraAlertTarget} from './camera-alerts';
+import {CameraAlertCenter,cameraAlertSeenKey,cameraAlertsKey,readCameraAlertDuration,writeCameraAlertDuration,readCameraAlertSwitches,writeCameraAlertSeen,writeCameraAlertSwitches,type CameraAlertDuration,type CameraAlertSeen,type CameraAlertSwitches,type CameraAlertTarget} from './camera-alerts';
 import {listenCameraAlertClicks,notifyCameraAlert} from './camera-notify';
 import {loginPage} from './ui/login-page';
 import {IrRemoteState,isIrRemote} from './ir-remote';
@@ -1728,7 +1728,10 @@ export class App {
    if(scope===this.cameraAlertScope)return;
    this.cameraAlertScope=scope;
    this.cameraAlertSwitches=readCameraAlertSwitches(scope||undefined);
-   this.cameraAlertSeen=readCameraAlertSeen(cameraAlertSeenKey(this.session?.userId,this.snapshot?.homeId));
+   // 只推送本次打开软件之后产生的告警：换账号/家庭时丢掉上次会话记住的事件，
+   // 新家庭的首轮轮询会把当时已有的事件记为基线，不会把历史告警弹出来。
+   this.cameraAlertSeen={};
+   writeCameraAlertSeen(cameraAlertSeenKey(this.session?.userId,this.snapshot?.homeId),{});
   }
   private persistCameraAlertSwitch(did:string,on:boolean):void{
    this.loadCameraAlertScope();
@@ -2009,8 +2012,13 @@ export class App {
         ...(this.dashboardToggleOverride[did]!==undefined?{on:this.dashboardToggleOverride[did]}:{})};
     }
     // 「监控」清单要覆盖每一台能弹气泡的摄像头（含未加入九宫格的），否则用户
-    // 收到某台摄像头的报警却找不到关掉它的开关。统计台数仍按 monitors。
-    const alertDevices=devices.filter(device=>cameraCareSupported(device.model));
+    // 收到某台摄像头的报警却找不到关掉它的开关。清单以九宫格同一份 monitors 为底，
+    // 再补上支持看家助手的其他摄像头：以前只拿后者当清单，「监控 5 台」点开却只有
+    // 4 台，少的正是那台不支持看家助手的机型。统计台数仍按 monitors。
+    const alertDevices=[...monitors];
+    for(const device of devices){
+      if(cameraCareSupported(device.model)&&!alertDevices.some(item=>item.did===device.did))alertDevices.push(device);
+    }
     return dashboardSection({points:this.dashboardPoints,devices,monitors,alertDevices,energy:this.dashboardEnergy,water:this.dashboardWater,climate:this.dashboardClimate,deviceStates,sharedIds:new Set(sharedByDid.keys())},{account:this.session?.userId,homeId:snapshot.homeId,onRefresh:()=>this.refreshDashboard(),onOpenDevice:did=>{const entry=sharedByDid.get(did);if(entry){void this.openPanel(entry.device,entry.home.id);return;}void this.openDesktopWidget(snapshot.homeId,did);},onToggleDevice:(did,on)=>void this.toggleDashboardSwitch(did,on,sharedByDid),statusFilter:this.homeStatusFilter,onDeviceStatusFilter:show=>{this.setDeviceStatusFilter(show);},alertSwitches:this.cameraAlertSwitches,onAlertSwitch:(did,on)=>this.cameraAlerts.setOn(did,on),alertDuration:this.cameraAlertDuration,onAlertDuration:value=>this.setCameraAlertDuration(value)});
   }
   /** 改在线/离线筛选：存偏好、刷新首页，并通知已经打开的九宫格窗口。 */
