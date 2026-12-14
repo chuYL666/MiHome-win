@@ -678,12 +678,14 @@ function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}
   }else row.append(element('span','dashboard-sheet-state',device.online?'在线':'离线'));
   // 看家助手气泡通知开关：摄像头没有电源开关，这里给的是「要不要弹报警气泡」。
   if(showAlert){
-   const alertOn=alertSwitches?.[device.did]!==false;
+   const alertOn=alertSwitches?.[device.did]===true;
    const alert=element('button','dashboard-sheet-alert');
    alert.type='button';
    alert.setAttribute('role','switch');
    alert.setAttribute('aria-checked',String(alertOn));
    alert.setAttribute('aria-label',`${device.name||device.model}：气泡通知${alertOn?'已开启':'已关闭'}`);
+   // 默认是关的，光看铃铛不容易知道这是干什么的，悬浮时说清楚。
+   alert.title=alertOn?'看家助手报警时在右下角弹气泡通知（点击关闭）':'看家助手报警时不弹气泡通知（点击开启）';
    alert.dataset.focusKey=`dashboard-sheet-alert-${device.did}`;
    alert.append(alertBellIcon(alertOn));
    alert.addEventListener('click',()=>{

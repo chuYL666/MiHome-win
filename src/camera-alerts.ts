@@ -58,9 +58,9 @@ export function writeCameraAlertSeen(key:string|undefined,seen:CameraAlertSeen):
  try{localStorage.setItem(key,JSON.stringify(seen));}catch{/* 存不下就当这次没记住，下次再报一遍。 */}
 }
 
-/** 开关默认是开的：气泡是这个功能本身，开关是用来「关掉某台摄像头」的。 */
+/** 开关默认是关的：气泡属于「主动打扰」，必须用户自己打开这台摄像头的开关才会弹。 */
 export function cameraAlertSwitchOn(switches:CameraAlertSwitches,did:string):boolean{
- return switches[did]!==false;
+ return switches[did]===true;
 }
 
 export interface CameraAlertTarget{did:string;name:string;context:DeviceContext}
@@ -104,7 +104,11 @@ export class CameraAlertCenter{
  /** 改开关：打开时立刻查一次，不用等下一轮轮询。 */
  setOn(did:string,on:boolean):void{
   this.options.setSwitch(did,on);
-  if(on)void this.poll();
+  if(!on)return;
+  // 重新打开时重新取基线：关着的那段时间里攒下的旧报警，不该在打开的一瞬间全弹一遍。
+  const seen=this.options.seen();
+  if(did in seen){delete seen[did];this.options.saveSeen(seen);}
+  void this.poll();
  }
  start():void{
   if(this.started)return;

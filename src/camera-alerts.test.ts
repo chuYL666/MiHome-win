@@ -34,8 +34,8 @@ function center(options:{events:Record<string,CareEvent[]>;switches?:CameraAlert
  return {instance,alerts,opened,switches};
 }
 
-it('keeps the bubble on unless the user turned it off',()=>{
- expect(cameraAlertSwitchOn({},'a')).toBe(true);
+it('keeps the bubble off until the user turns it on',()=>{
+ expect(cameraAlertSwitchOn({},'a')).toBe(false);
  expect(cameraAlertSwitchOn({a:false},'a')).toBe(false);
  expect(cameraAlertSwitchOn({a:true},'a')).toBe(true);
 });
@@ -64,7 +64,7 @@ it('does not report the events that were already there when it started watching'
 
 it('reports a new alarm and keeps it out of the next round',async()=>{
  const events={a:[event('e1')]};
- const {instance,alerts}=center({events});
+ const {instance,alerts}=center({events,switches:{a:true}});
  await instance.poll();
  events.a=[event('e1'),event('e2')];
  await instance.poll();
@@ -73,6 +73,28 @@ it('reports a new alarm and keeps it out of the next round',async()=>{
  expect(alerts[0].date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
  await instance.poll();
  expect(alerts).toHaveLength(1);
+});
+
+it('stays quiet until the user turns the bubble on',async()=>{
+ const events={a:[event('e1')]};
+ const {instance,alerts}=center({events});
+ await instance.poll();
+ events.a=[event('e1'),event('e2')];
+ await instance.poll();
+ expect(alerts).toEqual([]);
+});
+
+it('does not dump the old alarms when the bubble is turned back on',async()=>{
+ const events={a:[event('e1')]};
+ const {instance,alerts}=center({events,switches:{a:true}});
+ await instance.poll();
+ instance.setOn('a',false);
+ events.a=[event('e1'),event('e2')];
+ await instance.poll();
+ expect(alerts).toEqual([]);
+ instance.setOn('a',true);
+ await instance.poll();
+ expect(alerts).toEqual([]);
 });
 
 it('stays quiet for a camera whose bubble was turned off',async()=>{
