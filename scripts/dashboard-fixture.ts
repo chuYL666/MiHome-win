@@ -92,6 +92,9 @@ const draw = () =>
         account: 'fixture',
         homeId: 'home',
         onRefresh: () => {},
+        // 看家助手气泡通知开关：m1 开着、m2 关掉，截图里能看到铃铛的两种状态。
+        alertSwitches: { m1: true, m2: false },
+        onAlertSwitch: () => {},
         onToggleDevice: (did, on) => {
           states[did] = { ...states[did], on };
           draw();
