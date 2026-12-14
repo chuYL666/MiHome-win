@@ -37,6 +37,7 @@ pub struct Features {
     pub listen: bool,
     pub talk: bool,
     pub ptz: bool,
+    pub zoom: bool,
     pub playback: bool,
     pub care: bool,
     pub reason: Option<&'static str>,
@@ -74,6 +75,7 @@ pub fn device_features(device: &crate::models::Device) -> Features {
         result.talk = false;
         result.talk_format = None;
         result.ptz = false;
+        result.zoom = false;
         for lens in result.lenses.iter_mut().flatten() {
             lens.ptz = false;
         }
@@ -117,6 +119,7 @@ fn features_for(model: &str, firmware: Option<&str>) -> Features {
         listen: true,
         talk: profile.is_some_and(|p| p.talk.is_some()),
         ptz: profile.is_some_and(|p| p.ptz),
+        zoom: profile.is_some_and(|p| p.zoom),
         playback: card_playback,
         care: super::profiles::care(model),
         reason: if profile.is_none() {
@@ -158,6 +161,10 @@ pub enum Operation {
     },
     Ptz {
         direction: String,
+    },
+    /// 变焦倍率（1x–9x）。CW700S 等双摄机型由固件按 2.8x 切换长焦镜头。
+    Zoom {
+        value: f64,
     },
     Record {
         enabled: bool,
@@ -691,6 +698,25 @@ impl Control {
                     // let the frame arrive when the motor settles.
                     let _ = request.reply.send(Ok(Reply {
                         state: "moved",
+                        ..Reply::default()
+                    }));
+                    continue;
+                }
+                Operation::Zoom { value } if caps.zoom => {
+                    if !value.is_finite() {
+                        let _ = request.reply.send(Err(AppError::invalid("无效变焦倍率。")));
+                        continue;
+                    }
+                    // 原插件命令 530（0x212）：{"value": 倍率×10}。固件约 1–2 秒
+                    // 完成变焦并自行切换长短焦，发完即回报，不占住后续指令。
+                    let tenths = ((value.clamp(1.0, 9.0)) * 10.0).round() as i32;
+                    c.control_command(&encoded(
+                        0x212,
+                        &serde_json::json!({ "value": tenths }).to_string(),
+                        key,
+                    )?)?;
+                    let _ = request.reply.send(Ok(Reply {
+                        state: "zoomed",
                         ..Reply::default()
                     }));
                     continue;
@@ -1707,6 +1733,43 @@ mod tests {
             operation: Operation::Ptz {
                 direction: "format".into(),
             },
+            recording: None,
+            reply,
+        })
+        .unwrap();
+        controls.tick(&mut connection, &[0; 32]).unwrap();
+        assert!(response.try_recv().unwrap().is_err());
+        assert!(peer.recv(&mut [0; 2048]).is_err());
+    }
+    #[test]
+    fn zoom_is_only_exposed_for_verified_models_and_uses_command_530() {
+        assert!(features("isa.camera.hlzoom").zoom);
+        assert!(!features("chuangmi.camera.81ac1").zoom);
+
+        let (tx, rx) = std::sync::mpsc::sync_channel(4);
+        let mut controls = Control::new(rx, "isa.camera.hlzoom".into());
+        let (mut connection, peer) = local();
+        let (reply, mut response) = tokio::sync::oneshot::channel();
+        tx.send(Request {
+            operation: Operation::Zoom { value: 2.76 },
+            recording: None,
+            reply,
+        })
+        .unwrap();
+        controls.tick(&mut connection, &[0; 32]).unwrap();
+        assert_eq!(response.try_recv().unwrap().unwrap().state, "zoomed");
+        let mut wire = [0; 2048];
+        let n = peer.recv(&mut wire).unwrap();
+        let payload = crypt(&wire[24..n], &[0; 32], &wire[16..24]).unwrap();
+        assert_eq!(u32::from_be_bytes(payload[..4].try_into().unwrap()), 0x212);
+        let body: serde_json::Value = serde_json::from_slice(&payload[4..]).unwrap();
+        assert_eq!(body, serde_json::json!({"value":28}));
+
+        let (tx, rx) = std::sync::mpsc::sync_channel(4);
+        let mut controls = Control::new(rx, "chuangmi.camera.81ac1".into());
+        let (reply, mut response) = tokio::sync::oneshot::channel();
+        tx.send(Request {
+            operation: Operation::Zoom { value: 2.0 },
             recording: None,
             reply,
         })

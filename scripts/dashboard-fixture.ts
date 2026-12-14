@@ -38,6 +38,8 @@ const devices: Device[] = [
   // 洗衣机 / 电饭锅：工作完成气泡的铃铛开关（在线设备清单里能看到）。
   device('w1', '阳台洗衣机', 'mijia.washer.s1', '阳台', true, 'urn:miot-spec-v2:device:washer:0000A00A:xiaomi:1'),
   device('k1', '厨房电饭煲', 'chunmi.cooker.eh3', '厨房', true, 'urn:miot-spec-v2:device:cooker:0000A00B:xiaomi:1'),
+  // 离线洗衣机：确认离线设备行铃铛在「离线」文字前面，和在线行同一视觉。
+  device('w2', '次卧洗衣机', 'mijia.washer.s1', '次卧', false, 'urn:miot-spec-v2:device:washer:0000A00A:xiaomi:1'),
 ];
 
 const states: Record<string, { on: boolean | null; pending?: boolean; readOnly?: boolean; source?: string; power?: string }> = {
@@ -51,7 +53,7 @@ const states: Record<string, { on: boolean | null; pending?: boolean; readOnly?:
   p6: { on: null },
   // 别人单台共享的插座：清单里同样有开关，来源写施主昵称。
   s1: { on: true, source: '阿莉' },
-  w1: { on: true }, k1: { on: true },
+  w1: { on: true }, k1: { on: true }, w2: { on: true },
 };
 
 // 摄像头没有开关，在线就是工作中；放一个离线的，确认概览不会把它算进去。

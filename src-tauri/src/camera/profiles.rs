@@ -47,6 +47,8 @@ pub struct Media {
     pub family: String,
     pub talk: Option<MediaTalk>,
     pub ptz: bool,
+    #[serde(default)]
+    pub zoom: bool,
     pub care: bool,
     pub qualities: Vec<MediaQuality>,
     pub minimum_firmware: Option<String>,

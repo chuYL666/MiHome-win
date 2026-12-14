@@ -137,3 +137,12 @@
 .camera-care-strip-empty[hidden]{display:none}
 :is([data-camera-view=playback],[data-camera-view=care]) .camera-care-strip{display:none}
 @media(max-width:420px){.camera-care-strip{margin:12px 10px 0;padding:10px 12px 12px}.camera-care-card{min-width:88px}}
+.camera-zoom-panel{display:flex;align-items:center;gap:10px;margin:0 14px;padding:10px 14px;border-radius:14px;background:var(--surface-card,white);color:var(--text-primary,#333)}
+.camera-zoom-panel[hidden]{display:none}
+.camera-zoom-title{flex:none;font-size:13px;font-weight:600}
+.camera-zoom-step{display:grid;place-items:center;flex:none;width:32px;height:32px;padding:0;border:0;border-radius:50%;background:var(--surface-subtle,#f4f4f4);color:inherit;cursor:pointer}
+.camera-zoom-step .icon{width:16px;height:16px}
+.camera-zoom-step:disabled{opacity:.38;cursor:default}
+.camera-zoom-range{flex:1;min-width:0;height:24px;accent-color:#13b38b}
+.camera-zoom-range:disabled{opacity:.45}
+.camera-zoom-value{flex:none;min-width:42px;text-align:right;font-size:13px;font-variant-numeric:tabular-nums}

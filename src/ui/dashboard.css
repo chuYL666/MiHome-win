@@ -114,6 +114,9 @@ button.dashboard-chip:focus-visible { outline:2px solid var(--accent,#7aa7ff); o
 :root[data-theme="dark"] .dashboard-sheet-tag { background:#2c4657; color:#a8cadd; box-shadow:inset 0 0 0 1px #3f6a80; }
 .dashboard-sheet-meta { font-size:11px; color:var(--text-secondary,#8c959c); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .dashboard-sheet-state { margin-left:auto; font-size:11px; color:var(--text-secondary,#8c959c); white-space:nowrap; }
+/* 离线设备行：铃铛在「离线」前面，自动外边距挪到铃铛上，状态文字贴最右。 */
+.dashboard-sheet-row.is-offline-alert .dashboard-sheet-alert { margin-left:auto; }
+.dashboard-sheet-row.is-offline-alert .dashboard-sheet-state { margin-left:0; }
 .dashboard-sheet-main-link { flex:1; min-width:0; padding:0; border:0; border-radius:6px; background:transparent; font:inherit; text-align:left; cursor:pointer; }
 .dashboard-sheet-main-link:hover .dashboard-sheet-name-text { text-decoration:underline; }
 .dashboard-sheet-main-link:focus-visible { outline:2px solid var(--accent,#1f7ae0); outline-offset:2px; }

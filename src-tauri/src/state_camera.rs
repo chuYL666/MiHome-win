@@ -464,6 +464,7 @@ impl AppState {
                 operation,
                 crate::camera::media_control::Operation::Talk { enabled: true }
                     | crate::camera::media_control::Operation::Ptz { .. }
+                    | crate::camera::media_control::Operation::Zoom { .. }
             )
         {
             return Err(AppError::invalid("此共享设备仅有读取权限。"));

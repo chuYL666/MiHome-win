@@ -726,6 +726,9 @@ function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}
    });
   }
   row.append(main);
+  // 右侧铃铛按钮先收起来：离线设备把铃铛挪到「离线」文字前面，和在线设备的
+  // 右侧控件顺序相反（开关/状态在铃铛左），这里统一在下面挂到行尾。
+  const alerts:HTMLElement[]=[];
   // 在线设备一律给开关：吊扇/风扇这类设备常常没有首页卡片读数（on=null），
   // 以前因此退化成一行「在线」，看起来像有的有开关有的没有。默认按关闭显示。
   if(showToggle&&device.online){
@@ -749,7 +752,9 @@ function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}
     onToggle(device.did,next);
    });
    row.append(toggle);
-  }else row.append(element('span','dashboard-sheet-state',device.online?'在线':'离线'));
+  }else if(device.online){
+   row.append(element('span','dashboard-sheet-state','在线'));
+  }
   // 看家助手气泡通知开关：摄像头没有电源开关，这里给的是「要不要弹报警气泡」。
   // 列表里包含九宫格监控的全部机型，个别型号不支持看家助手，就没有铃铛可给。
   if(showAlert&&cameraCareSupported(device.model)){
@@ -770,7 +775,7 @@ function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}
     alert.setAttribute('aria-label',`${device.name||device.model}：气泡通知${next?'已开启':'已关闭'}`);
     onAlertSwitch!(device.did,next);
    });
-   row.append(alert);
+   alerts.push(alert);
   }
   // 洗衣机/电饭锅这些家电：工作完成时弹气泡。和摄像头铃铛同一套样式，
   // 默认关着，点亮后才会在任务结束时提醒。
@@ -791,8 +796,17 @@ function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}
     alert.setAttribute('aria-label',`${device.name||device.model}：完成气泡${next?'已开启':'已关闭'}`);
     onApplianceAlertSwitch(device.did,next);
    });
-   row.append(alert);
+   alerts.push(alert);
   }
+  // 离线设备：铃铛在「离线」文字左边，和在线设备的右侧顺序对调；其余行铃铛照旧
+  // 跟在开关/状态后面，保持同一行高和点击区域。
+  if(!device.online&&!showToggle){
+   if(alerts.length){
+    row.classList.add('is-offline-alert');
+    row.append(...alerts);
+   }
+   row.append(element('span','dashboard-sheet-state','离线'));
+  }else row.append(...alerts);
   return row;
  };
  if(filter){
@@ -808,8 +822,9 @@ function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}
    for(const device of visible)list.append(rowFor(device));
    if(!devices.length)list.append(element('p','dashboard-sheet-empty','这个分类下暂时没有设备。'));
    else if(!visible.length)list.append(element('p','dashboard-sheet-empty','没有符合当前筛选条件的设备。'));
-   count.textContent=`${visible.length} / ${devices.length} 台`;
   };
+  // 标题右侧报实际在线台数，不再跟着筛选显示数变：在线设备 23 / 33 台。
+  count.textContent=`${onlineDevices.length} / ${devices.length} 台`;
   const filterBar=element('div','dashboard-sheet-filter');
   const toggle=(key:'online'|'offline',label:string,total:number)=>{
    const item=element('button','dashboard-sheet-filter-item');
