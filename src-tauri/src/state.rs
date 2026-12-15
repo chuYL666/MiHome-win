@@ -478,6 +478,11 @@ impl AppState {
             &cloud.credentials.region,
         ))
     }
+    /// 桌面监控卡片各自持有一份独立的监控注册表：多张卡片可以同时播放，
+    /// 也不会把主窗口九宫格或详情页正在用的媒体组顶掉。
+    pub(crate) fn replace_monitors(&mut self, monitors: Arc<crate::monitor::Registry>) {
+        self.monitors = monitors;
+    }
 
     pub(crate) async fn inventory_time(&self, home: &str) -> Option<std::time::Instant> {
         self.inventory_time

@@ -78,3 +78,30 @@
 .monitor-picker-action:hover{background:#ffffff2e}
 .monitor-picker-done{background:#50c0df;color:#101418;font-weight:600}
 .monitor-picker-done:hover{background:#6fd0e8}
+
+.monitor-zoom-button{width:auto;min-width:42px;white-space:nowrap;font-size:12px;padding:5px 7px;font-variant-numeric:tabular-nums}
+.monitor-tile-button[hidden],.monitor-zoom-menu[hidden]{display:none}
+.monitor-zoom-menu{position:absolute;z-index:20;bottom:56px;right:10px;width:min(220px,calc(100% - 20px));padding:8px 10px;background:#1b1b1bf2;border:1px solid #555;border-radius:7px;box-shadow:0 3px 12px #0006;color:var(--on-color,#eee)}
+.monitor-zoom-row{display:flex;align-items:center;gap:8px}
+.monitor-zoom-row+.monitor-zoom-row{margin-top:6px}
+.monitor-zoom-title{flex:none;font-size:12px;font-weight:600}
+.monitor-zoom-value{margin-left:auto;font-size:12px;font-variant-numeric:tabular-nums}
+.monitor-zoom-step{display:grid;place-items:center;flex:none;width:26px;height:26px;padding:0;border:0;border-radius:50%;background:#ffffff1f;color:inherit;cursor:pointer}
+.monitor-zoom-step:disabled{opacity:.38;cursor:default}
+.monitor-zoom-range{flex:1;min-width:0;height:20px;accent-color:#13b38b}
+.monitor-zoom-range:disabled{opacity:.45}
+
+.monitor-ptz-button[hidden],.monitor-ptz-menu[hidden]{display:none}
+.monitor-ptz-menu{position:absolute;z-index:20;bottom:56px;right:112px;display:grid;grid-template-columns:repeat(3,32px);grid-template-rows:repeat(3,32px);gap:2px;padding:8px;background:#1b1b1bf2;border:1px solid #555;border-radius:7px;box-shadow:0 3px 12px #0006;color:var(--on-color,#eee)}
+.monitor-ptz-direction{display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:50%;background:#ffffff1a;color:inherit;cursor:pointer}
+.monitor-ptz-direction:hover:not(:disabled){background:#ffffff35}
+.monitor-ptz-direction:disabled{opacity:.38;cursor:default}
+.monitor-ptz-direction.is-sending{background:#29b8c355}
+.monitor-ptz-direction svg{display:block;width:18px;height:18px}
+.monitor-ptz-direction[data-direction=up]{grid-column:2;grid-row:1}
+.monitor-ptz-direction[data-direction=left]{grid-column:1;grid-row:2}
+.monitor-ptz-direction[data-direction=right]{grid-column:3;grid-row:2}
+.monitor-ptz-direction[data-direction=down]{grid-column:2;grid-row:3}
+.monitor-ptz-direction[data-direction=up] svg{transform:rotate(180deg)}
+.monitor-ptz-direction[data-direction=left] svg{transform:rotate(90deg)}
+.monitor-ptz-direction[data-direction=right] svg{transform:rotate(-90deg)}

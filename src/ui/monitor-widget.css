@@ -1,0 +1,45 @@
+/* 监控画面桌面卡片：圆角黑底容器里放一张九宫格瓦片，标题条和菜单常显。 */
+.widget-monitor-card{position:relative;width:100%;height:100%;overflow:hidden;border-radius:20px;background:#000;color:#fff;container-type:size;container-name:monitorcard;}
+.widget-monitor-card .monitor-tile{position:absolute;inset:0;border-radius:0;}
+.widget-monitor-card .monitor-tile:focus-visible{outline:none;}
+
+/* 标题条：摄像头名称（点了换摄像头）和更多选项，始终可见，也是桌面卡片仅有的可点区域之一。 */
+.widget-monitor-head{position:absolute;z-index:30;left:8px;right:8px;top:8px;display:flex;align-items:center;justify-content:space-between;gap:6px;pointer-events:none;}
+.widget-monitor-title,.widget-monitor-menu{pointer-events:auto;display:inline-flex;align-items:center;justify-content:center;height:28px;border:0;border-radius:8px;padding:0 9px;background:#151515cc;color:#fff;font-size:12px;line-height:1;cursor:pointer;backdrop-filter:blur(6px);}
+.widget-monitor-title{min-width:0;max-width:calc(100% - 40px);gap:4px;justify-content:flex-start;}
+.widget-monitor-title-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;}
+.widget-monitor-caret{flex:none;font-size:10px;opacity:.82;}
+.widget-monitor-menu{flex:none;width:28px;padding:0;font-size:17px;letter-spacing:0;}
+.widget-monitor-title:hover,.widget-monitor-menu:hover{background:#2c2c2ce6;}
+.widget-monitor-title:focus-visible,.widget-monitor-menu:focus-visible{outline:2px solid #50c0df;outline-offset:1px;}
+
+/* 桌面卡片没有 hover 提示，工具栏常显；全屏按钮和诊断测试按钮在桌面卡片里不适用。 */
+.widget-monitor-card .monitor-tile-tools{opacity:1;visibility:visible;pointer-events:auto;transform:none;overflow:visible;}
+.widget-monitor-card .monitor-tile-footer{left:8px;right:8px;bottom:7px;}
+.widget-monitor-card .monitor-name{display:none;}
+.widget-monitor-card .monitor-tile-button[aria-label$="画面全屏"]{display:none;}
+.widget-monitor-card .monitor-test-button{display:none;}
+.widget-monitor-card .monitor-tile>.device-stage{padding:0;background:transparent;display:block;}
+.widget-monitor-card .monitor-tile>.device-stage>.device-page{flex:none;width:100%;height:100%;max-width:none;max-height:none;aspect-ratio:auto;border-radius:0;box-shadow:none;}
+
+/* 设备还没就绪（加载中/不可用）时的占位。 */
+.widget-monitor-placeholder{position:absolute;inset:0;z-index:5;border-radius:0;background:#0d0d0d;color:#98a2ab;padding:46px 18px 18px;text-align:center;}
+
+.widget-menu.widget-monitor-menu{width:224px;max-width:100%;}
+.widget-menu .widget-monitor-menu-item{justify-content:flex-start;gap:6px;text-align:left;max-width:100%;}
+.widget-menu .widget-monitor-menu-item>span:not(.widget-data-menu-tick):not(.widget-monitor-offline){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.widget-monitor-menu-item.is-current .widget-monitor-menu-item-label,.widget-monitor-menu-item.is-current{color:var(--accent,#1f7ae0);font-weight:600;}
+.widget-monitor-offline{margin-left:auto;flex:none;padding-left:8px;color:var(--text-secondary,#8c959c);font-size:11px;font-weight:400;}
+.widget-monitor-empty-hint{padding:6px 10px;color:var(--text-secondary,#8c959c);font-size:11px;line-height:1.4;}
+
+@container monitorcard (max-height: 120px){
+ .widget-monitor-head{left:6px;right:6px;top:5px;}
+ .widget-monitor-title,.widget-monitor-menu{height:24px;font-size:11px;border-radius:7px;}
+ .widget-monitor-menu{width:24px;font-size:15px;}
+ .widget-monitor-card .monitor-tile-footer{left:6px;right:6px;bottom:4px;}
+ .widget-monitor-card .monitor-tile-tools{padding:2px;gap:1px;}
+ .widget-monitor-card .monitor-tile-button{width:26px;height:26px;padding:4px;}
+ .widget-monitor-card .monitor-tile-button svg{width:17px;height:17px;}
+ .widget-monitor-card .monitor-quality-button,.widget-monitor-card .monitor-zoom-button{min-width:34px;padding:4px 5px;font-size:11px;}
+ .widget-monitor-placeholder{padding-top:36px;}
+}

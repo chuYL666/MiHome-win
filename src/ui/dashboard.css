@@ -225,3 +225,16 @@ button.dashboard-chip:focus-visible { outline:2px solid var(--accent,#7aa7ff); o
 :root[data-theme="dark"] .dashboard-card,
 :root[data-theme="dark"] .dashboard-chip { background:var(--surface-card,#202427); border-color:var(--border,#363c40); }
 @media (max-width:840px){ .dashboard-grid { grid-template-columns:repeat(auto-fit,minmax(112px,1fr)); } }
+
+/* 统计卡右上角的「固定到桌面」按钮与右侧工具组 */
+.dashboard-card-tools { display:flex; align-items:center; gap:6px; min-width:0; margin-left:auto; align-self:center; }
+.dashboard-card-pin {
+  display:grid; place-items:center; flex:none; width:22px; height:22px; margin:-2px -4px -2px 0; padding:0;
+  border:0; border-radius:50%; background:transparent; color:var(--text-tertiary,#a8b0b6); cursor:pointer;
+}
+.dashboard-card-pin svg { display:block; width:14px; height:14px; }
+.dashboard-card-pin:hover:not(:disabled) { background:var(--surface-hover,#0000000d); color:var(--text,#171717); }
+.dashboard-card-pin.is-pinned { color:var(--accent,#1f7ae0); background:color-mix(in srgb,var(--accent,#1f7ae0) 12%,transparent); }
+.dashboard-card-pin.is-pinned svg path:first-child { fill:currentColor; }
+.dashboard-card-pin:disabled { opacity:.35; cursor:default; }
+.dashboard-card-pin:focus-visible { outline:2px solid var(--accent,#7aa7ff); outline-offset:1px; }

@@ -458,7 +458,7 @@ impl AppState {
         operation: crate::camera::media_control::Operation,
         destination: Option<std::path::PathBuf>,
     ) -> Result<crate::camera::media_control::Reply> {
-        let (_, device) = self.device(&home_id, generation, &did).await?;
+        let (cloud, device) = self.device(&home_id, generation, &did).await?;
         if device.shared_read_only
             && matches!(
                 operation,
@@ -468,6 +468,32 @@ impl AppState {
             )
         {
             return Err(AppError::invalid("此共享设备仅有读取权限。"));
+        }
+        // 变焦走 MIoT 属性 set_properties（siid 6 / piid 23 zoom-ratio，10–90
+        // 对应 1×–9×）：双摄机型由固件自行切换长短焦。此前猜测的 MISS 0x212
+        // 指令回包成功但画面不变，实机确认无效，改走这条标准 MIoT 通道。
+        if let crate::camera::media_control::Operation::Zoom { value } = operation {
+            if !crate::camera::media_control::device_features(&device).zoom {
+                return Err(AppError::invalid("此型号不支持变焦。"));
+            }
+            if !value.is_finite() {
+                return Err(AppError::invalid("无效变焦倍率。"));
+            }
+            let tenths = ((value.clamp(1.0, 9.0)) * 10.0).round() as i64;
+            let schema = self.specs.panel(&device).await?;
+            self.inner.lock().await.check_control(&home_id, generation, &schema)?;
+            self.handle(
+                &cloud,
+                cloud
+                    .write_panel_property(&schema, 6, 23, serde_json::json!(tenths))
+                    .await,
+            )
+            .await?;
+            self.inner.lock().await.check(&home_id, generation)?;
+            return Ok(crate::camera::media_control::Reply {
+                state: "zoomed",
+                ..crate::camera::media_control::Reply::default()
+            });
         }
         let recording = destination.map(|path| crate::camera::media_control::RecordSettings {
             path,

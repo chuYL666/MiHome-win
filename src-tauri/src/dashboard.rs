@@ -71,7 +71,7 @@ pub struct Sample {
 
 /// 单台设备的用电量（kWh）。`today`/`yesterday` 取当天/前一天的日统计。
 /// `power` 是这台设备此刻的功率（W），拿不到就不填。
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EnergyUsage {
     pub did: String,
@@ -83,7 +83,7 @@ pub struct EnergyUsage {
     pub power: Option<f64>,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct History {
     pub fetched_at: u64,
@@ -767,7 +767,7 @@ pub async fn load(
 }
 
 /// 单台设备的用水统计（升）：今日、当月，以及近 14 天每日用量。
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WaterUsage {
     pub did: String,

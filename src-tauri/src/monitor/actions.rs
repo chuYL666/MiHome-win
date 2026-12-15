@@ -24,6 +24,14 @@ pub enum Operation {
     Talk {
         enabled: bool,
     },
+    /// 云台方向控制：与设备详情页共用 MISS 0x112。
+    Ptz {
+        direction: String,
+    },
+    /// 变焦倍率（1x–9x），与详情页一样走 MIoT 属性 6.23（zoom-ratio）。
+    Zoom {
+        value: f64,
+    },
     Record {
         enabled: bool,
         width: Option<u32>,
@@ -45,6 +53,8 @@ impl Operation {
             Self::Quality { quality } => media_control::Operation::Quality { quality },
             Self::Listen { enabled } => media_control::Operation::Listen { enabled },
             Self::Talk { enabled } => media_control::Operation::Talk { enabled },
+            Self::Ptz { direction } => media_control::Operation::Ptz { direction },
+            Self::Zoom { value } => media_control::Operation::Zoom { value },
             Self::Record {
                 enabled,
                 width,
@@ -318,13 +328,13 @@ mod tests {
     #[test]
     fn monitor_operations_accept_audio_but_not_unrelated_device_controls() {
         for value in [
-            r#"{"kind":"ptz","direction":"left"}"#,
             r#"{"kind":"live"}"#,
             r#"{"kind":"playback","start":1,"channel":0}"#,
             r#"{"kind":"quality","quality":"sd","power":true}"#,
         ] {
             assert!(serde_json::from_str::<Operation>(value).is_err(), "{value}");
         }
+        assert!(serde_json::from_str::<Operation>(r#"{"kind":"ptz","direction":"left"}"#).is_ok());
         assert!(serde_json::from_str::<Operation>(r#"{"kind":"quality","quality":"hd"}"#).is_ok());
         assert!(serde_json::from_str::<Operation>(r#"{"kind":"record","enabled":false}"#).is_ok());
         assert!(serde_json::from_str::<Operation>(r#"{"kind":"talk","enabled":true}"#).is_ok());

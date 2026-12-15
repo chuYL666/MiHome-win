@@ -76,7 +76,7 @@ import './ui/quiet-feedback.css';
 import { api } from './api';
 import { PropertyOperations,type PropertyReply } from './property-operations';
 import {cardActive,cardCaption,cardDisplay,cardReportedIntent,deviceCardWorking} from './home-cards';
-import {appendPoint,cardPowerText,cardPowerWatts,collectMetrics,dashboardSection,loadPoints,mergeHistory,type DashboardEnergy,type DashboardPoint,type DashboardWater} from './dashboard';
+import {appendPoint,cardPowerText,cardPowerWatts,collectMetrics,dashboardCardList,dashboardSection,loadPoints,mergeHistory,type DashboardCard,type DashboardEnergy,type DashboardPoint,type DashboardWater} from './dashboard';
 import {RouterState,routerPageEligible,routerRateText} from './router';
 import {routerPage} from './ui/router-page';
 import {updateHomeShortcut} from './ui/home-shortcut';
@@ -376,8 +376,10 @@ export class App {
   private widgetSupport:WidgetSupport={supported:false,reason:null,pins:[]};
   private widgetRevisions=new WidgetRevisions();
   private widgetIntents=new Map<string,HomeCardIntent>();
-  private async refreshWidgetSupport():Promise<void>{try{this.widgetSupport=await desktopWidgets.support();}catch{this.widgetSupport={supported:false,reason:null,pins:[]};}}
+  private async refreshWidgetSupport():Promise<void>{try{this.widgetSupport=await desktopWidgets.support();}catch{this.widgetSupport={supported:false,reason:null,pins:[]};}if(!this.disposed)this.patchDashboard();}
   private acceptWidget(view:WidgetView):void{
+    // 监控画面卡片只走桌面前的视频会话，不参与首页设备卡片状态。
+    if(view.monitor!=null)return;
     if(view.homeId!==this.snapshot?.homeId||!view.device||!this.widgetRevisions.accept(view.homeId,view.device.did,view.revision))return;
     if(view.pending)this.acceptForeignCardIntent(view.device.did,view.pending,view.origin);
     if(view.pending)this.widgetIntents.set(view.device.did,view.pending);else this.widgetIntents.delete(view.device.did);
@@ -1624,11 +1626,19 @@ export class App {
     const home=button(homeHidden?'在全屋中显示':'仅在全屋隐藏','account-menu-item',()=>this.changePreferences({operation:'setHomeHidden',did:current.did,hidden:!homeHidden}));home.setAttribute('role','menuitem');
     const hide=button('隐藏设备','account-menu-item',()=>this.changePreferences({operation:'setHidden',did:current.did,hidden:true}));hide.setAttribute('role','menuitem');menu.append(home,hide);
     if(this.widgetSupport.supported){
-      const pinned=this.widgetSupport.pins.find(p=>p.homeId===this.snapshot?.homeId&&p.did===current.did);
+      const pinned=this.widgetSupport.pins.find(p=>(p.kind??'device')==='device'&&p.homeId===this.snapshot?.homeId&&p.did===current.did);
       const pin=button(pinned?'取消固定到桌面':'固定到桌面','account-menu-item',()=>{
         const snapshot=this.snapshot;this.closeDeviceMenu();if(!snapshot)return;
         void (pinned?desktopWidgets.unpin(pinned.id):desktopWidgets.pin({homeId:snapshot.homeId,generation:snapshot.generation,did:current.did})).then(()=>this.refreshWidgetSupport()).catch(error=>{this.homeError=normalizeError(error);this.render();});
       });pin.setAttribute('role','menuitem');pin.disabled=!pinned&&this.widgetSupport.enabledDisplays===0;menu.append(pin);
+      const device=this.snapshot?.devices.find(d=>d.did===current.did);
+      if(device&&monitorEligible(device)){
+        const monitorPinned=this.widgetSupport.pins.find(p=>p.kind==='monitor'&&p.homeId===this.snapshot?.homeId&&p.did===device.did);
+        const monitor=button(monitorPinned?'取消监控画面卡片':'固定为监控画面卡片','account-menu-item widget-monitor-pin-item',()=>{
+          const snapshot=this.snapshot;this.closeDeviceMenu();if(!snapshot)return;
+          void (monitorPinned?desktopWidgets.unpin(monitorPinned.id):desktopWidgets.pinMonitor(snapshot.homeId,snapshot.generation,device.did)).then(()=>this.refreshWidgetSupport()).catch(error=>{this.homeError=normalizeError(error);this.render();});
+        });monitor.setAttribute('role','menuitem');monitor.disabled=!monitorPinned&&this.widgetSupport.enabledDisplays===0;menu.append(monitor);
+      }
     }return menu;
   }
   /** 共享家庭里的设备；已经出现在当前家庭设备列表里的（同一 did）不重复显示。 */
@@ -2074,7 +2084,20 @@ export class App {
     for(const device of devices){
       if(cameraCareSupported(device.model)&&!alertDevices.some(item=>item.did===device.did))alertDevices.push(device);
     }
-    return dashboardSection({points:this.dashboardPoints,devices,monitors,alertDevices,energy:this.dashboardEnergy,water:this.dashboardWater,climate:this.dashboardClimate,deviceStates,sharedIds:new Set(sharedByDid.keys())},{account:this.session?.userId,homeId:snapshot.homeId,onRefresh:()=>this.refreshDashboard(),onOpenDevice:did=>{const entry=sharedByDid.get(did);if(entry){void this.openPanel(entry.device,entry.home.id);return;}void this.openDesktopWidget(snapshot.homeId,did);},onToggleDevice:(did,on)=>void this.toggleDashboardSwitch(did,on,sharedByDid),statusFilter:this.homeStatusFilter,onDeviceStatusFilter:show=>{this.setDeviceStatusFilter(show);},alertSwitches:this.cameraAlertSwitches,onAlertSwitch:(did,on)=>this.cameraAlerts.setOn(did,on),alertDuration:this.cameraAlertDuration,onAlertDuration:value=>this.setCameraAlertDuration(value),applianceAlertSwitches:this.applianceAlertSwitches,onApplianceAlertSwitch:(did,on)=>this.applianceAlerts.setOn(did,on),applianceAlertDids:new Set(snapshot.devices.filter(device=>applianceAlertSupported(device)).map(device=>device.did))});
+    return dashboardSection({points:this.dashboardPoints,devices,monitors,alertDevices,energy:this.dashboardEnergy,water:this.dashboardWater,climate:this.dashboardClimate,deviceStates,sharedIds:new Set(sharedByDid.keys())},{account:this.session?.userId,homeId:snapshot.homeId,onRefresh:()=>this.refreshDashboard(),onOpenDevice:did=>{const entry=sharedByDid.get(did);if(entry){void this.openPanel(entry.device,entry.home.id);return;}void this.openDesktopWidget(snapshot.homeId,did);},onToggleDevice:(did,on)=>void this.toggleDashboardSwitch(did,on,sharedByDid),statusFilter:this.homeStatusFilter,onDeviceStatusFilter:show=>{this.setDeviceStatusFilter(show);},alertSwitches:this.cameraAlertSwitches,onAlertSwitch:(did,on)=>this.cameraAlerts.setOn(did,on),alertDuration:this.cameraAlertDuration,onAlertDuration:value=>this.setCameraAlertDuration(value),applianceAlertSwitches:this.applianceAlertSwitches,onApplianceAlertSwitch:(did,on)=>this.applianceAlerts.setOn(did,on),applianceAlertDids:new Set(snapshot.devices.filter(device=>applianceAlertSupported(device)).map(device=>device.did)),
+    widgetPins:{
+     supported:this.widgetSupport.supported,
+     enabled:(this.widgetSupport.enabledDisplays??0)>0,
+     pinned:new Set<DashboardCard>(dashboardCardList.map(card=>card.id).filter(id=>this.widgetSupport.pins.some(pin=>pin.homeId===snapshot.homeId&&pin.did===`dashboard:${id}`))),
+     toggle:card=>this.toggleDashboardWidgetPin(card),
+    }});
+  }
+  /** 首页统计卡固定/取消固定到桌面：和桌面卡片标题菜单里的切换共用同一份后端 pin 配置。 */
+  private toggleDashboardWidgetPin(card:DashboardCard):void{
+    const snapshot=this.snapshot;if(!snapshot)return;
+    const did=`dashboard:${card}`,pinned=this.widgetSupport.pins.find(pin=>pin.homeId===snapshot.homeId&&pin.did===did);
+    const action=pinned?desktopWidgets.unpin(pinned.id):desktopWidgets.pinData(snapshot.homeId,snapshot.generation,card);
+    void action.then(()=>this.refreshWidgetSupport()).catch(error=>{this.homeError=normalizeError(error);this.render();});
   }
   /** 改在线/离线筛选：存偏好、刷新首页，并通知已经打开的九宫格窗口。 */
   private setDeviceStatusFilter(show:DeviceStatusFilter):void{

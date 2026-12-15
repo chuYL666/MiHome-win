@@ -1,6 +1,6 @@
 import {hasMediaFrame,mediaView} from '../media-surface';
 import {dismissOutsideMenu} from './dialog-dismiss';
-import {monitorTool,renderMonitorQuality} from './camera-control-view';
+import {cameraIcon,monitorTool,renderMonitorQuality} from './camera-control-view';
 import {CameraPlayer,type CameraFrameNotice} from '../camera-page';
 import {api} from '../api';
 import {cameraQualityOptions} from '../camera-quality';
@@ -33,6 +33,10 @@ export interface MonitorTileActions {
  detailCommand?:(revision:number,operation:CameraOperation)=>Promise<CameraReply>;
  microphone?:(revision:number,packet:string)=>Promise<void>;
  beforeTalk?:()=>Promise<void>;
+}
+/** 九宫格瓦片命令走 monitor_command；只读监听/对讲在详情弹窗借用时走 detailCommand。 */
+export function isMonitorTileCommand(kind:string,borrowed:boolean):boolean{
+ return kind==='quality'||kind==='record'||kind==='zoom'||kind==='ptz'||!borrowed&&(kind==='listen'||kind==='talk');
 }
 export class Tile {
  private readonly openedAt=performance.now();
@@ -67,7 +71,16 @@ export class Tile {
  private soundButton=this.tool('打开声音','muted',()=>{void this.page.toggleSound();});
  private talkButton=this.tool('开始通话','microphone',()=>{void this.page.toggleTalk();});
  private talkGlyph=element('span','camera-talk-glyph');
- private qualityButton=button('流畅','monitor-tile-button monitor-quality-button',()=>{if(!this.qualityMenu.hidden){this.hideQuality();return;}this.qualityMenu.hidden=false;this.renderQuality();this.closeQualityListeners=dismissOutsideMenu(this.tools,this.qualityMenu,()=>this.hideQuality());this.qualityMenu.querySelector<HTMLButtonElement>('[aria-checked=true]')?.focus();});
+ private qualityButton=button('流畅','monitor-tile-button monitor-quality-button',()=>{if(!this.qualityMenu.hidden){this.hideQuality();return;}this.hideZoom();this.hidePtz();this.qualityMenu.hidden=false;this.renderQuality();this.closeQualityListeners=dismissOutsideMenu(this.tools,this.qualityMenu,()=>this.hideQuality());this.qualityMenu.querySelector<HTMLButtonElement>('[aria-checked=true]')?.focus();});
+ // 九宫格瓦片上的变焦：点倍率按钮弹出 1×–9× 滑杆，松手后经监控命令写 MIoT 属性 6.23。
+ private zoomButton=button('1.0×','monitor-tile-button monitor-zoom-button',()=>{if(!this.zoomMenu.hidden){this.hideZoom();return;}this.hideQuality();this.hidePtz();this.zoomMenu.hidden=false;this.zoomButton.setAttribute('aria-expanded','true');this.zoomRange.focus({preventScroll:true});});
+ private zoomMenu=element('div','monitor-zoom-menu');
+ private zoomRange=element('input','monitor-zoom-range');
+ private zoomLabel=element('span','monitor-zoom-value','1.0×');
+ private zoomLevel=1;private zoomPending?:ReturnType<typeof setTimeout>;private zoomEpoch=0;
+ private ptzButton=button('','monitor-tile-button monitor-ptz-button',()=>{if(!this.ptzMenu.hidden){this.hidePtz();return;}this.hideQuality();this.hideZoom();this.ptzMenu.hidden=false;this.ptzButton.setAttribute('aria-expanded','true');this.ptzMenu.querySelector<HTMLButtonElement>('.monitor-ptz-direction')?.focus({preventScroll:true});});
+ private ptzMenu=element('div','monitor-ptz-menu');
+ private ptzSending=new Set<HTMLButtonElement>();
  /** 上一次的花名册在线状态：离线直接拆了流，恢复在线要自己重连一次。 */
  private deviceOnline?:boolean;
  private wasUnavailable=false;
@@ -91,7 +104,10 @@ export class Tile {
      const current=this.page.audioControls;
      if(!current.talkPending||current.talkEpoch!==talkEpoch||revision!==this.revision||this.disposed)throw Error('通话已取消。');
     }
-    const tileCommand=operation.kind==='quality'||operation.kind==='record'||!this.isBorrowed&&(operation.kind==='listen'||operation.kind==='talk');
+    // 变焦和画质/录像一样属于九宫格瓦片命令，必须走 monitor_command 的 MIoT 6.23
+    // 支路；走 detailCommand 只在详情弹窗打开时才有连接，九宫格里点变焦会直接
+    // 报「详情连接已关闭」而画面毫无变化。
+    const tileCommand=isMonitorTileCommand(operation.kind,this.isBorrowed);
     let reply:CameraReply|undefined;try{reply=tileCommand?await (operation.kind==='quality'?this.sendQuality(revision,operation.quality):this.actions.command(revision,operation as MonitorOperation)):await this.actions.detailCommand?.(revision,operation);}catch(error){if(operation.kind==='quality'&&normalizeError(error).kind==='cameraQualityUncertain'){this.qualityRecoveries=0;this.recoverQuality(operation.quality);}throw error;}
     if(revision!==this.revision||this.disposed)throw Error('摄像机会话已改变。');
     if(!reply)throw {kind:'staleContext',message:'请重新打开设备详情。',retryable:false};
@@ -108,16 +124,31 @@ export class Tile {
   this.retry=button('重新连接','monitor-retry',()=>{if(this.root.dataset.state==='closed')void this.wakeCamera();else reconnect();});this.state.append(this.spinner,this.text,this.retry);
   this.qualityButton.setAttribute('aria-description','切换画质');this.qualityButton.setAttribute('aria-label','切换画质');this.qualityButton.setAttribute('aria-expanded','false');this.qualityButton.setAttribute('aria-haspopup','menu');
   this.soundButton.classList.add('monitor-audio-button');this.talkButton.classList.add('monitor-audio-button');this.talkGlyph.append(...this.talkButton.childNodes);this.talkButton.append(this.talkGlyph);
-  this.tools.setAttribute('role','toolbar');this.tools.setAttribute('aria-label','摄像头工具');this.tools.append(this.fullscreenButton,this.shotButton,this.recordButton,this.soundButton,this.talkButton,this.qualityButton);
+  this.zoomButton.hidden=true;this.zoomButton.setAttribute('aria-label','变焦');this.zoomButton.setAttribute('aria-description','变焦');this.zoomButton.setAttribute('aria-expanded','false');this.zoomButton.setAttribute('aria-haspopup','dialog');
+  this.zoomMenu.hidden=true;this.zoomMenu.setAttribute('role','dialog');this.zoomMenu.setAttribute('aria-label','变焦倍率');
+  this.zoomRange.type='range';this.zoomRange.min='1';this.zoomRange.max='9';this.zoomRange.step='0.1';this.zoomRange.value='1';this.zoomRange.setAttribute('aria-label','变焦倍率');
+  this.zoomRange.addEventListener('input',()=>this.previewZoom(Number(this.zoomRange.value)));
+  this.zoomRange.addEventListener('change',()=>this.previewZoom(Number(this.zoomRange.value),true));
+  const zoomStep=(delta:number)=>button('','monitor-zoom-step',()=>this.previewZoom(this.zoomLevel+delta,true),delta<0?'minus':'plus');
+  this.zoomMenu.append(element('div','monitor-zoom-row',element('span','monitor-zoom-title','变焦'),this.zoomLabel),element('div','monitor-zoom-row',zoomStep(-0.5),this.zoomRange,zoomStep(0.5)));
+  this.ptzButton.hidden=true;this.ptzButton.append(cameraIcon('ptz'));this.ptzButton.setAttribute('aria-label','云台控制');this.ptzButton.setAttribute('aria-description','云台控制');this.ptzButton.setAttribute('aria-expanded','false');this.ptzButton.setAttribute('aria-haspopup','dialog');
+  this.ptzMenu.hidden=true;this.ptzMenu.setAttribute('role','dialog');this.ptzMenu.setAttribute('aria-label','云台控制');
+  const chevron='M6 9l6 6 6-6';
+  for(const [direction,label]of [['up','向上'],['left','向左'],['right','向右'],['down','向下']]as const){
+   const b=button('','monitor-ptz-direction',()=>this.ptz(direction,b));b.dataset.direction=direction;b.setAttribute('aria-label',label);
+   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');svg.setAttribute('class','icon');
+   const path=document.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d',chevron);path.setAttribute('fill','none');path.setAttribute('stroke','currentColor');path.setAttribute('stroke-width','1.8');path.setAttribute('stroke-linecap','round');path.setAttribute('stroke-linejoin','round');svg.append(path);b.append(svg);this.ptzMenu.append(b);
+  }
+  this.tools.setAttribute('role','toolbar');this.tools.setAttribute('aria-label','摄像头工具');this.tools.append(this.fullscreenButton,this.shotButton,this.recordButton,this.soundButton,this.talkButton,this.ptzButton,this.zoomButton,this.qualityButton);
   this.qualityMenu.hidden=true;this.qualityMenu.setAttribute('role','menu');this.qualityMenu.setAttribute('aria-label','视频画质');this.recordingMark.hidden=true;
   this.root.tabIndex=0;this.root.setAttribute('aria-label',device.name+'，双击打开设备详情');
   this.testButton.setAttribute('aria-description','查看此摄像头的连接日志');
-  this.footer.append(this.label,this.tools);this.root.append(deviceSurfaces(this.page.stage),this.footer,this.state,this.testButton,this.recordingMark,this.talkingMark,this.qualityMenu);
-  this.root.addEventListener('dblclick',event=>{if(this.isFullscreen||(event.target as Element).closest('button,.monitor-quality-menu'))return;event.preventDefault();this.actions.open();});
-  this.root.addEventListener('keydown',event=>{if(event.key==='Enter'&&event.target===this.root&&!this.isFullscreen){event.preventDefault();this.actions.open();}else if(event.key==='Escape'&&!this.qualityMenu.hidden){event.preventDefault();event.stopPropagation();this.hideQuality();this.qualityButton.focus();}});
-  this.root.addEventListener('pointerleave',()=>{if(!this.qualityMenu.contains(document.activeElement))this.hideQuality();});
-  this.root.addEventListener('pointerdown',event=>{if(!(event.target as Element).closest('.monitor-tile-tools,.monitor-quality-menu'))this.hideQuality();});
-  this.root.addEventListener('focusout',event=>{if(!this.root.contains(event.relatedTarget as Node|null))this.hideQuality();});
+  this.footer.append(this.label,this.tools);this.root.append(deviceSurfaces(this.page.stage),this.footer,this.state,this.testButton,this.recordingMark,this.talkingMark,this.qualityMenu,this.zoomMenu,this.ptzMenu);
+  this.root.addEventListener('dblclick',event=>{if(this.isFullscreen||(event.target as Element).closest('button,.monitor-quality-menu,.monitor-zoom-menu,.monitor-ptz-menu'))return;event.preventDefault();this.actions.open();});
+  this.root.addEventListener('keydown',event=>{if(event.key==='Enter'&&event.target===this.root&&!this.isFullscreen){event.preventDefault();this.actions.open();}else if(event.key==='Escape'&&!this.ptzMenu.hidden){event.preventDefault();event.stopPropagation();this.hidePtz();this.ptzButton.focus();}else if(event.key==='Escape'&&!this.zoomMenu.hidden){event.preventDefault();event.stopPropagation();this.hideZoom();this.zoomButton.focus();}else if(event.key==='Escape'&&!this.qualityMenu.hidden){event.preventDefault();event.stopPropagation();this.hideQuality();this.qualityButton.focus();}});
+  this.root.addEventListener('pointerleave',()=>{if(!this.ptzMenu.contains(document.activeElement))this.hidePtz();if(!this.qualityMenu.contains(document.activeElement))this.hideQuality();if(!this.zoomMenu.contains(document.activeElement))this.hideZoom();});
+  this.root.addEventListener('pointerdown',event=>{if(!(event.target as Element).closest('.monitor-tile-tools,.monitor-quality-menu,.monitor-zoom-menu,.monitor-ptz-menu')){this.hideQuality();this.hideZoom();this.hidePtz();}});
+  this.root.addEventListener('focusout',event=>{if(!this.root.contains(event.relatedTarget as Node|null)){this.hideQuality();this.hideZoom();this.hidePtz();}});
   document.addEventListener('fullscreenchange',this.fullscreenChanged);
   this.page.stage.addEventListener('camera-recording-state',event=>{const detail=(event as CustomEvent<{recording:boolean;text:string}>).detail;this.recording=detail.recording;this.recordingMark.textContent=detail.text;this.updateButtons();});
   this.page.stage.addEventListener('camera-recording-saved',event=>this.mediaSaved((event as CustomEvent<SavedCameraMedia>).detail));
@@ -173,7 +204,24 @@ export class Tile {
  setWallFullscreen(value:boolean):void{this.root.toggleAttribute('data-wall-fullscreen',value);this.fullscreenChanged();}
  private async fullscreen():Promise<void>{try{if(document.fullscreenElement===this.root)await document.exitFullscreen();else if(!this.actions.fullscreenInWall())await this.root.requestFullscreen();}catch(error){if(!this.disposed)this.showNotice(normalizeError(error).message);}}
  private hideQuality():void{this.closeQualityListeners?.();this.closeQualityListeners=undefined;this.qualityMenu.hidden=true;this.qualityButton.setAttribute('aria-expanded','false');}
- dismissOverlay():boolean{if(this.qualityMenu.hidden)return false;this.hideQuality();this.qualityButton.focus();return true;}
+ private hideZoom():void{this.zoomMenu.hidden=true;this.zoomButton.setAttribute('aria-expanded','false');}
+ private hidePtz():void{this.ptzMenu.hidden=true;this.ptzButton.setAttribute('aria-expanded','false');}
+ private ptz(direction:'up'|'down'|'left'|'right',control:HTMLButtonElement):void{
+  if(this.features?.ptz!==true||this.disposed||this.ptzSending.has(control))return;
+  const revision=this.revision;this.ptzSending.add(control);control.classList.add('is-sending');
+  void this.actions.command(revision,{kind:'ptz',direction}).catch(error=>{if(!this.disposed)this.showNotice(normalizeError(error).message);}).finally(()=>{this.ptzSending.delete(control);control.classList.remove('is-sending');});
+ }
+ private resetZoom():void{clearTimeout(this.zoomPending);this.zoomPending=undefined;++this.zoomEpoch;this.zoomLevel=1;this.zoomRange.value='1';this.zoomLabel.textContent='1.0×';this.zoomButton.textContent='1.0×';this.hideZoom();}
+ private previewZoom(value:number,immediate=false):void{
+  if(this.features?.zoom!==true)return;
+  const next=Math.round(Math.min(9,Math.max(1,value))*10)/10;
+  this.zoomLevel=next;this.zoomRange.value=String(next);this.zoomLabel.textContent=`${next.toFixed(1)}×`;this.zoomButton.textContent=`${next.toFixed(1)}×`;
+  clearTimeout(this.zoomPending);this.zoomPending=undefined;
+  const epoch=this.zoomEpoch,revision=this.revision;
+  const send=()=>{this.zoomPending=undefined;if(epoch!==this.zoomEpoch||revision!==this.revision||this.disposed||this.features?.zoom!==true)return;void this.actions.command(revision,{kind:'zoom',value:next}).catch(error=>{if(!this.disposed)this.showNotice(normalizeError(error).message);});};
+  if(immediate)send();else this.zoomPending=setTimeout(send,220);
+ }
+ dismissOverlay():boolean{if(!this.ptzMenu.hidden){this.hidePtz();this.ptzButton.focus();return true;}if(!this.zoomMenu.hidden){this.hideZoom();this.zoomButton.focus();return true;}if(this.qualityMenu.hidden)return false;this.hideQuality();this.qualityButton.focus();return true;}
  private updateButtons():void{
   this.updateAudioButtons();
   if(!this.qualityWriting){const label=this.page.qualityButtonLabel(this.quality),span=this.qualityButton.querySelector('span');if(span){if(span.textContent!==label)span.textContent=label;}else this.qualityButton.replaceChildren(element('span','',label));const title=`切换画质：${label}`;if((this.qualityButton.getAttribute('aria-description')??'')!==title)this.qualityButton.setAttribute('aria-description',title);if(this.qualityButton.getAttribute('aria-label')!==title)this.qualityButton.setAttribute('aria-label',title);}
@@ -185,6 +233,16 @@ export class Tile {
   if(this.retry)this.retry.disabled=this.busy||this.root.dataset.state==='closed'&&!!this.device.sharedReadOnly;
   const ready=this.root.dataset.playing==='true'&&!this.failed;
   this.shotButton.disabled=this.busy||!ready||!this.page.hasDecodedVideo;this.recordButton.disabled=this.busy||this.qualityWriting||!this.recording&&(!ready||!hasMediaFrame(this.page.primaryVideo));this.qualityButton.disabled=this.busy||this.recording||!ready||!this.qualities.length;
+  const ptzSupported=this.features?.ptz===true;
+  this.ptzButton.hidden=!ptzSupported;if(!ptzSupported&&!this.ptzMenu.hidden)this.hidePtz();
+  const ptzDisabled=this.busy||!ready||!ptzSupported;this.ptzButton.disabled=ptzDisabled;
+  for(const b of this.ptzMenu.querySelectorAll<HTMLButtonElement>('.monitor-ptz-direction'))b.disabled=ptzDisabled;
+  const zoomSupported=this.features?.zoom===true;
+  this.zoomButton.hidden=!zoomSupported;if(!zoomSupported&&!this.zoomMenu.hidden)this.hideZoom();
+  const zoomDisabled=this.busy||!ready||!zoomSupported;this.zoomButton.disabled=zoomDisabled;this.zoomRange.disabled=zoomDisabled;
+  for(const b of this.zoomMenu.querySelectorAll<HTMLButtonElement>('.monitor-zoom-step'))b.disabled=zoomDisabled;
+  this.zoomButton.setAttribute('aria-label',`变焦（当前 ${this.zoomLevel.toFixed(1)}×）`);this.zoomButton.setAttribute('aria-description',`变焦（当前 ${this.zoomLevel.toFixed(1)}×）`);
+  if(this.root.dataset.zoom!==String(this.zoomLevel))this.root.dataset.zoom=String(this.zoomLevel);
   if(this.recordButton.dataset.recording!==String(this.recording))this.recordButton.replaceChildren(cameraOutlineIcon(this.recording?'stop':'record'));
   this.recordButton.setAttribute('aria-label',this.recording?'结束录像':'开始录像');this.recordButton.setAttribute('aria-description',this.recording?'结束录像':'开始录像');this.recordButton.setAttribute('aria-pressed',String(this.recording));this.recordButton.dataset.recording=String(this.recording);this.recordingMark.hidden=!this.recording;
  }
@@ -261,7 +319,7 @@ export class Tile {
    this.session=generation;this.revision=-1;this.failed=false;this.lastFrameAt=performance.now();this.stallRetries=0;this.disposePlayer();
   }
   if(this.disposed||row.revision<this.revision)return;
-  if(row.revision>this.revision){++this.actionEpoch;this.busy=false;this.qualityWriting=false;this.pendingQuality=undefined;this.recording=false;this.hideQuality();this.disposePlayer();this.page.dispose();this.revision=row.revision;this.failed=false;this.lastFrameAt=performance.now();this.stallRetries=0;this.armStall();delete this.root.dataset.decoderFailed;this.root.dataset.decodedFrames='0';}
+  if(row.revision>this.revision){++this.actionEpoch;this.busy=false;this.qualityWriting=false;this.pendingQuality=undefined;this.recording=false;this.hideQuality();this.resetZoom();this.hidePtz();this.disposePlayer();this.page.dispose();this.revision=row.revision;this.failed=false;this.lastFrameAt=performance.now();this.stallRetries=0;this.armStall();delete this.root.dataset.decoderFailed;this.root.dataset.decodedFrames='0';}
   if(row.qualities)this.qualities=row.qualities;if(row.features){this.features=row.features;this.page.applyFeatures(row.features);}
    this.label.textContent=this.actions.label??this.device.name;this.root.dataset.revision=String(row.revision);this.root.dataset.state=row.state;this.lastError=row.error;
   if(row.timings)this.root.dataset.startupTimings=JSON.stringify(row.timings);
@@ -306,10 +364,10 @@ export class Tile {
   this.text.textContent=state==='offline'?'摄像机离线':state==='closed'?'摄像机休眠中':state==='preview-paused'?'窗口在后台，画面已暂停':state==='error'?(unsupported?this.lastError?.kind==='videoNeedsLocalNetwork'?'需同一 Wi-Fi · 看云端录像':'旧款设备 · 打开看云端录像':this.lastError?.kind==='videoStalled'?'画面已停止更新，正在重连':'无法连接'):this.page.waitingForDecoder?DECODER_WAITING:'';
   this.retry.textContent=state==='closed'?'唤醒摄像机':'重新连接';
   this.root.dataset.state=state;
-  if(['offline','closed','error'].includes(state)){++this.actionEpoch;this.busy=false;this.qualityWriting=false;this.pendingQuality=undefined;this.recording=false;this.hideQuality();}this.updateButtons();
+  if(['offline','closed','error'].includes(state)){++this.actionEpoch;this.busy=false;this.qualityWriting=false;this.pendingQuality=undefined;this.recording=false;this.hideQuality();this.hideZoom();this.hidePtz();}this.updateButtons();
  }
  private fail():void {if(this.disposed||this.failed)return;this.failed=true;this.disposePlayer();this.status('error');this.root.dataset.decoderFailed='true';this.decoderFailed();}
  private disposePlayer():void{this.viewKey='';this.events=[];this.page.stop();delete this.root.dataset.playing;}
 
- dispose():void{this.disposed=true;++this.actionEpoch;if(this.stallTimer!==undefined)clearTimeout(this.stallTimer);this.stallTimer=undefined;this.hideQuality();clearCameraMediaToast(this.root);document.removeEventListener('fullscreenchange',this.fullscreenChanged);if(document.fullscreenElement===this.root)void document.exitFullscreen().catch(()=>{});this.disposePlayer();this.page.dispose();this.poster?.remove();this.root.remove();}
+ dispose():void{this.disposed=true;++this.actionEpoch;if(this.stallTimer!==undefined)clearTimeout(this.stallTimer);this.stallTimer=undefined;clearTimeout(this.zoomPending);this.zoomPending=undefined;this.hideQuality();this.hideZoom();this.hidePtz();this.ptzSending.clear();clearCameraMediaToast(this.root);document.removeEventListener('fullscreenchange',this.fullscreenChanged);if(document.fullscreenElement===this.root)void document.exitFullscreen().catch(()=>{});this.disposePlayer();this.page.dispose();this.poster?.remove();this.root.remove();}
 }

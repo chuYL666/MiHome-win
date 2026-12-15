@@ -182,11 +182,22 @@ impl Geometry {
         result
     }
 }
+/// 桌面组件类型：普通设备卡片、首页数据看板（温度/湿度/用电/用水），或摄像头监控画面卡片。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PinKind {
+    #[default]
+    Device,
+    Data,
+    Monitor,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Pin {
     #[serde(default)]
     pub layouts: BTreeMap<String, BTreeMap<String, crate::widget_grid::Anchor>>,
+    #[serde(default)]
+    pub kind: PinKind,
     pub id: String,
     pub scope: String,
     pub home_id: String,
@@ -195,9 +206,44 @@ pub struct Pin {
     pub name: String,
     pub geometry: Geometry,
 }
+/// 四张可固定到桌面的首页数据看板。
+pub const DATA_PIN_KINDS: [(&str, &str); 4] = [
+    ("temperature", "温度"),
+    ("humidity", "湿度"),
+    ("energy", "用电统计"),
+    ("water", "用水统计"),
+];
+pub fn data_pin_did(kind: &str) -> Option<String> {
+    DATA_PIN_KINDS
+        .iter()
+        .any(|(id, _)| *id == kind)
+        .then(|| format!("dashboard:{kind}"))
+}
+pub fn data_pin_kind(did: &str) -> Option<&'static str> {
+    let kind = did.strip_prefix("dashboard:")?;
+    DATA_PIN_KINDS
+        .iter()
+        .find(|(id, _)| *id == kind)
+        .map(|(id, _)| *id)
+}
+pub fn data_pin_name(kind: &str) -> &'static str {
+    DATA_PIN_KINDS
+        .iter()
+        .find(|(id, _)| *id == kind)
+        .map(|(_, name)| *name)
+        .unwrap_or("数据看板")
+}
 impl Pin {
     pub fn label(&self) -> String {
         format!("widget-{}", self.id)
+    }
+    pub fn data_kind(&self) -> Option<&'static str> {
+        (self.kind == PinKind::Data)
+            .then(|| data_pin_kind(&self.did))
+            .flatten()
+    }
+    pub fn is_monitor(&self) -> bool {
+        self.kind == PinKind::Monitor
     }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -279,6 +325,14 @@ impl Layout {
             {
                 return Err(AppError::invalid("桌面组件身份无效。"));
             }
+            if pin.kind == PinKind::Data
+                && (data_pin_kind(&pin.did).is_none() || pin.fingerprint != pin.did)
+            {
+                return Err(AppError::invalid("桌面数据看板身份无效。"));
+            }
+            if pin.kind == PinKind::Monitor && data_pin_kind(&pin.did).is_some() {
+                return Err(AppError::invalid("桌面监控卡片身份无效。"));
+            }
             pin.geometry.validate()?;
             if pin.layouts.len() > 128
                 || pin.layouts.iter().any(|(monitor, profiles)| {
@@ -303,11 +357,12 @@ impl Layout {
                 return Err(AppError::invalid("组件布局记录无效。"));
             }
         }
+        // 同一台摄像头可以同时有普通设备卡片和监控画面卡片，因此身份里带上卡片类型。
         let mut identities = std::collections::HashSet::new();
         if self
             .pins
             .values()
-            .any(|p| !identities.insert((&p.scope, &p.home_id, &p.did)))
+            .any(|p| !identities.insert((&p.scope, &p.home_id, p.kind, &p.did)))
         {
             return Err(AppError::invalid("重复的桌面组件。"));
         }
@@ -316,7 +371,12 @@ impl Layout {
     pub fn existing(&self, scope: &str, home: &str, did: &str) -> Option<&Pin> {
         self.pins
             .values()
-            .find(|p| p.scope == scope && p.home_id == home && p.did == did)
+            .find(|p| !p.is_monitor() && p.scope == scope && p.home_id == home && p.did == did)
+    }
+    pub fn monitor_pin(&self, scope: &str, home: &str, did: &str) -> Option<&Pin> {
+        self.pins
+            .values()
+            .find(|p| p.is_monitor() && p.scope == scope && p.home_id == home && p.did == did)
     }
 }
 pub struct Store {
@@ -425,6 +485,7 @@ mod tests {
     fn pin(scope: &str, home: &str, did: &str) -> Pin {
         Pin {
             layouts: BTreeMap::new(),
+            kind: PinKind::Device,
             id: uuid::Uuid::new_v4().to_string(),
             scope: scope.into(),
             home_id: home.into(),
@@ -669,5 +730,140 @@ mod display_settings_tests {
         assert!(!restored.layout.display("new-screen").enabled);
         let _ = std::fs::remove_file(path.with_extension("before-displays-v2.json"));
         let _ = std::fs::remove_file(path);
+    }
+}
+
+#[cfg(test)]
+mod data_pin_tests {
+    use super::*;
+
+    fn data_pin(kind: &str) -> Pin {
+        let did = data_pin_did(kind).unwrap();
+        Pin {
+            layouts: BTreeMap::new(),
+            kind: PinKind::Data,
+            id: uuid::Uuid::new_v4().to_string(),
+            scope: "account".into(),
+            home_id: "home".into(),
+            did: did.clone(),
+            fingerprint: did,
+            name: data_pin_name(kind).into(),
+            geometry: Geometry::default(),
+        }
+    }
+
+    #[test]
+    fn data_pins_round_trip_through_v3_layout_without_changing_device_pins() {
+        let mut layout = Layout::default();
+        let pin = data_pin("temperature");
+        let id = pin.id.clone();
+        layout.pins.insert(id.clone(), pin);
+        layout.validate().unwrap();
+        let text = serde_json::to_string(&layout).unwrap();
+        let restored: Layout = serde_json::from_str(&text).unwrap();
+        assert_eq!(restored.pins[&id].kind, PinKind::Data);
+        assert_eq!(restored.pins[&id].data_kind(), Some("temperature"));
+        assert!(restored.existing("account", "home", "dashboard:temperature").is_some());
+        // 旧版没有 kind 字段的设备卡片仍按 Device 读取。
+        let legacy: Pin = serde_json::from_value(serde_json::json!({
+            "id": uuid::Uuid::new_v4().to_string(), "scope": "a", "homeId": "h",
+            "did": "dev-1", "fingerprint": "route", "name": "灯",
+            "geometry": {"monitor":"m","x":10,"y":10,"width":240}
+        })).unwrap();
+        assert_eq!(legacy.kind, PinKind::Device);
+        assert_eq!(legacy.data_kind(), None);
+    }
+
+    #[test]
+    fn malformed_data_pins_are_rejected() {
+        let mut pin = data_pin("energy");
+        pin.did = "dashboard:unknown".into();
+        pin.fingerprint = pin.did.clone();
+        let mut layout = Layout::default();
+        layout.pins.insert(pin.id.clone(), pin);
+        assert!(layout.validate().is_err());
+        let mut pin = data_pin("water");
+        pin.fingerprint = "device".into();
+        let mut layout = Layout::default();
+        layout.pins.insert(pin.id.clone(), pin);
+        assert!(layout.validate().is_err());
+    }
+
+    #[test]
+    fn identical_data_pin_cannot_be_pinned_twice_in_one_home() {
+        let mut layout = Layout::default();
+        for _ in 0..2 {
+            let pin = data_pin("humidity");
+            layout.pins.insert(pin.id.clone(), pin);
+        }
+        assert!(layout.validate().is_err());
+    }
+}
+
+#[cfg(test)]
+mod monitor_pin_tests {
+    use super::*;
+
+    fn monitor_pin(did: &str) -> Pin {
+        Pin {
+            layouts: BTreeMap::new(),
+            kind: PinKind::Monitor,
+            id: uuid::Uuid::new_v4().to_string(),
+            scope: "account".into(),
+            home_id: "home".into(),
+            did: did.into(),
+            fingerprint: "model:route".into(),
+            name: "客厅摄像头".into(),
+            geometry: Geometry::default(),
+        }
+    }
+
+    #[test]
+    fn monitor_pins_round_trip_alongside_device_cards() {
+        let mut layout = Layout::default();
+        let device = Pin {
+            layouts: BTreeMap::new(),
+            kind: PinKind::Device,
+            id: uuid::Uuid::new_v4().to_string(),
+            scope: "account".into(),
+            home_id: "home".into(),
+            did: "cam-1".into(),
+            fingerprint: "model:route".into(),
+            name: "客厅摄像头".into(),
+            geometry: Geometry::default(),
+        };
+        let monitor = monitor_pin("cam-1");
+        let monitor_id = monitor.id.clone();
+        layout.pins.insert(device.id.clone(), device);
+        layout.pins.insert(monitor_id.clone(), monitor);
+        layout.validate().unwrap();
+        let restored: Layout =
+            serde_json::from_str(&serde_json::to_string(&layout).unwrap()).unwrap();
+        assert_eq!(restored.pins[&monitor_id].kind, PinKind::Monitor);
+        assert!(restored.pins[&monitor_id].is_monitor());
+        assert!(restored.monitor_pin("account", "home", "cam-1").is_some());
+        // 普通设备卡片的查找不会被监控卡片顶掉。
+        assert!(!restored.existing("account", "home", "cam-1").unwrap().is_monitor());
+    }
+
+    #[test]
+    fn monitor_pins_reject_dashboard_ids_and_duplicate_cameras() {
+        let mut layout = Layout::default();
+        layout
+            .pins
+            .insert("a".into(), {
+                let mut pin = monitor_pin("dashboard:temperature");
+                pin.id = "a".into();
+                pin
+            });
+        // id 不是 uuid 也会被身份校验拒绝，这里只验证监控卡片不能用看板 did。
+        assert!(layout.validate().is_err());
+
+        let mut layout = Layout::default();
+        for _ in 0..2 {
+            let pin = monitor_pin("cam-2");
+            layout.pins.insert(pin.id.clone(), pin);
+        }
+        assert!(layout.validate().is_err());
     }
 }

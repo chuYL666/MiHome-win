@@ -350,7 +350,7 @@ mod desktop {
             }))
             .await
     }
-    async fn camera_save_destination(kind: MediaKind) -> Result<std::path::PathBuf> {
+    pub(crate) async fn camera_save_destination(kind: MediaKind) -> Result<std::path::PathBuf> {
         tauri::async_runtime::spawn_blocking(move || {
             crate::media_storage::destination(kind)
         })
@@ -1507,6 +1507,21 @@ mod desktop {
                 crate::desktop_widgets::desktop_widget_regions,
                 crate::desktop_widgets::desktop_widget_diagnostics,
                 crate::desktop_widgets::desktop_widget_pin,
+                crate::desktop_widgets::desktop_widget_pin_data,
+                crate::desktop_widgets::desktop_widget_switch_data,
+                crate::desktop_widgets::desktop_widget_data_refresh,
+                crate::desktop_widgets::desktop_widget_pin_monitor,
+                crate::desktop_widgets::desktop_widget_switch_monitor,
+                crate::desktop_widgets::desktop_widget_monitor_create,
+                crate::desktop_widgets::desktop_widget_monitor_read,
+                crate::desktop_widgets::desktop_widget_monitor_retry,
+                crate::desktop_widgets::desktop_widget_monitor_stop,
+                crate::desktop_widgets::desktop_widget_monitor_command,
+                crate::desktop_widgets::desktop_widget_monitor_screenshot,
+                crate::desktop_widgets::desktop_widget_monitor_detail_open,
+                crate::desktop_widgets::desktop_widget_monitor_detail_command,
+                crate::desktop_widgets::desktop_widget_monitor_detail_microphone,
+                crate::desktop_widgets::desktop_widget_monitor_detail_close,
                 crate::desktop_widgets::desktop_widget_unpin,
                 crate::desktop_widgets::desktop_widget_snapshot,
                 crate::desktop_widgets::desktop_widget_control,

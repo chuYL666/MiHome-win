@@ -412,6 +412,7 @@ mod tests {
     }
     fn pin(id: &str, scope: &str, home: &str, g: Geometry) -> Pin {
         Pin {
+            kind: crate::widget_layout::PinKind::Device,
             id: id.into(),
             scope: scope.into(),
             home_id: home.into(),

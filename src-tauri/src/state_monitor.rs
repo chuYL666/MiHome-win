@@ -30,7 +30,9 @@ impl AppState {
         if device.shared_read_only
             && matches!(
                 operation,
-                Operation::Talk { enabled: true } | Operation::Ptz { .. }
+                Operation::Talk { enabled: true }
+                    | Operation::Ptz { .. }
+                    | Operation::Zoom { .. }
             )
         {
             return Err(AppError::invalid("此共享设备仅有读取权限。"));
@@ -134,7 +136,7 @@ impl AppState {
         operation: crate::monitor::actions::Operation,
         destination: Option<std::path::PathBuf>,
     ) -> Result<crate::camera::media_control::Reply> {
-        let (_, device) = self
+        let (cloud, device) = self
             .monitor_device(&target)
             .await?;
         if matches!(
@@ -144,6 +146,47 @@ impl AppState {
             || !crate::camera::media_control::device_features(&device).talk)
         {
             return Err(AppError::invalid("此设备不提供可写的对讲权限。"));
+        }
+        if let crate::monitor::actions::Operation::Ptz { .. } = operation {
+            if device.shared_read_only {
+                return Err(AppError::invalid("此共享设备仅有读取权限。"));
+            }
+            if !crate::camera::media_control::device_features(&device).ptz {
+                return Err(AppError::invalid("此型号不支持云台控制。"));
+            }
+        }
+        // 九宫格里的变焦与详情页共用 MIoT 属性 6.23（zoom-ratio，10–90 对应 1×–9×）。
+        if let crate::monitor::actions::Operation::Zoom { value } = operation {
+            if device.shared_read_only {
+                return Err(AppError::invalid("此共享设备仅有读取权限。"));
+            }
+            if !crate::camera::media_control::device_features(&device).zoom {
+                return Err(AppError::invalid("此型号不支持变焦。"));
+            }
+            if !value.is_finite() {
+                return Err(AppError::invalid("无效变焦倍率。"));
+            }
+            let tenths = ((value.clamp(1.0, 9.0)) * 10.0).round() as i64;
+            let schema = self.specs.panel(&device).await?;
+            self.inner
+                .lock()
+                .await
+                .check_control(&target.home_id, target.generation, &schema)?;
+            self.handle(
+                &cloud,
+                cloud
+                    .write_panel_property(&schema, 6, 23, serde_json::json!(tenths))
+                    .await,
+            )
+            .await?;
+            self.inner
+                .lock()
+                .await
+                .check(&target.home_id, target.generation)?;
+            return Ok(crate::camera::media_control::Reply {
+                state: "zoomed",
+                ..crate::camera::media_control::Reply::default()
+            });
         }
         let (stream, session) = self.monitors.route(&target)?;
         let recording = destination.map(|path| crate::camera::media_control::RecordSettings {
@@ -195,6 +238,27 @@ impl AppState {
         generation: u64,
         dids: Vec<String>,
     ) -> Result<String> {
+        self.create_monitor_session(home_id, generation, dids, true)
+            .await
+    }
+    /// 桌面监控卡片：只重建该卡片自己的注册表。调用方已经持有 `camera_lifecycle`，
+    /// 不在这里清空全局的录像回放会话或主窗口的其它摄像头页面。
+    pub async fn create_widget_monitor(
+        &self,
+        home_id: String,
+        generation: u64,
+        dids: Vec<String>,
+    ) -> Result<String> {
+        self.create_monitor_session(home_id, generation, dids, false)
+            .await
+    }
+    async fn create_monitor_session(
+        &self,
+        home_id: String,
+        generation: u64,
+        dids: Vec<String>,
+        close_viewers: bool,
+    ) -> Result<String> {
         if !crate::monitor::valid_page(&dids) {
             return Err(AppError::invalid("摄像头列表无效。"));
         }
@@ -222,7 +286,9 @@ impl AppState {
             return Err(AppError::stale());
         }
         self.inner.lock().await.check(&home_id, generation)?;
-        self.close_camera_sessions().await?;
+        if close_viewers {
+            self.close_camera_sessions().await?;
+        }
         let inner = self.inner.lock().await;
         inner.check(&home_id, generation)?;
         let cloud = inner.cloud.clone().ok_or_else(AppError::auth)?;

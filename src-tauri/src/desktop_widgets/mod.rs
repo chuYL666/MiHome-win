@@ -36,6 +36,30 @@ pub fn guard(
                     | "desktop_widget_viewport"
                     | "desktop_widget_menu"
                     | "desktop_widget_regions"
+                    | "desktop_widget_switch_data"
+                    | "desktop_widget_data_refresh"
+                    | "desktop_widget_switch_monitor"
+                    | "desktop_widget_monitor_create"
+                    | "desktop_widget_monitor_read"
+                    | "desktop_widget_monitor_retry"
+                    | "desktop_widget_monitor_stop"
+                    | "desktop_widget_monitor_command"
+                    | "desktop_widget_monitor_screenshot"
+                    | "desktop_widget_monitor_detail_open"
+                    | "desktop_widget_monitor_detail_command"
+                    | "desktop_widget_monitor_detail_microphone"
+                    | "desktop_widget_monitor_detail_close"
+                    | "camera_power"
+                    | "change_camera_power"
+                    | "camera_auxiliary"
+                    | "change_camera_auxiliary"
+                    | "camera_features"
+                    | "camera_care"
+                    | "camera_care_thumbnail"
+                    | "camera_care_video"
+                    | "camera_care_video_part"
+                    | "camera_care_video_close"
+                    | "camera_cloud_save"
                     | "desktop_resource_snapshot"
             )
         {
@@ -52,7 +76,7 @@ use crate::{
     home_cards::{HomeCardEntry, HomeCardResult, HomeCardStatus},
     models::Device,
     state::AppState,
-    widget_layout::{Geometry, Pin, Store},
+    widget_layout::{data_pin_did, data_pin_name, Geometry, Pin, PinKind, Store},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -81,6 +105,10 @@ pub struct View {
     pub pending: Option<String>,
     pub origin: Option<String>,
     pub error: Option<AppError>,
+    /// 数据看板组件（温度/湿度/用电/用水）的看板历史快照，含 `kind` 字段；设备卡片为 None。
+    pub data: Option<serde_json::Value>,
+    /// 监控画面卡片（摄像头实时画面）的目录与代次快照，含 `kind:"monitor"`；其它卡片为 None。
+    pub monitor: Option<serde_json::Value>,
     pub geometry: Geometry,
 }
 #[derive(Serialize)]
@@ -96,8 +124,27 @@ pub struct Support {
 pub struct PinIdentity {
     pub id: String,
     pub home_id: String,
+    pub kind: PinKind,
     pub did: String,
 }
+struct CachedDashboard {
+    at: Instant,
+    history: crate::dashboard::History,
+}
+/// 把看板历史转成组件快照，并标出这张卡片要展示的指标。
+fn data_snapshot(history: &crate::dashboard::History, kind: &str) -> serde_json::Value {
+    let mut value = serde_json::to_value(history).unwrap_or_default();
+    if let Some(object) = value.as_object_mut() {
+        object.insert("kind".into(), serde_json::Value::String(kind.into()));
+    }
+    value
+}
+/// 监控卡片快照：代次让卡片能在主窗口刷新家庭后重建会话，目录列出本家庭可切换的摄像头。
+fn monitor_snapshot(generation: u64, catalog: Vec<serde_json::Value>) -> serde_json::Value {
+    serde_json::json!({"kind": "monitor", "generation": generation, "catalog": catalog})
+}
+/// 看板历史要查云端统计，和首页看板一样按 2 分钟缓存，不跟着卡片刷新周期反复打云端。
+const DASHBOARD_TTL: Duration = Duration::from_secs(120);
 struct HomeContext {
     state: Arc<AppState>,
     inventory_at: Instant,
@@ -138,8 +185,13 @@ pub struct Widgets {
     refresh_flights: Mutex<std::collections::HashSet<String>>,
     samples: Mutex<std::collections::VecDeque<serde_json::Value>>,
     zooms: Mutex<HashMap<String, f64>>,
+    /// 每张监控卡片各自的媒体注册表，与主窗口和彼此的会话互不干扰。
+    monitor_registries: Mutex<HashMap<String, Arc<crate::monitor::Registry>>>,
+    /// 绑定到上述注册表的卡片专属 AppState（按 `widgetId\nhomeId` 缓存）。
+    monitor_contexts: Mutex<HashMap<String, Arc<AppState>>>,
     refresh_deadlines: Mutex<HashMap<String, crate::resource_policy::RefreshDeadline>>,
     refresh_wake: tokio::sync::Notify,
+    dashboard_cache: tokio::sync::Mutex<HashMap<String, CachedDashboard>>,
     started: Instant,
 }
 impl Widgets {
@@ -307,8 +359,11 @@ impl Widgets {
             refresh_flights: Mutex::new(Default::default()),
             samples: Mutex::new(Default::default()),
             zooms: Mutex::new(HashMap::new()),
+            monitor_registries: Mutex::new(HashMap::new()),
+            monitor_contexts: Mutex::new(HashMap::new()),
             refresh_deadlines: Mutex::new(HashMap::new()),
             refresh_wake: tokio::sync::Notify::new(),
+            dashboard_cache: tokio::sync::Mutex::new(HashMap::new()),
             started: Instant::now(),
         });
         app.manage(widgets.clone());
@@ -500,6 +555,7 @@ impl Widgets {
             .map(|p| PinIdentity {
                 id: p.id.clone(),
                 home_id: p.home_id.clone(),
+                kind: p.kind,
                 did: p.did.clone(),
             })
             .collect();
@@ -587,6 +643,74 @@ impl Widgets {
         );
         Ok(state)
     }
+    fn monitor_registry(&self, widget_id: &str) -> Arc<crate::monitor::Registry> {
+        self.monitor_registries
+            .lock()
+            .unwrap()
+            .entry(widget_id.to_owned())
+            .or_insert_with(|| Arc::new(crate::monitor::Registry::default()))
+            .clone()
+    }
+    /// 卡片被取消固定或从视图移除后，停掉它独占的视频会话。
+    fn stop_monitor_session(&self, widget_id: &str) {
+        let prefix = format!("{widget_id}\n");
+        self.monitor_contexts
+            .lock()
+            .unwrap()
+            .retain(|key, _| !key.starts_with(&prefix));
+        if let Some(registry) = self.monitor_registries.lock().unwrap().remove(widget_id) {
+            registry.stop_all();
+        }
+    }
+    fn stop_all_monitor_sessions(&self) {
+        self.monitor_contexts.lock().unwrap().clear();
+        let registries: Vec<_> = self
+            .monitor_registries
+            .lock()
+            .unwrap()
+            .drain()
+            .map(|(_, registry)| registry)
+            .collect();
+        for registry in registries {
+            registry.stop_all();
+        }
+    }
+    /// 监控卡片的专属 AppState：与主窗口共享账号、设备库存和写入锁，
+    /// 但视频会话落在该卡片自己的注册表里，所以多张卡片可以同时播放。
+    async fn monitor_state(
+        &self,
+        scope: &str,
+        home: &str,
+        widget_id: &str,
+        generation: u64,
+    ) -> Result<Arc<AppState>> {
+        self.check_scope(scope).await?;
+        let key = format!("{widget_id}\n{home}");
+        let cached = self.monitor_contexts.lock().unwrap().get(&key).cloned();
+        if let Some(state) = cached {
+            if state
+                .context_identity()
+                .await
+                .map(|identity| identity == (home.to_owned(), generation))
+                .unwrap_or(false)
+            {
+                return Ok(state);
+            }
+            self.monitor_contexts.lock().unwrap().remove(&key);
+        }
+        let root = self.app.state::<AppState>();
+        if root.context_identity().await? != (home.to_owned(), generation) {
+            return Err(AppError::stale());
+        }
+        let mut fork = root.card_context().await?;
+        fork.replace_monitors(self.monitor_registry(widget_id));
+        let state = Arc::new(fork);
+        self.monitor_contexts
+            .lock()
+            .unwrap()
+            .insert(key, state.clone());
+        Ok(state)
+    }
     pub(crate) async fn reconcile(&self) -> Result<()> {
         let _lifecycle = self.lifecycle.lock().await;
         let scope = self.app.state::<AppState>().account_scope().await.ok();
@@ -609,6 +733,7 @@ impl Widgets {
             *self.previews.lock().unwrap() = Default::default();
             self.operation_versions.lock().unwrap().clear();
             self.contexts.lock().await.clear();
+            self.stop_all_monitor_sessions();
             let _ = self.app.emit_to("main", "desktop-widgets-changed", ());
         }
         let Some(scope) = scope else { return Ok(()) };
@@ -637,11 +762,24 @@ impl Widgets {
         }
         pins = self.active_pins(&scope);
         let ids: std::collections::HashSet<_> = pins.iter().map(|p| p.id.clone()).collect();
-        self.views.lock().unwrap().retain(|id, _| ids.contains(id));
+        let dropped: Vec<_> = {
+            let mut views = self.views.lock().unwrap();
+            let dropped = views
+                .keys()
+                .filter(|id| !ids.contains(*id))
+                .cloned()
+                .collect();
+            views.retain(|id, _| ids.contains(id));
+            dropped
+        };
+        for id in dropped {
+            self.stop_monitor_session(&id);
+        }
         let mut created = false;
         if pins.is_empty() {
             self.contexts.lock().await.clear();
             self.refresh_deadlines.lock().unwrap().clear();
+            self.stop_all_monitor_sessions();
             let has_hosts = !self.hosts.lock().unwrap().is_empty();
             if has_hosts { self.sync_hosts().await?; }
             return Ok(());
@@ -692,6 +830,11 @@ impl Widgets {
                 pending: None,
                 origin: None,
                 error: None,
+                data: (pin.kind == PinKind::Data).then(|| {
+                    serde_json::json!({"kind": pin.data_kind().unwrap_or_default()})
+                }),
+                monitor: (pin.kind == PinKind::Monitor)
+                    .then(|| serde_json::json!({"kind": "monitor", "catalog": []})),
                 geometry: pin.geometry.clone(),
             });
         self.schedule_refresh(&pin.scope, &pin.home_id);
@@ -700,6 +843,65 @@ impl Widgets {
     fn restore_geometry(&self) {
         self.host_force.store(true, Ordering::Release);
         self.schedule_hosts();
+    }
+    /// 把新卡片放进主窗口所在屏幕的栅格空位，并记录各档栅格的落点。
+    fn place_new_pin(&self, scope: &str, pin: &mut Pin) -> Result<()> {
+        self.ensure_grid()?;
+        let screens: Vec<_> = {
+            let store = self.store.lock().unwrap();
+            platform::displays()
+                .into_iter()
+                .filter(|s| store.layout.display(&s.id).enabled)
+                .collect()
+        };
+        if screens.is_empty() {
+            return Err(AppError::new(
+                "desktopDisabled",
+                "请先在设置 → 桌面卡片中开启至少一个屏幕。",
+                false,
+            ));
+        }
+        let main_point = self
+            .app
+            .get_webview_window("main")
+            .and_then(|w| w.outer_position().ok());
+        let screen = main_point
+            .and_then(|p| {
+                screens.iter().find(|s| {
+                    let r = s.rect();
+                    p.x as f64 >= r.x
+                        && (p.x as f64) < r.x + r.width
+                        && p.y as f64 >= r.y
+                        && (p.y as f64) < r.y + r.height
+                })
+            })
+            .or_else(|| screens.iter().find(|s| s.primary))
+            .or(screens.first())
+            .ok_or_else(AppError::stale)?;
+        let store = self.store.lock().unwrap();
+        let grid = Self::grid_for(&store.layout, screen)?;
+        let occupied: Vec<_> = store
+            .layout
+            .pins
+            .values()
+            .filter(|p| p.scope == scope && p.geometry.monitor == screen.id)
+            .filter_map(|p| crate::widget_grid::anchor(&p.geometry))
+            .collect();
+        let a = grid
+            .place(crate::preferences::CardSize::Medium, 0., 0., &occupied)
+            .ok_or_else(|| {
+                AppError::new(
+                    "desktopGridFull",
+                    "此显示器没有可用位置，请先移动卡片或调整栅格。",
+                    false,
+                )
+            })?;
+        pin.geometry = grid.geometry(&screen.id, a);
+        pin.layouts
+            .entry(screen.id.clone())
+            .or_default()
+            .insert(grid.preset.key().into(), a);
+        Ok(())
     }
     pub async fn pin(&self, home: String, generation: u64, did: String) -> Result<Support> {
         let _lifecycle = self.lifecycle.lock().await;
@@ -734,6 +936,7 @@ impl Widgets {
         }
         let mut pin = Pin {
             layouts: Default::default(),
+            kind: PinKind::Device,
             id: uuid::Uuid::new_v4().to_string(),
             scope: scope.clone(),
             home_id: home.clone(),
@@ -742,63 +945,7 @@ impl Widgets {
             name: device.name.clone(),
             geometry: Geometry::default(),
         };
-        self.ensure_grid()?;
-        let screens: Vec<_> = {
-            let store = self.store.lock().unwrap();
-            platform::displays()
-                .into_iter()
-                .filter(|s| store.layout.display(&s.id).enabled)
-                .collect()
-        };
-        if screens.is_empty() {
-            return Err(AppError::new(
-                "desktopDisabled",
-                "请先在设置 → 桌面卡片中开启至少一个屏幕。",
-                false,
-            ));
-        }
-        let main_point = self
-            .app
-            .get_webview_window("main")
-            .and_then(|w| w.outer_position().ok());
-        let screen = main_point
-            .and_then(|p| {
-                screens.iter().find(|s| {
-                    let r = s.rect();
-                    p.x as f64 >= r.x
-                        && (p.x as f64) < r.x + r.width
-                        && p.y as f64 >= r.y
-                        && (p.y as f64) < r.y + r.height
-                })
-            })
-            .or_else(|| screens.iter().find(|s| s.primary))
-            .or(screens.first())
-            .ok_or_else(AppError::stale)?;
-        {
-            let store = self.store.lock().unwrap();
-            let grid = Self::grid_for(&store.layout, screen)?;
-            let occupied: Vec<_> = store
-                .layout
-                .pins
-                .values()
-                .filter(|p| p.scope == scope && p.geometry.monitor == screen.id)
-                .filter_map(|p| crate::widget_grid::anchor(&p.geometry))
-                .collect();
-            let a = grid
-                .place(crate::preferences::CardSize::Medium, 0., 0., &occupied)
-                .ok_or_else(|| {
-                    AppError::new(
-                        "desktopGridFull",
-                        "此显示器没有可用位置，请先移动卡片或调整栅格。",
-                        false,
-                    )
-                })?;
-            pin.geometry = grid.geometry(&screen.id, a);
-            pin.layouts
-                .entry(screen.id.clone())
-                .or_default()
-                .insert(grid.preset.key().into(), a);
-        }
+        self.place_new_pin(&scope, &mut pin)?;
         self.create(&pin).await?;
         // Attach requires membership, but the public pin is committed only after
         // a host has been built. Roll back both memory and disk on failure.
@@ -818,6 +965,269 @@ impl Widgets {
         self.schedule_refresh(&scope, &home);
         let _ = self.app.emit_to("main", "desktop-widgets-changed", ());
         Ok(self.support().await)
+    }
+    /// 把首页数据看板（温度/湿度/用电/用水）固定到桌面；每张看板每个家庭只固定一张。
+    pub async fn pin_data(&self, home: String, generation: u64, kind: String) -> Result<Support> {
+        let _lifecycle = self.lifecycle.lock().await;
+        if !platform::supported() {
+            return Err(AppError::new(
+                "desktopWidgetsUnsupported",
+                "当前系统暂不支持桌面组件。",
+                false,
+            ));
+        }
+        let did = data_pin_did(&kind).ok_or_else(|| AppError::invalid("不支持的数据看板。"))?;
+        let root = self.app.state::<AppState>();
+        if root.context_identity().await? != (home.clone(), generation) {
+            return Err(AppError::stale());
+        }
+        let scope = root.account_scope().await?;
+        *self.scope.lock().unwrap() = Some(scope.clone());
+        let exists = self
+            .store
+            .lock()
+            .unwrap()
+            .layout
+            .existing(&scope, &home, &did)
+            .is_some();
+        if exists {
+            return Ok(self.support().await);
+        }
+        let mut pin = Pin {
+            layouts: Default::default(),
+            kind: PinKind::Data,
+            id: uuid::Uuid::new_v4().to_string(),
+            scope: scope.clone(),
+            home_id: home.clone(),
+            did: did.clone(),
+            fingerprint: did,
+            name: data_pin_name(&kind).into(),
+            geometry: Geometry::default(),
+        };
+        self.place_new_pin(&scope, &mut pin)?;
+        self.create(&pin).await?;
+        let before = self.store.lock().unwrap().layout.clone();
+        {
+            let mut store = self.store.lock().unwrap();
+            let mut next = store.layout.clone();
+            next.pins.insert(pin.id.clone(), pin.clone());
+            store.save(next)?;
+        }
+        if let Err(error) = self.sync_hosts().await {
+            self.views.lock().unwrap().remove(&pin.id);
+            let _ = self.store.lock().unwrap().save(before);
+            let _ = self.sync_hosts().await;
+            return Err(error);
+        }
+        self.schedule_refresh(&scope, &home);
+        let _ = self.app.emit_to("main", "desktop-widgets-changed", ());
+        Ok(self.support().await)
+    }
+    /// 把摄像头监控画面固定到桌面：同一台摄像头可以和普通设备卡片并存，但监控卡片只有一张。
+    pub async fn pin_monitor(&self, home: String, generation: u64, did: String) -> Result<Support> {
+        let _lifecycle = self.lifecycle.lock().await;
+        if !platform::supported() {
+            return Err(AppError::new(
+                "desktopWidgetsUnsupported",
+                "当前系统暂不支持桌面组件。",
+                false,
+            ));
+        }
+        let root = self.app.state::<AppState>();
+        if root.context_identity().await? != (home.clone(), generation) {
+            return Err(AppError::stale());
+        }
+        let scope = root.account_scope().await?;
+        let device = root
+            .context_devices()
+            .await?
+            .into_iter()
+            .find(|d| d.did == did)
+            .ok_or_else(AppError::stale)?;
+        if !crate::monitor::eligible(&device) {
+            return Err(AppError::invalid("此设备不是摄像头，不能固定为监控卡片。"));
+        }
+        *self.scope.lock().unwrap() = Some(scope.clone());
+        let exists = self
+            .store
+            .lock()
+            .unwrap()
+            .layout
+            .monitor_pin(&scope, &home, &did)
+            .is_some();
+        if exists {
+            return Ok(self.support().await);
+        }
+        let mut pin = Pin {
+            layouts: Default::default(),
+            kind: PinKind::Monitor,
+            id: uuid::Uuid::new_v4().to_string(),
+            scope: scope.clone(),
+            home_id: home.clone(),
+            did,
+            fingerprint: crate::widget_layout::device_fingerprint(&device),
+            name: device.name.clone(),
+            geometry: Geometry::default(),
+        };
+        self.place_new_pin(&scope, &mut pin)?;
+        self.create(&pin).await?;
+        let before = self.store.lock().unwrap().layout.clone();
+        {
+            let mut store = self.store.lock().unwrap();
+            let mut next = store.layout.clone();
+            next.pins.insert(pin.id.clone(), pin.clone());
+            store.save(next)?;
+        }
+        if let Err(error) = self.sync_hosts().await {
+            self.views.lock().unwrap().remove(&pin.id);
+            let _ = self.store.lock().unwrap().save(before);
+            let _ = self.sync_hosts().await;
+            return Err(error);
+        }
+        self.schedule_refresh(&scope, &home);
+        let _ = self.app.emit_to("main", "desktop-widgets-changed", ());
+        Ok(self.support().await)
+    }
+    /// 在桌面直接给监控卡片换一台摄像头：保留卡片位置、尺寸和菜单，只换视频源。
+    pub async fn switch_monitor(
+        &self,
+        window: &WebviewWindow,
+        id: Option<&str>,
+        did: String,
+    ) -> Result<()> {
+        let pin = self.pin_for_window(window, id)?;
+        if pin.kind != PinKind::Monitor {
+            return Err(AppError::invalid("只有监控卡片可以切换摄像头。"));
+        }
+        if pin.did == did {
+            return Ok(());
+        }
+        self.check_scope(&pin.scope).await?;
+        if self.gestures.lock().unwrap().contains_key(&pin.id) {
+            return Err(AppError::new("busy", "请先结束拖动。", true));
+        }
+        let root = self.app.state::<AppState>();
+        if root.context_identity().await?.0 != pin.home_id {
+            return Err(AppError::stale());
+        }
+        let device = root
+            .context_devices()
+            .await?
+            .into_iter()
+            .find(|d| d.did == did)
+            .ok_or_else(|| AppError::invalid("这台摄像头不在当前家庭。"))?;
+        if !crate::monitor::eligible(&device) {
+            return Err(AppError::invalid("此设备不是摄像头，不能切换。"));
+        }
+        let fingerprint = crate::widget_layout::device_fingerprint(&device);
+        {
+            let mut store = self.store.lock().unwrap();
+            let mut next = store.layout.clone();
+            if next.pins.values().any(|other| {
+                other.id != pin.id
+                    && other.scope == pin.scope
+                    && other.home_id == pin.home_id
+                    && other.kind == PinKind::Monitor
+                    && other.did == did
+            }) {
+                return Err(AppError::invalid("这台摄像头已经固定为监控卡片了。"));
+            }
+            let target = next.pins.get_mut(&pin.id).ok_or_else(AppError::stale)?;
+            target.did = did.clone();
+            target.fingerprint = fingerprint;
+            target.name = device.name.clone();
+            store.save(next)?;
+        }
+        // 旧摄像头的视频会话立即停掉，前端看到新的 device.did 会重建自己的连接。
+        self.stop_monitor_session(&pin.id);
+        let updated = {
+            let mut views = self.views.lock().unwrap();
+            views.get_mut(&pin.id).map(|view| {
+                view.device = Some(device.clone());
+                view.error = None;
+                view.revision = self.next();
+                view.clone()
+            })
+        };
+        let _ = self.app.emit_to("main", "desktop-widgets-changed", ());
+        if let Some(view) = updated {
+            self.notify(view);
+        }
+        self.schedule_refresh(&pin.scope, &pin.home_id);
+        Ok(())
+    }
+    /// 在桌面直接切换数据看板类型：保留卡片位置与尺寸，只换成本家庭的另一张看板。
+    pub async fn switch_data(&self, window: &WebviewWindow, id: Option<&str>, kind: String) -> Result<()> {
+        let pin = self.pin_for_window(window, id)?;
+        if pin.kind != PinKind::Data {
+            return Err(AppError::invalid("只有数据看板卡片可以切换类型。"));
+        }
+        let did = data_pin_did(&kind).ok_or_else(|| AppError::invalid("不支持的数据看板。"))?;
+        if pin.did == did {
+            return Ok(());
+        }
+        self.check_scope(&pin.scope).await?;
+        if self.gestures.lock().unwrap().contains_key(&pin.id) {
+            return Err(AppError::new("busy", "请先结束拖动。", true));
+        }
+        {
+            let mut store = self.store.lock().unwrap();
+            let mut next = store.layout.clone();
+            if next.pins.values().any(|other| {
+                other.id != pin.id
+                    && other.scope == pin.scope
+                    && other.home_id == pin.home_id
+                    && other.did == did
+            }) {
+                return Err(AppError::invalid("这张看板已经固定在桌面上了。"));
+            }
+            let target = next.pins.get_mut(&pin.id).ok_or_else(AppError::stale)?;
+            target.did = did.clone();
+            target.fingerprint = did;
+            target.name = data_pin_name(&kind).into();
+            store.save(next)?;
+        }
+        // 刚拉过看板历史就直接换上新指标，切换不需要再等一轮云端取数；没有缓存时先放类型占位。
+        let cached = self
+            .dashboard_cache
+            .lock()
+            .await
+            .get(&format!("{}\n{}", pin.scope, pin.home_id))
+            .map(|entry| entry.history.clone());
+        let updated = {
+            let mut views = self.views.lock().unwrap();
+            views.get_mut(&pin.id).map(|view| {
+                view.data = Some(match &cached {
+                    Some(history) => data_snapshot(history, &kind),
+                    None => serde_json::json!({"kind": kind}),
+                });
+                view.error = None;
+                view.revision = self.next();
+                view.clone()
+            })
+        };
+        let _ = self.app.emit_to("main", "desktop-widgets-changed", ());
+        if let Some(view) = updated {
+            self.notify(view);
+        }
+        self.schedule_refresh(&pin.scope, &pin.home_id);
+        Ok(())
+    }
+    /// 数据看板组件的「立即刷新」：绕过 2 分钟缓存，重新向云端要一遍看板历史。
+    pub async fn refresh_data(&self, window: &WebviewWindow, id: Option<&str>) -> Result<()> {
+        let pin = self.pin_for_window(window, id)?;
+        if pin.kind != PinKind::Data {
+            return Err(AppError::invalid("只有数据看板卡片可以刷新数据。"));
+        }
+        self.check_scope(&pin.scope).await?;
+        let key = format!("{}\n{}", pin.scope, pin.home_id);
+        self.dashboard_cache.lock().await.remove(&key);
+        self.refresh_home(&pin.scope, &pin.home_id).await;
+        // 另一轮刷新正占着这个家庭时，直接调用会立刻返回；补一次延迟刷新保证手动刷新不丢。
+        if !self.dashboard_cache.lock().await.contains_key(&key) {
+            self.schedule_refresh(&pin.scope, &pin.home_id);
+        }
+        Ok(())
     }
     pub async fn unpin(&self, id: &str) -> Result<()> {
         let _lifecycle = self.lifecycle.lock().await;
@@ -839,6 +1249,7 @@ impl Widgets {
         platform::forget_widget(&pin.id);
         self.views.lock().unwrap().remove(&pin.id);
         self.gestures.lock().unwrap().remove(&pin.id);
+        self.stop_monitor_session(&pin.id);
         let homes: std::collections::HashSet<_> = self
             .store
             .lock()
@@ -892,6 +1303,55 @@ impl Widgets {
             self.refresh_home(&scope, &home).await;
         }
     }
+    /// 数据看板组件的数据来源：和首页看板共用同一份云端统计，按 2 分钟缓存；
+    /// 刷新失败时退回上一份快照，卡片不会突然空掉。
+    async fn dashboard_history_cached(
+        &self,
+        context: &AppState,
+        scope: &str,
+        home: &str,
+        generation: u64,
+    ) -> Result<crate::dashboard::History> {
+        let key = format!("{scope}\n{home}");
+        let fresh = self
+            .dashboard_cache
+            .lock()
+            .await
+            .get(&key)
+            .filter(|entry| entry.at.elapsed() < DASHBOARD_TTL)
+            .map(|entry| entry.history.clone());
+        if let Some(history) = fresh {
+            return Ok(history);
+        }
+        match context
+            .dashboard_history(home.to_string(), generation, 72)
+            .await
+        {
+            Ok(history) => {
+                self.dashboard_cache.lock().await.insert(
+                    key,
+                    CachedDashboard {
+                        at: Instant::now(),
+                        history: history.clone(),
+                    },
+                );
+                Ok(history)
+            }
+            Err(error) => {
+                if let Some(stale) = self
+                    .dashboard_cache
+                    .lock()
+                    .await
+                    .get(&key)
+                    .map(|entry| entry.history.clone())
+                {
+                    Ok(stale)
+                } else {
+                    Err(error)
+                }
+            }
+        }
+    }
     pub async fn refresh_home(&self, scope: &str, home: &str) {
         let retry_key = format!("{scope}\n{home}");
         if !self
@@ -924,6 +1384,8 @@ impl Widgets {
         if pins.is_empty() {
             return;
         }
+        let has_data = pins.iter().any(|p| p.kind == PinKind::Data);
+        let has_monitor = pins.iter().any(|p| p.kind == PinKind::Monitor);
         let revision = self.revision.load(Ordering::Acquire);
         let trace = crate::mcp_core::metrics::Trace::new("desktop_card_refresh");
         let result = trace
@@ -931,18 +1393,58 @@ impl Widgets {
                 let context = self.context(scope, home).await?;
                 let devices = context.context_devices().await?;
                 let (_, generation) = context.context_identity().await?;
-                let ids: Vec<_> = pins.iter().map(|p| p.did.clone()).collect();
-                let report = context.home_cards_for(home, generation, &ids).await?;
+                let ids: Vec<_> = pins
+                    .iter()
+                    .filter(|p| p.kind == PinKind::Device)
+                    .map(|p| p.did.clone())
+                    .collect();
+                let mut report = context.home_cards_for(home, generation, &ids).await?;
                 let resources=self.app.state::<Arc<crate::resources::Resources>>();
-                let large_ids=pins.iter().filter(|p|p.geometry.size==crate::preferences::CardSize::Large && resources.card_visible(&p.id)).map(|p|p.did.clone()).collect();
-                let mut report=report;
+                let large_ids=pins.iter().filter(|p|p.kind==PinKind::Device && p.geometry.size==crate::preferences::CardSize::Large && resources.card_visible(&p.id)).map(|p|p.did.clone()).collect();
                 report.presentations=match context.home_card_presentations(home.into(),generation,large_ids).await {
                     Ok(updates) => updates,
                     Err(error) if !matches!(error.kind.as_str(), "authExpired" | "staleContext") => vec![],
                     Err(error) => return Err(error),
                 };
+                let dashboard = if has_data {
+                    Some(self.dashboard_history_cached(&context, scope, home, generation).await)
+                } else {
+                    None
+                };
+                // 监控卡片的切换菜单：本家庭所有可监看的摄像头，去掉用户明确排除的。
+                let monitor_catalog = if has_monitor {
+                    let excluded_scope = scope.to_string();
+                    let excluded_home = home.to_string();
+                    let excluded: std::collections::HashSet<String> =
+                        tokio::task::spawn_blocking(move || {
+                            crate::preferences::PreferenceStore::new()
+                                .and_then(|store| store.view(&excluded_scope, &excluded_home))
+                                .map(|view| view.monitor.excluded_device_ids.into_iter().collect())
+                                .unwrap_or_default()
+                        })
+                        .await
+                        .unwrap_or_default();
+                    Some(
+                        devices
+                            .iter()
+                            .filter(|d| crate::monitor::eligible(d) && !excluded.contains(&d.did))
+                            .map(|d| {
+                                serde_json::json!({
+                                    "did": d.did,
+                                    "name": d.name,
+                                    "model": d.model,
+                                    "roomName": d.room_name,
+                                    "online": d.online,
+                                    "sharedReadOnly": d.shared_read_only,
+                                })
+                            })
+                            .collect::<Vec<_>>(),
+                    )
+                } else {
+                    None
+                };
                 self.check_scope(scope).await?;
-                Ok::<_, AppError>((devices, report))
+                Ok::<_, AppError>((devices, report, dashboard, generation, monitor_catalog))
             })
             .await;
         self.sample(trace.result("refresh", None));
@@ -1001,11 +1503,106 @@ impl Widgets {
                 pending: None,
                 origin: None,
                 error: None,
+                data: (pin.kind == PinKind::Data).then(|| {
+                    serde_json::json!({"kind": pin.data_kind().unwrap_or_default()})
+                }),
+                monitor: (pin.kind == PinKind::Monitor)
+                    .then(|| serde_json::json!({"kind": "monitor", "catalog": []})),
                 geometry: pin.geometry.clone(),
             });
             view.revision = self.next();
+            if pin.kind == PinKind::Data {
+                // 还没有拿到真实历史时，占位快照只用来告诉前端看板类型，不能当成有效数据。
+                if view
+                    .data
+                    .as_ref()
+                    .is_some_and(|value| value.get("fetchedAt").is_none())
+                {
+                    view.data = None;
+                }
+                match &result {
+                    Ok((_, _, Some(Ok(history)), _, _)) => {
+                        view.data = Some(data_snapshot(
+                            history,
+                            pin.data_kind().unwrap_or_default(),
+                        ));
+                        view.error = None;
+                    }
+                    Ok((_, _, Some(Err(error)), _, _)) => {
+                        // 保留上一份快照，只在没有旧数据时把错误抛给卡片显示。
+                        if view.data.is_none() {
+                            view.error = Some(error.clone());
+                        }
+                    }
+                    _ => {}
+                }
+                view.device = None;
+                view.card = None;
+                view.status = None;
+                view.presentation = None;
+                view.presentation_stale = false;
+                self.notify(view);
+                continue;
+            }
+            if pin.kind == PinKind::Monitor {
+                view.data = None;
+                match &result {
+                    Ok((devices, _, _, generation, catalog)) => {
+                        view.monitor = Some(monitor_snapshot(
+                            *generation,
+                            catalog.clone().unwrap_or_default(),
+                        ));
+                        let device = devices
+                            .iter()
+                            .find(|d| {
+                                d.did == pin.did
+                                    && crate::widget_layout::device_fingerprint(d) == pin.fingerprint
+                            })
+                            .cloned();
+                        // 监控卡片的视频会话跟着主窗口当前家庭走；家庭切走时停下画面并提示切回来。
+                        let current = self
+                            .app
+                            .state::<AppState>()
+                            .context_identity()
+                            .await
+                            .ok()
+                            .is_some_and(|(h, g)| h == pin.home_id && g == *generation);
+                        if device.is_some() && !current {
+                            view.device = None;
+                            view.error = Some(AppError::new(
+                                "staleContext",
+                                "请先在米家切换到该监控所在家庭。",
+                                false,
+                            ));
+                        } else {
+                            view.error = if device.is_none() {
+                                Some(AppError::new(
+                                    "deviceUnavailable",
+                                    "设备不可用，请重新固定。",
+                                    false,
+                                ))
+                            } else {
+                                None
+                            };
+                            view.device = device;
+                        }
+                    }
+                    Err(e) => {
+                        view.error = Some(e.clone());
+                    }
+                }
+                view.card = None;
+                view.status = None;
+                view.presentation = None;
+                view.presentation_stale = false;
+                view.control_intent = None;
+                self.notify(view);
+                continue;
+            }
+            view.data = None;
+            view.monitor = None;
             match &result {
-                Ok((devices, report)) => {
+                Ok((devices, report, _, _, _)) => {
                     let device = devices
                         .iter()
                         .find(|d| {
@@ -1080,6 +1677,9 @@ impl Widgets {
             .into_iter()
             .find(|d| d.did == did)
             .ok_or_else(AppError::stale)?;
+        if pin_binding.as_ref().is_some_and(|p| p.kind != PinKind::Device) {
+            return Err(AppError::invalid("数据看板组件不支持设备控制。"));
+        }
         if pin_binding.as_ref().is_some_and(|p| {
             p.scope != scope
                 || p.home_id != home
@@ -1269,6 +1869,9 @@ impl Widgets {
         }
     }
     pub async fn open(&self, pin: &Pin) -> Result<()> {
+        if !matches!(pin.kind, PinKind::Device | PinKind::Monitor) {
+            return Err(AppError::invalid("数据看板组件没有可打开的设备页面。"));
+        }
         self.check_scope(&pin.scope).await?;
         crate::app_runtime::Runtime::show_async(&self.app, "open").await?;
         self.app
@@ -1352,6 +1955,14 @@ pub async fn desktop_widget_viewport(
 }
 impl Widgets {
     async fn large_available(&self, pin: &Pin) -> Result<bool> {
+        if pin.kind == PinKind::Monitor {
+            // 监控画面不依赖设备卡片的大卡片布局，任意摄像头都能放大看。
+            self.check_scope(&pin.scope).await?;
+            return Ok(true);
+        }
+        if pin.kind != PinKind::Device {
+            return Ok(false);
+        }
         self.check_scope(&pin.scope).await?;
         let context = self.context(&pin.scope, &pin.home_id).await?;
         let (_, generation) = context.context_identity().await?;
@@ -1388,6 +1999,9 @@ pub async fn desktop_widget_geometry(
     let mut geometry = geometry.unwrap_or_else(|| pin.geometry.clone());
     if let Some(size) = size {
         geometry.size = size;
+    }
+    if pin.kind == PinKind::Data && geometry.size == crate::preferences::CardSize::Large {
+        return Err(AppError::invalid("数据看板卡片只支持中卡片和小卡片。"));
     }
     if geometry.size == crate::preferences::CardSize::Large && geometry.size != pin.geometry.size {
         if !w.large_available(&pin).await? { return Err(AppError::invalid("此设备没有可用的大卡片布局。")); }
@@ -1478,6 +2092,305 @@ pub async fn desktop_widget_pin(
         .await
 }
 #[tauri::command]
+pub async fn desktop_widget_pin_data(
+    window: WebviewWindow,
+    app: tauri::AppHandle,
+    home_id: String,
+    generation: u64,
+    kind: String,
+) -> Result<Support> {
+    main_only(&window)?;
+    app.state::<Arc<Widgets>>()
+        .pin_data(home_id, generation, kind)
+        .await
+}
+#[tauri::command]
+pub async fn desktop_widget_switch_data(
+    window: WebviewWindow,
+    app: tauri::AppHandle,
+    widget_id: Option<String>,
+    kind: String,
+) -> Result<()> {
+    let w = app.state::<Arc<Widgets>>();
+    w.switch_data(&window, widget_id.as_deref(), kind).await
+}
+#[tauri::command]
+pub async fn desktop_widget_data_refresh(
+    window: WebviewWindow,
+    app: tauri::AppHandle,
+    widget_id: Option<String>,
+) -> Result<()> {
+    let w = app.state::<Arc<Widgets>>();
+    w.refresh_data(&window, widget_id.as_deref()).await
+}
+#[tauri::command]
+pub async fn desktop_widget_pin_monitor(
+    window: WebviewWindow,
+    app: tauri::AppHandle,
+    home_id: String,
+    generation: u64,
+    did: String,
+) -> Result<Support> {
+    main_only(&window)?;
+    app.state::<Arc<Widgets>>()
+        .pin_monitor(home_id, generation, did)
+        .await
+}
+#[tauri::command]
+pub async fn desktop_widget_switch_monitor(
+    window: WebviewWindow,
+    app: tauri::AppHandle,
+    widget_id: Option<String>,
+    did: String,
+) -> Result<()> {
+    let w = app.state::<Arc<Widgets>>();
+    w.switch_monitor(&window, widget_id.as_deref(), did).await
+}
+/// 监控卡片的视频会话：只能是该卡片固定着的那台摄像头，并且落在卡片自己的注册表里。
+async fn widget_monitor_state(
+    w: &Widgets,
+    window: &WebviewWindow,
+    widget_id: Option<&str>,
+    home_id: &str,
+    did: &str,
+    generation: u64,
+) -> Result<Arc<AppState>> {
+    let pin = w.pin_for_window(window, widget_id)?;
+    if pin.kind != PinKind::Monitor || pin.home_id != home_id || pin.did != did {
+        return Err(AppError::new(
+            "permissionDenied",
+            "监控卡片只能操作自己固定的摄像头。",
+            false,
+        ));
+    }
+    w.monitor_state(&pin.scope, &pin.home_id, &pin.id, generation)
+        .await
+}
+#[tauri::command]
+pub async fn desktop_widget_monitor_create(
+    window: WebviewWindow,
+    app: tauri::AppHandle,
+    widget_id: Option<String>,
+    home_id: String,
+    generation: u64,
+    dids: Vec<String>,
+) -> Result<String> {
+    let w = app.state::<Arc<Widgets>>();
+    let pin = w.pin_for_window(&window, widget_id.as_deref())?;
+    if pin.kind != PinKind::Monitor {
+        return Err(AppError::invalid("只有监控卡片可以连接视频。"));
+    }
+    if home_id != pin.home_id || dids.len() != 1 || dids[0] != pin.did {
+        return Err(AppError::new(
+            "permissionDenied",
+            "监控卡片只能连接自己固定的摄像头。",
+            false,
+        ));
+    }
+    let state = w
+        .monitor_state(&pin.scope, &pin.home_id, &pin.id, generation)
+        .await?;
+    state.create_widget_monitor(home_id, generation, dids).await
+}
+#[tauri::command]
+pub async fn desktop_widget_monitor_read(
+    window: WebviewWindow,
+    app: tauri::AppHandle,
+    widget_id: Option<String>,
+    home_id: String,
+    generation: u64,
+    viewer_id: String,
+) -> Result<Vec<crate::monitor::Row>> {
+    let w = app.state::<Arc<Widgets>>();
+    let pin = w.pin_for_window(&window, widget_id.as_deref())?;
+    if pin.kind != PinKind::Monitor || pin.home_id != home_id {
+        return Err(AppError::stale());
+    }
+    let state = w
+        .monitor_state(&pin.scope, &pin.home_id, &pin.id, generation)
+        .await?;
+    state.read_monitor(home_id, generation, viewer_id).await
+}
+#[tauri::command]
+pub async fn desktop_widget_monitor_retry(
+    window: WebviewWindow,
+    app: tauri::AppHandle,
+    widget_id: Option<String>,
+    home_id: String,
+    generation: u64,
+    viewer_id: String,
+    did: String,
+) -> Result<()> {
+    let w = app.state::<Arc<Widgets>>();
+    let pin = w.pin_for_window(&window, widget_id.as_deref())?;
+    if pin.kind != PinKind::Monitor || pin.home_id != home_id || pin.did != did {
+        return Err(AppError::stale());
+    }
+    let state = w
+        .monitor_state(&pin.scope, &pin.home_id, &pin.id, generation)
+        .await?;
+    state
+        .retry_monitor(home_id, generation, viewer_id, did)
+        .await
+}
+#[tauri::command]
+pub async fn desktop_widget_monitor_stop(
+    window: WebviewWindow,
+    app: tauri::AppHandle,
+    widget_id: Option<String>,
+    home_id: String,
+    generation: u64,
+    viewer_id: String,
+) -> Result<()> {
+    let w = app.state::<Arc<Widgets>>();
+    let pin = w.pin_for_window(&window, widget_id.as_deref())?;
+    if pin.kind != PinKind::Monitor || pin.home_id != home_id {
+        return Err(AppError::stale());
+    }
+    let state = w
+        .monitor_state(&pin.scope, &pin.home_id, &pin.id, generation)
+        .await?;
+    state.stop_monitor(home_id, generation, viewer_id).await
+}
+#[tauri::command]
+pub async fn desktop_widget_monitor_command(
+    window: WebviewWindow,
+    app: tauri::AppHandle,
+    widget_id: Option<String>,
+    target: crate::monitor::actions::Target,
+    operation: crate::monitor::actions::Operation,
+) -> Result<crate::camera::media_control::Reply> {
+    let w = app.state::<Arc<Widgets>>();
+    let state = widget_monitor_state(
+        &w,
+        &window,
+        widget_id.as_deref(),
+        &target.home_id,
+        &target.did,
+        target.generation,
+    )
+    .await?;
+    let destination = if operation.starts_recording() {
+        state.validate_monitor_media_target(&target).await?;
+        Some(
+            crate::desktop::camera_save_destination(crate::camera::saved_media::Kind::Recording).await?,
+        )
+    } else {
+        None
+    };
+    state.monitor_command(target, operation, destination).await
+}
+#[tauri::command]
+pub async fn desktop_widget_monitor_screenshot(
+    window: WebviewWindow,
+    app: tauri::AppHandle,
+    widget_id: Option<String>,
+    target: crate::monitor::actions::Target,
+    png: String,
+) -> Result<Option<crate::camera::saved_media::SavedMedia>> {
+    let w = app.state::<Arc<Widgets>>();
+    let state = widget_monitor_state(
+        &w,
+        &window,
+        widget_id.as_deref(),
+        &target.home_id,
+        &target.did,
+        target.generation,
+    )
+    .await?;
+    let path =
+        crate::desktop::camera_save_destination(crate::camera::saved_media::Kind::Screenshot).await?;
+    state
+        .monitor_screenshot(target, png, path)
+        .await
+        .map(Some)
+}
+#[tauri::command]
+pub async fn desktop_widget_monitor_detail_open(
+    window: WebviewWindow,
+    app: tauri::AppHandle,
+    widget_id: Option<String>,
+    target: crate::monitor::actions::Target,
+) -> Result<crate::monitor::actions::Detail> {
+    let w = app.state::<Arc<Widgets>>();
+    let state = widget_monitor_state(
+        &w,
+        &window,
+        widget_id.as_deref(),
+        &target.home_id,
+        &target.did,
+        target.generation,
+    )
+    .await?;
+    state.monitor_detail_open(target).await
+}
+#[tauri::command]
+pub async fn desktop_widget_monitor_detail_command(
+    window: WebviewWindow,
+    app: tauri::AppHandle,
+    widget_id: Option<String>,
+    target: crate::monitor::actions::Target,
+    lease_id: String,
+    operation: crate::camera::media_control::Operation,
+) -> Result<crate::camera::media_control::Reply> {
+    let w = app.state::<Arc<Widgets>>();
+    let state = widget_monitor_state(
+        &w,
+        &window,
+        widget_id.as_deref(),
+        &target.home_id,
+        &target.did,
+        target.generation,
+    )
+    .await?;
+    state
+        .monitor_detail_command(target, lease_id, operation)
+        .await
+}
+#[tauri::command]
+pub async fn desktop_widget_monitor_detail_microphone(
+    window: WebviewWindow,
+    app: tauri::AppHandle,
+    widget_id: Option<String>,
+    target: crate::monitor::actions::Target,
+    lease_id: Option<String>,
+    packet: String,
+) -> Result<()> {
+    let w = app.state::<Arc<Widgets>>();
+    let state = widget_monitor_state(
+        &w,
+        &window,
+        widget_id.as_deref(),
+        &target.home_id,
+        &target.did,
+        target.generation,
+    )
+    .await?;
+    state
+        .monitor_detail_microphone(target, lease_id, packet)
+        .await
+}
+#[tauri::command]
+pub async fn desktop_widget_monitor_detail_close(
+    window: WebviewWindow,
+    app: tauri::AppHandle,
+    widget_id: Option<String>,
+    target: crate::monitor::actions::Target,
+    lease_id: String,
+) -> Result<()> {
+    let w = app.state::<Arc<Widgets>>();
+    let state = widget_monitor_state(
+        &w,
+        &window,
+        widget_id.as_deref(),
+        &target.home_id,
+        &target.did,
+        target.generation,
+    )
+    .await?;
+    state.monitor_detail_close(target, lease_id).await
+}
+#[tauri::command]
 pub async fn desktop_widget_unpin(
     window: WebviewWindow,
     app: tauri::AppHandle,
@@ -1519,6 +2432,9 @@ pub async fn desktop_widget_control(
         Some(w.pin_for_window(&window, widget_id.as_deref())?)
     };
     let (home, did, origin) = if let Some(p) = &pin {
+        if p.kind != PinKind::Device {
+            return Err(AppError::invalid("数据看板组件不支持设备控制。"));
+        }
         let view = w
             .views
             .lock()
@@ -1555,11 +2471,14 @@ pub async fn desktop_widget_open(
 ) -> Result<()> {
     let w = app.state::<Arc<Widgets>>();
     let pin = w.pin_for_window(&window, widget_id.as_deref())?;
+    if !matches!(pin.kind, PinKind::Device | PinKind::Monitor) {
+        return Err(AppError::invalid("数据看板组件没有可打开的设备页面。"));
+    }
     w.open(&pin).await
 }
 #[tauri::command]
 pub async fn desktop_widget_switch_group(window:WebviewWindow,app:tauri::AppHandle,widget_id:String,group_id:String,on:bool,request_id:String,confirm_only:Option<bool>)->Result<crate::home_cards::switch_group::GroupResult>{
-    let w=app.state::<Arc<Widgets>>();let pin=w.pin_for_window(&window,Some(&widget_id))?;w.check_scope(&pin.scope).await?;
+    let w=app.state::<Arc<Widgets>>();let pin=w.pin_for_window(&window,Some(&widget_id))?;if pin.kind!=PinKind::Device{return Err(AppError::invalid("数据看板组件不支持设备控制。"));}w.check_scope(&pin.scope).await?;
     let context=w.context(&pin.scope,&pin.home_id).await?;let (_,generation)=context.context_identity().await?;
     if !context.context_devices().await?.iter().any(|d|d.did==pin.did&&crate::widget_layout::device_fingerprint(d)==pin.fingerprint){return Err(AppError::stale());}
     let result = context.control_switch_group(pin.home_id.clone(), generation, pin.did.clone(), group_id, on, request_id, confirm_only.unwrap_or(false)).await?;
@@ -1568,6 +2487,7 @@ pub async fn desktop_widget_switch_group(window:WebviewWindow,app:tauri::AppHand
 #[tauri::command]
 pub async fn desktop_widget_card_control(window:WebviewWindow,app:tauri::AppHandle,widget_id:String,change:crate::home_cards::presentation::CardControlChange)->Result<crate::home_cards::presentation::CardControlResult>{
     let w=app.state::<Arc<Widgets>>();let pin=w.pin_for_window(&window,Some(&widget_id))?;
+    if pin.kind!=PinKind::Device{return Err(AppError::invalid("数据看板组件不支持设备控制。"));}
     if pin.geometry.size!=crate::preferences::CardSize::Large {return Err(AppError::stale());}
     if !change.confirm_only&&w.views.lock().unwrap().get(&pin.id).is_none_or(|v|v.error.is_some()) {return Err(AppError::stale());}
     w.check_scope(&pin.scope).await?;
@@ -1774,6 +2694,8 @@ pub async fn desktop_widget_gesture(
     }
     Ok(pin.geometry)
 }
+/// 单张监控卡片的可点控件（标题、工具栏、弹出菜单）比普通卡片多，输入区域上限留足余量。
+const MAX_INPUT_REGIONS: usize = 64;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InputRegion {
@@ -1799,7 +2721,7 @@ pub async fn desktop_widget_regions(
         || !height.is_finite()
         || width <= 0.
         || height <= 0.
-        || regions.len() > 16
+        || regions.len() > MAX_INPUT_REGIONS
     {
         return Err(AppError::invalid("卡片输入区域无效。"));
     }

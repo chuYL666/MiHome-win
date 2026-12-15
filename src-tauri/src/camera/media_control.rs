@@ -702,23 +702,12 @@ impl Control {
                     }));
                     continue;
                 }
-                Operation::Zoom { value } if caps.zoom => {
-                    if !value.is_finite() {
-                        let _ = request.reply.send(Err(AppError::invalid("无效变焦倍率。")));
-                        continue;
-                    }
-                    // 原插件命令 530（0x212）：{"value": 倍率×10}。固件约 1–2 秒
-                    // 完成变焦并自行切换长短焦，发完即回报，不占住后续指令。
-                    let tenths = ((value.clamp(1.0, 9.0)) * 10.0).round() as i32;
-                    c.control_command(&encoded(
-                        0x212,
-                        &serde_json::json!({ "value": tenths }).to_string(),
-                        key,
-                    )?)?;
-                    let _ = request.reply.send(Ok(Reply {
-                        state: "zoomed",
-                        ..Reply::default()
-                    }));
+                // 变焦不在 MISS 通道里做：由 state_camera::camera_command 走
+                // MIoT 属性 6.23（zoom-ratio）直接写设备。
+                Operation::Zoom { .. } => {
+                    let _ = request
+                        .reply
+                        .send(Err(AppError::invalid("变焦应通过云端属性下发。")));
                     continue;
                 }
                 Operation::Recordings if caps.playback => {
@@ -1742,7 +1731,7 @@ mod tests {
         assert!(peer.recv(&mut [0; 2048]).is_err());
     }
     #[test]
-    fn zoom_is_only_exposed_for_verified_models_and_uses_command_530() {
+    fn zoom_is_only_exposed_for_verified_models_and_never_uses_miss() {
         assert!(features("isa.camera.hlzoom").zoom);
         assert!(!features("chuangmi.camera.81ac1").zoom);
 
@@ -1757,24 +1746,7 @@ mod tests {
         })
         .unwrap();
         controls.tick(&mut connection, &[0; 32]).unwrap();
-        assert_eq!(response.try_recv().unwrap().unwrap().state, "zoomed");
-        let mut wire = [0; 2048];
-        let n = peer.recv(&mut wire).unwrap();
-        let payload = crypt(&wire[24..n], &[0; 32], &wire[16..24]).unwrap();
-        assert_eq!(u32::from_be_bytes(payload[..4].try_into().unwrap()), 0x212);
-        let body: serde_json::Value = serde_json::from_slice(&payload[4..]).unwrap();
-        assert_eq!(body, serde_json::json!({"value":28}));
-
-        let (tx, rx) = std::sync::mpsc::sync_channel(4);
-        let mut controls = Control::new(rx, "chuangmi.camera.81ac1".into());
-        let (reply, mut response) = tokio::sync::oneshot::channel();
-        tx.send(Request {
-            operation: Operation::Zoom { value: 2.0 },
-            recording: None,
-            reply,
-        })
-        .unwrap();
-        controls.tick(&mut connection, &[0; 32]).unwrap();
+        // 变焦必须由 MIoT 属性写入完成，MISS 通道不再发任何变焦指令。
         assert!(response.try_recv().unwrap().is_err());
         assert!(peer.recv(&mut [0; 2048]).is_err());
     }
