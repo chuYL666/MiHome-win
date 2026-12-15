@@ -1947,6 +1947,7 @@ pub async fn desktop_widget_viewport(
             Some(host.clone())
         });
         if let Some(host) = host.filter(|h| h.ready && h.has_content()) {
+            platform::set_host_region(&window, &host.region_rects())?;
             platform::show(&window)?;
             w.register_host_targets(&window, &host);
         }
@@ -2054,6 +2055,7 @@ pub async fn desktop_widget_menu(
         .get(window.label())
         .cloned()
         .ok_or_else(AppError::stale)?;
+    platform::set_host_region(&window, &host.region_rects())?;
     w.register_host_targets(&window, &host);
     Ok(())
 }

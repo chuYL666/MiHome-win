@@ -76,7 +76,7 @@ import './ui/quiet-feedback.css';
 import { api } from './api';
 import { PropertyOperations,type PropertyReply } from './property-operations';
 import {cardActive,cardCaption,cardDisplay,cardReportedIntent,deviceCardWorking} from './home-cards';
-import {appendPoint,cardPowerText,cardPowerWatts,collectMetrics,dashboardCardList,dashboardSection,loadPoints,mergeHistory,type DashboardCard,type DashboardEnergy,type DashboardPoint,type DashboardWater} from './dashboard';
+import {appendPoint,cardPowerText,cardPowerWatts,climateCandidate,collectMetrics,dashboardCardList,dashboardSection,loadPoints,mergeHistory,type DashboardCard,type DashboardEnergy,type DashboardPoint,type DashboardWater} from './dashboard';
 import {RouterState,routerPageEligible,routerRateText} from './router';
 import {routerPage} from './ui/router-page';
 import {updateHomeShortcut} from './ui/home-shortcut';
@@ -1481,8 +1481,13 @@ export class App {
       if(change.value)void this.beginMonitor();else this.exitMonitor();this.render();return;
     }
     if(change.operation==='setMonitorAllHomes'){++this.monitorStartEpoch;if(change.value)this.monitorCatalog.data=undefined;}
-    // 换了温湿度来源就立刻重新取一遍看板历史，别等下一个 5 分钟周期。
-    if(change.operation==='setClimateDevice')this.dashboardHistoryFor=undefined;
+    // 换了温湿度来源就立刻重新取一遍看板历史，别等下一个 5 分钟周期；
+    // 同时立刻把卡片右上角的来源名改成新选的设备，不等历史返回。
+    if(change.operation==='setClimateDevice'){
+      this.dashboardHistoryFor=undefined;
+      const device=change.did?this.snapshot?.devices.find(candidate=>candidate.did===change.did):undefined;
+      this.dashboardClimate={device:change.did?(device?.name??this.dashboardClimate?.device):undefined,manual:!!change.did};
+    }
     this.preferencesError=undefined;this.deviceMenu=undefined;this.preferences.change(change);
     if(change.operation==='setClimateDevice')void this.loadDashboardHistory(true);
   }
@@ -1958,11 +1963,24 @@ export class App {
       this.dashboardHistoryLoading=false;
     }
   }
-  /** 「立即刷新」：立刻采一次，并重新向云端要一遍历史和用电统计。 */
+  /** 「立即刷新」：不只刷看板，先把当前家庭全部设备和共享进来的设备一起拉新，
+   *  再重新采样看板并取云端历史（温度和用电/用水统计）。
+   *  顺序不能反：共享目录刷新后后端才知道最新共享设备，看板历史和共享开关才能读到它们。 */
   private refreshDashboard():void{
+    void this.refreshDashboardAll();
+  }
+  private async refreshDashboardAll():Promise<void>{
+    if(!this.snapshot)return;
+    const epoch=this.homeEpoch;
+    // 当前家庭设备列表（在线/离线、名称、房间）与共享家庭目录并行刷新。
+    await Promise.all([this.refreshDevices(false),this.households.load(true)]);
+    if(epoch!==this.homeEpoch||this.disposed)return;
+    // 刷新当前家庭所有设备卡片状态，以及共享设备的开关读数。
+    await Promise.all([this.loadHomeCards(),this.loadSharedSwitches(true)]);
+    if(epoch!==this.homeEpoch||this.disposed)return;
     this.sampleDashboard();
     this.patchDashboard();
-    void this.loadDashboardHistory(true);
+    await this.loadDashboardHistory(true);
   }
   /** 设备页刚读到的功率直接回填看板的「当前功率合计」：只动增量，
    *  不用等 5 分钟的历史刷新，也不用为一次回填重拉整条曲线。 */
@@ -2084,7 +2102,16 @@ export class App {
     for(const device of devices){
       if(cameraCareSupported(device.model)&&!alertDevices.some(item=>item.did===device.did))alertDevices.push(device);
     }
-    return dashboardSection({points:this.dashboardPoints,devices,monitors,alertDevices,energy:this.dashboardEnergy,water:this.dashboardWater,climate:this.dashboardClimate,deviceStates,sharedIds:new Set(sharedByDid.keys())},{account:this.session?.userId,homeId:snapshot.homeId,onRefresh:()=>this.refreshDashboard(),onOpenDevice:did=>{const entry=sharedByDid.get(did);if(entry){void this.openPanel(entry.device,entry.home.id);return;}void this.openDesktopWidget(snapshot.homeId,did);},onToggleDevice:(did,on)=>void this.toggleDashboardSwitch(did,on,sharedByDid),statusFilter:this.homeStatusFilter,onDeviceStatusFilter:show=>{this.setDeviceStatusFilter(show);},alertSwitches:this.cameraAlertSwitches,onAlertSwitch:(did,on)=>this.cameraAlerts.setOn(did,on),alertDuration:this.cameraAlertDuration,onAlertDuration:value=>this.setCameraAlertDuration(value),applianceAlertSwitches:this.applianceAlertSwitches,onApplianceAlertSwitch:(did,on)=>this.applianceAlerts.setOn(did,on),applianceAlertDids:new Set(snapshot.devices.filter(device=>applianceAlertSupported(device)).map(device=>device.did)),
+    // 温湿度数据源改为在看板卡片右上角直接选：候选与设置页原先一致，只列当前家庭设备。
+    const climateSelected=this.preferences.view?.climateDeviceId;
+    const climateSources:import('./dashboard').ClimateSource[]=snapshot.devices.filter(climateCandidate).map(device=>({did:device.did,name:device.name,roomName:device.roomName,online:device.online}));
+    if(climateSelected&&!climateSources.some(source=>source.did===climateSelected)){
+      const known=snapshot.devices.find(device=>device.did===climateSelected);
+      climateSources.push({did:climateSelected,name:known?.name??this.dashboardClimate?.device??'已移除的设备',roomName:known?.roomName,online:known?.online});
+    }
+    const selectedSource=climateSelected?climateSources.find(source=>source.did===climateSelected):undefined;
+    const climateView=climateSelected?{device:selectedSource?.name??this.dashboardClimate?.device??'已移除的设备',manual:true}:this.dashboardClimate;
+    return dashboardSection({points:this.dashboardPoints,devices,monitors,alertDevices,energy:this.dashboardEnergy,water:this.dashboardWater,climate:climateView,deviceStates,sharedIds:new Set(sharedByDid.keys())},{account:this.session?.userId,homeId:snapshot.homeId,climateSources,climateSelected,onClimateDevice:did=>this.changePreferences({operation:'setClimateDevice',did}),onRefresh:()=>this.refreshDashboard(),onOpenDevice:did=>{const entry=sharedByDid.get(did);if(entry){void this.openPanel(entry.device,entry.home.id);return;}void this.openDesktopWidget(snapshot.homeId,did);},onToggleDevice:(did,on)=>void this.toggleDashboardSwitch(did,on,sharedByDid),statusFilter:this.homeStatusFilter,onDeviceStatusFilter:show=>{this.setDeviceStatusFilter(show);},alertSwitches:this.cameraAlertSwitches,onAlertSwitch:(did,on)=>this.cameraAlerts.setOn(did,on),alertDuration:this.cameraAlertDuration,onAlertDuration:value=>this.setCameraAlertDuration(value),applianceAlertSwitches:this.applianceAlertSwitches,onApplianceAlertSwitch:(did,on)=>this.applianceAlerts.setOn(did,on),applianceAlertDids:new Set(snapshot.devices.filter(device=>applianceAlertSupported(device)).map(device=>device.did)),
     widgetPins:{
      supported:this.widgetSupport.supported,
      enabled:(this.widgetSupport.enabledDisplays??0)>0,

@@ -143,6 +143,10 @@ pub fn diagnostics(window: &WebviewWindow) -> serde_json::Value {
     serde_json::json!({"parentClass":parent,"child":child,"alwaysOnTop":topmost,"bounds":rect(window).ok().map(|r|serde_json::json!({"x":r.left,"y":r.top,"width":r.right-r.left,"height":r.bottom-r.top})),"input":input})
 }
 pub fn attach(window: &WebviewWindow) -> Result<()> {
+    if let Ok(hwnd) = window.hwnd() {
+        // A new host may reuse a destroyed window's handle; never trust a cached shape.
+        region_cache().lock().unwrap().remove(&(hwnd.0 as isize));
+    }
     let attach = || {
         window
             .app_handle()
@@ -283,6 +287,69 @@ pub fn fit_geometry(g: &Geometry) -> Result<Geometry> {
             r.width / s.scale
         },
     })
+}
+type RegionShape = Vec<(i32, i32, i32, i32, i32)>;
+static REGION_SHAPES: OnceLock<Mutex<HashMap<isize, RegionShape>>> = OnceLock::new();
+fn region_cache() -> &'static Mutex<HashMap<isize, RegionShape>> {
+    REGION_SHAPES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+/// Clips the full-display host window to the union of its cards, drop hints and
+/// menu. A WorkerW child cannot composite per-pixel alpha, so a transparent
+/// WebView2 falls back to an opaque black backstop that hides the wallpaper.
+/// A window region removes everything outside the visible widgets instead.
+pub fn set_host_region(window: &WebviewWindow, rects: &[(PixelRect, f64)]) -> Result<()> {
+    let hwnd = window.hwnd().map_err(error)?;
+    unsafe {
+        let mut frame = RECT::default();
+        GetWindowRect(hwnd, &mut frame).map_err(error)?;
+        let mut shape: RegionShape = Vec::with_capacity(rects.len());
+        for (rect, radius) in rects {
+            let left = (rect.x - frame.left as f64).round() as i32;
+            let top = (rect.y - frame.top as f64).round() as i32;
+            let right = (rect.x + rect.width - frame.left as f64).round() as i32;
+            let bottom = (rect.y + rect.height - frame.top as f64).round() as i32;
+            if right <= left || bottom <= top {
+                continue;
+            }
+            let limit = (right - left).min(bottom - top);
+            let diameter = (radius * 2.).round().clamp(0., limit as f64) as i32;
+            shape.push((left, top, right, bottom, diameter));
+        }
+        let key = hwnd.0 as isize;
+        if region_cache()
+            .lock()
+            .unwrap()
+            .get(&key)
+            .is_some_and(|last| last == &shape)
+        {
+            return Ok(());
+        }
+        let mut combined: Option<HRGN> = None;
+        for &(left, top, right, bottom, diameter) in &shape {
+            let piece = if diameter > 0 {
+                CreateRoundRectRgn(left, top, right + 1, bottom + 1, diameter, diameter)
+            } else {
+                CreateRectRgn(left, top, right + 1, bottom + 1)
+            };
+            if piece.0.is_null() {
+                continue;
+            }
+            match combined {
+                None => combined = Some(piece),
+                Some(total) => {
+                    let _ = CombineRgn(Some(total), Some(total), Some(piece), RGN_OR);
+                    let _ = DeleteObject(piece.into());
+                }
+            }
+        }
+        let region = combined.unwrap_or_else(|| CreateRectRgn(0, 0, 0, 0));
+        if SetWindowRgn(hwnd, Some(region), true) == 0 {
+            let _ = DeleteObject(region.into());
+            return Err(error("desktopWidgetRegion"));
+        }
+        region_cache().lock().unwrap().insert(key, shape);
+    }
+    Ok(())
 }
 pub fn apply_host(window: &WebviewWindow, r: &PixelRect) -> Result<()> {
     set_rect(

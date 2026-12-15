@@ -449,6 +449,45 @@ impl AppState {
         }
         Ok(crate::camera::media_control::device_features(&device))
     }
+    /// Write the camera's zoom ratio through the standard MIoT property (6.23).
+    /// Detail pages and monitor tiles share this path; `self` must be the state that
+    /// owns `device` so member-home (shared) cameras validate against their own scope.
+    pub(crate) async fn apply_camera_zoom(
+        &self,
+        home_id: &str,
+        generation: u64,
+        cloud: &Arc<Cloud>,
+        device: &Device,
+        value: f64,
+    ) -> Result<crate::camera::media_control::Reply> {
+        if device.shared_read_only {
+            return Err(AppError::invalid("此共享设备仅有读取权限。"));
+        }
+        if !crate::camera::media_control::device_features(device).zoom {
+            return Err(AppError::invalid("此型号不支持变焦。"));
+        }
+        if !value.is_finite() {
+            return Err(AppError::invalid("无效变焦倍率。"));
+        }
+        let tenths = ((value.clamp(1.0, 9.0)) * 10.0).round() as i64;
+        let schema = self.specs.panel(device).await?;
+        self.inner
+            .lock()
+            .await
+            .check_control(home_id, generation, &schema)?;
+        self.handle(
+            cloud,
+            cloud
+                .write_panel_property(&schema, 6, 23, serde_json::json!(tenths))
+                .await,
+        )
+        .await?;
+        self.inner.lock().await.check(home_id, generation)?;
+        Ok(crate::camera::media_control::Reply {
+            state: "zoomed",
+            ..crate::camera::media_control::Reply::default()
+        })
+    }
     pub async fn camera_command(
         &self,
         home_id: String,
@@ -473,27 +512,9 @@ impl AppState {
         // 对应 1×–9×）：双摄机型由固件自行切换长短焦。此前猜测的 MISS 0x212
         // 指令回包成功但画面不变，实机确认无效，改走这条标准 MIoT 通道。
         if let crate::camera::media_control::Operation::Zoom { value } = operation {
-            if !crate::camera::media_control::device_features(&device).zoom {
-                return Err(AppError::invalid("此型号不支持变焦。"));
-            }
-            if !value.is_finite() {
-                return Err(AppError::invalid("无效变焦倍率。"));
-            }
-            let tenths = ((value.clamp(1.0, 9.0)) * 10.0).round() as i64;
-            let schema = self.specs.panel(&device).await?;
-            self.inner.lock().await.check_control(&home_id, generation, &schema)?;
-            self.handle(
-                &cloud,
-                cloud
-                    .write_panel_property(&schema, 6, 23, serde_json::json!(tenths))
-                    .await,
-            )
-            .await?;
-            self.inner.lock().await.check(&home_id, generation)?;
-            return Ok(crate::camera::media_control::Reply {
-                state: "zoomed",
-                ..crate::camera::media_control::Reply::default()
-            });
+            return self
+                .apply_camera_zoom(&home_id, generation, &cloud, &device, value)
+                .await;
         }
         let recording = destination.map(|path| crate::camera::media_control::RecordSettings {
             path,

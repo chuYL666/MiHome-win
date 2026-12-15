@@ -130,6 +130,45 @@ fn host_retention(enabled: bool, content: bool, interacting: bool, idle_until: O
 
 impl Host {
     pub(super) fn has_content(&self) -> bool { !self.cards.is_empty() || !self.hints.is_empty() }
+    /// Physical rounded rectangles the WorkerW child should keep visible.
+    pub(super) fn region_rects(&self) -> Vec<(PixelRect, f64)> {
+        let scale = self.viewport.scale;
+        let mut rects = Vec::with_capacity(self.cards.len() + self.hints.len() + 1);
+        for card in &self.cards {
+            let base = if card.view.monitor.is_none()
+                && card.view.data.is_some()
+                && card.view.geometry.size == crate::preferences::CardSize::Small
+            {
+                18.
+            } else {
+                20.
+            };
+            rects.push((
+                PixelRect {
+                    x: self.bounds.x + card.x * scale,
+                    y: self.bounds.y + card.y * scale,
+                    width: card.width * scale,
+                    height: card.height * scale,
+                },
+                base * scale * card.content_scale,
+            ));
+        }
+        for hint in &self.hints {
+            rects.push((
+                PixelRect {
+                    x: self.bounds.x + hint.x * scale,
+                    y: self.bounds.y + hint.y * scale,
+                    width: hint.width * scale,
+                    height: hint.height * scale,
+                },
+                20. * scale,
+            ));
+        }
+        if let Some(menu) = self.menu {
+            rects.push((menu, 12. * scale));
+        }
+        rects
+    }
 }
 
 fn label(monitor: &str, generation: u64) -> String {
@@ -488,6 +527,10 @@ impl Widgets {
                     self.release_host(&name);
                     return Err(e);
                 }
+            }
+            if let Err(e) = platform::set_host_region(&window, &host.region_rects()) {
+                self.release_host(&name);
+                return Err(e);
             }
             if is_new
                 || force

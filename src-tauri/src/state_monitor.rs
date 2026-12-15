@@ -41,6 +41,19 @@ impl AppState {
             .detail_operation(&target, &lease_id, &operation)?;
         let (stream, session) = self.monitors.detail_route(&target, &lease_id, None)?;
         let confirmed_operation = operation.clone();
+        // Zoom is not a MISS command: write MIoT 6.23 through the state that owns
+        // the device (member/shared homes use a scoped camera context).
+        if let Operation::Zoom { value } = operation {
+            let (owner, cloud, device) = self.monitor_scope(&target).await?;
+            let state = owner.as_ref().unwrap_or(self);
+            let reply = state
+                .apply_camera_zoom(&target.home_id, target.generation, &cloud, &device, value)
+                .await?;
+            self.monitor_device(&target).await?;
+            self.monitors
+                .detail_confirmed(&target, &lease_id, &confirmed_operation)?;
+            return Ok(reply);
+        }
         let reply = stream
             .command(
                 &target.home_id,
@@ -136,9 +149,18 @@ impl AppState {
         operation: crate::monitor::actions::Operation,
         destination: Option<std::path::PathBuf>,
     ) -> Result<crate::camera::media_control::Reply> {
-        let (cloud, device) = self
-            .monitor_device(&target)
-            .await?;
+        let device = if let crate::monitor::actions::Operation::Zoom { value } = &operation {
+            // 九宫格里的变焦与详情页共用 MIoT 属性 6.23（zoom-ratio，10–90 对应 1×–9×）。
+            // 共享/成员家庭的摄像头由临时监控上下文持有，必须在这个上下文上校验并写入，
+            // 否则会拿主窗口当前家庭去校验而报「上下文已过期」。
+            let (owner, cloud, device) = self.monitor_scope(&target).await?;
+            let state = owner.as_ref().unwrap_or(self);
+            return state
+                .apply_camera_zoom(&target.home_id, target.generation, &cloud, &device, *value)
+                .await;
+        } else {
+            self.monitor_device(&target).await?.1
+        };
         if matches!(
             operation,
             crate::monitor::actions::Operation::Talk { enabled: true }
@@ -154,39 +176,6 @@ impl AppState {
             if !crate::camera::media_control::device_features(&device).ptz {
                 return Err(AppError::invalid("此型号不支持云台控制。"));
             }
-        }
-        // 九宫格里的变焦与详情页共用 MIoT 属性 6.23（zoom-ratio，10–90 对应 1×–9×）。
-        if let crate::monitor::actions::Operation::Zoom { value } = operation {
-            if device.shared_read_only {
-                return Err(AppError::invalid("此共享设备仅有读取权限。"));
-            }
-            if !crate::camera::media_control::device_features(&device).zoom {
-                return Err(AppError::invalid("此型号不支持变焦。"));
-            }
-            if !value.is_finite() {
-                return Err(AppError::invalid("无效变焦倍率。"));
-            }
-            let tenths = ((value.clamp(1.0, 9.0)) * 10.0).round() as i64;
-            let schema = self.specs.panel(&device).await?;
-            self.inner
-                .lock()
-                .await
-                .check_control(&target.home_id, target.generation, &schema)?;
-            self.handle(
-                &cloud,
-                cloud
-                    .write_panel_property(&schema, 6, 23, serde_json::json!(tenths))
-                    .await,
-            )
-            .await?;
-            self.inner
-                .lock()
-                .await
-                .check(&target.home_id, target.generation)?;
-            return Ok(crate::camera::media_control::Reply {
-                state: "zoomed",
-                ..crate::camera::media_control::Reply::default()
-            });
         }
         let (stream, session) = self.monitors.route(&target)?;
         let recording = destination.map(|path| crate::camera::media_control::RecordSettings {

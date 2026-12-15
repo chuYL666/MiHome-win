@@ -17,6 +17,10 @@ type HistoryMetric='temperature'|'humidity';
 const METRICS:readonly HistoryMetric[]=['temperature','humidity'];
 const FIELD_LABEL:Record<DashboardMetric,string>={temperature:'温度',humidity:'湿度',power:'功率',tds:'水质',weight:'体重',water:'用水量'};
 const FIELD_UNIT:Record<DashboardMetric,string>={temperature:'°C',humidity:'%',power:'W',tds:'ppm',weight:'kg',water:'L'};
+/** 能报室内温湿度的设备：温湿度计、空调、净化器、加湿器、取暖器等。 */
+export function climateCandidate(device:Device):boolean{
+ return /sensor|weather|hygro|thermo|temphum|temp-humidity|air-conditioner|airconditioner|acpartner|purifier|humidifier|heater/i.test(`${device.model} ${device.specType??''}`);
+}
 const STORAGE_KEY='mijia.desktop.dashboard.v1';
 /** 2 分钟一个采样点：切回首页立刻能看到当前值，趋势也不用等太久。
  *  只留 3 天（2160 个桶）+ 余量，曲线用不到更早的点，存着只占配额。 */
@@ -401,7 +405,67 @@ export function waterCard(water:DashboardWater|undefined,onOpen?:((did:string)=>
  return card;
 }
 
-export function metricCard(metric:DashboardMetric,points:DashboardPoint[],climate?:{device?:string;manual?:boolean}):HTMLElement{
+/** 温湿度来源菜单：挂在 body 上，fixed 定位，卡片重绘或滚动时自动关闭。 */
+interface ClimatePickerOptions{choices:ClimateSource[];current?:string;onPick:(did:string|null)=>void}
+let climateMenu:HTMLElement|undefined,climateMenuButton:HTMLButtonElement|undefined,climateMenuDispose:()=>void=()=>{};
+function closeClimateMenu():void{
+ if(!climateMenu)return;
+ const dispose=climateMenuDispose;climateMenuDispose=()=>{};
+ const button=climateMenuButton,menu=climateMenu;
+ climateMenu=undefined;climateMenuButton=undefined;
+ menu.remove();
+ button?.setAttribute('aria-expanded','false');
+ dispose();
+}
+function openClimateMenu(button:HTMLButtonElement,picker:ClimatePickerOptions):void{
+ if(climateMenu&&climateMenuButton===button){closeClimateMenu();return;}
+ closeClimateMenu();
+ const menu=element('div','dashboard-climate-menu');
+ menu.setAttribute('role','menu');menu.setAttribute('aria-label','温湿度数据来源');
+ const items:{did:string|null;label:string;note?:string}[]=[{did:null,label:'自动（温湿度计）'}];
+ for(const choice of picker.choices)items.push({did:choice.did,label:choice.roomName?`${choice.name} · ${choice.roomName}`:choice.name,note:choice.online===false?'离线':undefined});
+ for(const item of items){
+  const checked=(picker.current??null)===item.did;
+  const node=element('button','dashboard-climate-item');
+  node.type='button';
+  node.setAttribute('role','menuitemradio');
+  node.setAttribute('aria-checked',String(checked));
+  node.classList.toggle('is-current',checked);
+  node.dataset.focusKey=`dashboard-climate-item-${item.did??'auto'}`;
+  const tick=element('span','dashboard-climate-tick');tick.setAttribute('aria-hidden','true');tick.textContent=checked?'✓':'';
+  node.append(tick,element('span','dashboard-climate-label',item.label));
+  if(item.note)node.append(element('span','dashboard-climate-note',item.note));
+  node.addEventListener('click',()=>{const did=item.did;closeClimateMenu();if(!checked)picker.onPick(did);});
+  menu.append(node);
+ }
+ menu.addEventListener('keydown',event=>{
+  if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeClimateMenu();button.focus({preventScroll:true});return;}
+  if(event.key==='ArrowDown'||event.key==='ArrowUp'){
+   event.preventDefault();
+   const items=[...menu.querySelectorAll<HTMLButtonElement>('.dashboard-climate-item')];
+   const index=items.indexOf(document.activeElement as HTMLButtonElement);
+   if(!items.length)return;
+   const next=event.key==='ArrowDown'?(index<0?0:(index+1)%items.length):(index<=0?items.length-1:index-1);
+   items[next]?.focus({preventScroll:true});
+  }
+ });
+ document.body.append(menu);
+ const anchor=button.getBoundingClientRect(),box=menu.getBoundingClientRect(),gap=6;
+ const left=Math.max(8,Math.min(anchor.right-box.width,window.innerWidth-box.width-8));
+ const below=anchor.bottom+gap+box.height<=window.innerHeight-8;
+ const top=below?anchor.bottom+gap:Math.max(8,anchor.top-gap-box.height);
+ menu.style.left=`${Math.round(left)}px`;
+ menu.style.top=`${Math.round(top)}px`;
+ button.setAttribute('aria-expanded','true');
+ climateMenu=menu;climateMenuButton=button;
+ const dispose=dismissOutsideMenu(button,menu,closeClimateMenu);
+ const scrollClose=(event:Event)=>{if(event.target instanceof Node&&menu.contains(event.target))return;closeClimateMenu();};
+ window.addEventListener('scroll',scrollClose,true);
+ window.addEventListener('resize',scrollClose);
+ climateMenuDispose=()=>{dispose();window.removeEventListener('scroll',scrollClose,true);window.removeEventListener('resize',scrollClose);};
+ menu.querySelector<HTMLButtonElement>('.dashboard-climate-item[aria-checked="true"]')?.focus({preventScroll:true});
+}
+export function metricCard(metric:DashboardMetric,points:DashboardPoint[],climate?:{device?:string;manual?:boolean},picker?:{choices?:ClimateSource[];current?:string;onPick?:(did:string|null)=>void}):HTMLElement{
  const latest=latestSample(points,metric);
  let series=chartSamples(points,metric);
  let value=latest?.value;
@@ -420,10 +484,26 @@ export function metricCard(metric:DashboardMetric,points:DashboardPoint[],climat
   badge.title='账号下暂无设备提供这项数据，这里用示例曲线展示趋势';
   head.append(badge);
   card.dataset.demo='true';
+ }else if((metric==='temperature'||metric==='humidity')&&picker?.onPick){
+  // 温湿度来源直接在看板卡片右上角切换，不再去设置页里找。
+  const choices=picker.choices??[];
+  const current=picker.current;
+  const chosen=current?choices.find(choice=>choice.did===current):undefined;
+  const label=chosen?.name??(current?(climate?.device??'已移除的设备'):(climate?.device??'自动'));
+  const source=element('button','dashboard-card-source dashboard-card-source-button',
+   element('span','dashboard-card-source-text',label));
+  source.type='button';
+  source.dataset.focusKey=`dashboard-climate-${metric}`;
+  source.setAttribute('aria-haspopup','menu');
+  source.setAttribute('aria-expanded','false');
+  source.setAttribute('aria-label',`温湿度数据来源：${label}，点击切换`);
+  source.title=current?`读数来源：${label}（手动指定），点击切换`:`读数来源：${label}${climate?.device?'（自动接入的温湿度计）':'（自动）'}，点击切换`;
+  source.addEventListener('click',event=>{event.stopPropagation();openClimateMenu(source,{choices,current,onPick:picker.onPick!});});
+  head.append(source);
  }else if(climate?.device&&(metric==='temperature'||metric==='humidity')){
   // 标出读数来自哪台设备，避免「看板温度跟我桌上的温湿度计对不上」时无从判断。
   const source=element('span','dashboard-card-source',climate.device);
-  source.title=climate.manual?`读数来源：${climate.device}（设置中手动指定）`:`读数来源：${climate.device}（自动接入的温湿度计）`;
+  source.title=climate.manual?`读数来源：${climate.device}（手动指定）`:`读数来源：${climate.device}（自动接入的温湿度计）`;
   head.append(source);
  }
  // 超过 30 分钟没更新就在标题右边标出读数时刻，别把旧值当成当前值。
@@ -557,7 +637,10 @@ function powerField(status:HomeCardStatus|undefined){
 export type DashboardStatusFilter=DeviceStatusFilter;
 export interface DashboardOptions{onRefresh?:()=>void;/** 从统计清单里点设备，直接打开它的卡片页。 */onOpenDevice?:(did:string)=>void;/** 在清单里直接开关设备（看板上的灯光/空调/插座）。 */onToggleDevice?:(did:string,on:boolean)=>void;/** 卡片显示偏好按 账号 + 家庭 存，和分屏档位一致。 */account?:string;homeId?:string;/** 「在线设备」清单里的勾选：同时控制首页设备图标卡片。 */statusFilter?:DashboardStatusFilter;onDeviceStatusFilter?:(show:DashboardStatusFilter)=>void;/** 每台摄像头的看家助手气泡通知开关。 */alertSwitches?:CameraAlertSwitches;onAlertSwitch?:(did:string,on:boolean)=>void;/** 气泡停留时长（7/25 秒），在监控清单头部切换。 */alertDuration?:CameraAlertDuration;onAlertDuration?:(value:CameraAlertDuration)=>void;
  /** 洗衣机/电饭锅等工作完成气泡：每台家电一个开关，默认关闭。 */applianceAlertSwitches?:ApplianceAlertSwitches;onApplianceAlertSwitch?:(did:string,on:boolean)=>void;/** 只能盯本家庭设备的完成气泡：共享设备没有可轮询的上下文，不显示铃铛。 */applianceAlertDids?:ReadonlySet<string>;
- /** 数据看板固定到桌面的状态：四张统计卡各自可固定/取消。 */widgetPins?:{supported:boolean;enabled:boolean;pinned:ReadonlySet<DashboardCard>;toggle:(card:DashboardCard)=>void}}
+ /** 数据看板固定到桌面的状态：四张统计卡各自可固定/取消。 */widgetPins?:{supported:boolean;enabled:boolean;pinned:ReadonlySet<DashboardCard>;toggle:(card:DashboardCard)=>void}
+ /** 温湿度卡片右上角的来源切换：可选设备、当前偏好和切换回调。 */climateSources?:ClimateSource[];climateSelected?:string;onClimateDevice?:(did:string|null)=>void}
+/** 温湿度卡片右上角可选的来源设备。 */
+export interface ClimateSource{did:string;name:string;roomName?:string;online?:boolean}
 
 /** 看板上可开关的四张统计卡片。 */
 export type DashboardCard='temperature'|'humidity'|'energy'|'water';
@@ -923,7 +1006,7 @@ if(typeof window!=='undefined'){
 }
 
 export function dashboardSection(model:DashboardModel,options:DashboardOptions={}):HTMLElement{
- hideChipTip();
+ hideChipTip();closeClimateMenu();
  const section=element('section','dashboard');
  section.setAttribute('aria-label','数据看板');
  const head=element('div','dashboard-head',element('h2','dashboard-title','数据看板'));
@@ -1062,10 +1145,11 @@ export function dashboardSection(model:DashboardModel,options:DashboardOptions={
   return pin;
  };
  const drawCards=()=>{
+  closeClimateMenu();
   grid.replaceChildren();
   for(const card of dashboardCardList){
    if(!visibleCards.has(card.id))continue;
-   const node=card.id==='energy'?energyCard(model.energy,options.onOpenDevice):card.id==='water'?waterCard(model.water,options.onOpenDevice):metricCard(card.id,model.points,model.climate);
+   const node=card.id==='energy'?energyCard(model.energy,options.onOpenDevice):card.id==='water'?waterCard(model.water,options.onOpenDevice):metricCard(card.id,model.points,model.climate,options.onClimateDevice?{choices:options.climateSources??[],current:options.climateSelected,onPick:options.onClimateDevice}:undefined);
    const pin=pinControl(card.id);
    const head=node.querySelector('.dashboard-card-head'),label=head?.querySelector('.dashboard-card-label');
    if(pin&&head&&label){

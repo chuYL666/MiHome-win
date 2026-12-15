@@ -190,21 +190,34 @@ impl AppState {
         }
         Ok(Some(context))
     }
-    pub(super) async fn monitor_device(
+    /// Resolve the device along with the state that actually owns it. Grid cameras from
+    /// member homes (e.g. shared devices) live in a transient camera context, so control
+    /// checks and property writes must run against that context, not the root state.
+    pub(super) async fn monitor_scope(
         &self,
         target: &crate::monitor::actions::Target,
-    ) -> Result<(Arc<Cloud>, Device)> {
+    ) -> Result<(Option<AppState>, Arc<Cloud>, Device)> {
         if let Some(context) = self
             .monitor_camera_context(&target.home_id, target.generation, &target.did)
             .await?
         {
             self.monitors.require_member(target)?;
-            return context
+            let (cloud, device) = context
                 .device(&target.home_id, target.generation, &target.did)
-                .await;
+                .await?;
+            return Ok((Some(context), cloud, device));
         }
-        self.device(&target.home_id, target.generation, &target.did)
-            .await
+        let (cloud, device) = self
+            .device(&target.home_id, target.generation, &target.did)
+            .await?;
+        Ok((None, cloud, device))
+    }
+    pub(super) async fn monitor_device(
+        &self,
+        target: &crate::monitor::actions::Target,
+    ) -> Result<(Arc<Cloud>, Device)> {
+        let (_, cloud, device) = self.monitor_scope(target).await?;
+        Ok((cloud, device))
     }
 }
 

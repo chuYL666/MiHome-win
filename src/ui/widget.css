@@ -2,6 +2,10 @@ html.desktop-widget-document,html.desktop-widget-document body,html.desktop-widg
 .desktop-widget-document body{display:block;user-select:none;}
 .widget-placement{position:absolute;left:0;top:0;contain:layout style;min-width:0;min-height:0}
 .widget-placement.widget-mirror{pointer-events:none}
+/* WorkerW 子窗口不能逐像素合成透明，宿主按卡片轮廓裁剪；卡片用不透明底色，
+   免得半透明背景透出宿主黑底或被壁纸颜色干扰。 */
+html.desktop-widget-document{--home-card:#f5f8fa;--home-card-offline:#eef2f6;}
+html.desktop-widget-document[data-theme="dark"]{--home-card:#232e36;--home-card-offline:#202a31;}
 .desktop-widget-document .device-card{width:100%;height:100%;max-height:none;aspect-ratio:5/4;border-radius:20px;cursor:default;}
 .desktop-widget-document .device-card-open{cursor:pointer;}
 .desktop-widget-document .device-select-indicator{display:none;}

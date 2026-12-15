@@ -38,6 +38,9 @@ mod fallback {
     pub fn apply_host(_: &WebviewWindow, _: &PixelRect) -> Result<()> {
         Err(unavailable())
     }
+    pub fn set_host_region(_: &WebviewWindow, _: &[(PixelRect, f64)]) -> Result<()> {
+        Ok(())
+    }
     pub fn fit_geometry(_: &Geometry) -> Result<Geometry> {
         Err(unavailable())
     }

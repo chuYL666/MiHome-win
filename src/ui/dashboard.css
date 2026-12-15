@@ -238,3 +238,37 @@ button.dashboard-chip:focus-visible { outline:2px solid var(--accent,#7aa7ff); o
 .dashboard-card-pin.is-pinned svg path:first-child { fill:currentColor; }
 .dashboard-card-pin:disabled { opacity:.35; cursor:default; }
 .dashboard-card-pin:focus-visible { outline:2px solid var(--accent,#7aa7ff); outline-offset:1px; }
+
+/* 温湿度卡片右上角的来源选择：点一下直接在该卡片上切换，不再进设置页。 */
+.dashboard-card-label { flex:none; }
+button.dashboard-card-source-button {
+  display:inline-flex; align-items:center; gap:2px; max-width:84px; min-width:0;
+  padding:2px 5px; margin:-2px -4px -2px 0; border:0; border-radius:6px;
+  background:transparent; font:inherit; font-size:11px; line-height:16px;
+  color:var(--text-tertiary,#a8b0b6); cursor:pointer;
+}
+.dashboard-card-source-button .dashboard-card-source-text { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.dashboard-card-source-button::after { content:'▾'; flex:none; font-size:9px; opacity:.85; }
+.dashboard-card-source-button:hover,.dashboard-card-source-button[aria-expanded="true"] { background:var(--surface-hover,#0000000d); color:var(--text-secondary,#8c959c); }
+.dashboard-card-source-button:focus-visible { outline:2px solid var(--accent,#7aa7ff); outline-offset:1px; }
+:root[data-theme="dark"] .dashboard-card-source-button:hover,
+:root[data-theme="dark"] .dashboard-card-source-button[aria-expanded="true"] { background:var(--surface-hover,#2a3034); color:var(--text,#e8eaec); }
+.dashboard-climate-menu {
+  position:fixed; z-index:80; min-width:172px; max-width:240px; max-height:min(320px,60vh);
+  overflow-y:auto; padding:5px; border-radius:10px; background:var(--home-card,#fff);
+  border:1px solid var(--border,#e8e8e8); box-shadow:0 8px 22px #0002;
+}
+.dashboard-climate-item {
+  display:flex; align-items:center; gap:6px; width:100%; padding:6px 8px;
+  border:0; border-radius:6px; background:transparent; cursor:pointer; text-align:left;
+  font-size:12.5px; line-height:18px; color:var(--text,#171717);
+}
+.dashboard-climate-item:hover,.dashboard-climate-item:focus-visible { background:var(--surface-hover,#0000000d); outline:none; }
+.dashboard-climate-item.is-current { color:var(--accent,#1f7ae0); font-weight:600; }
+.dashboard-climate-tick { width:12px; flex:none; text-align:center; color:var(--accent,#7aa7ff); }
+.dashboard-climate-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.dashboard-climate-note { flex:none; margin-left:auto; font-size:10px; color:var(--text-tertiary,#a8b0b6); }
+:root[data-theme="dark"] .dashboard-climate-menu { background:var(--surface-card,#202427); border-color:var(--border,#363c40); }
+:root[data-theme="dark"] .dashboard-climate-item { color:var(--text,#e8eaec); }
+:root[data-theme="dark"] .dashboard-climate-item:hover,
+:root[data-theme="dark"] .dashboard-climate-item:focus-visible { background:var(--surface-hover,#2a3034); }
