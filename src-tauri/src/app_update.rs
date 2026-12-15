@@ -20,8 +20,9 @@ const MAX_PACKAGE: u64 = 256 * 1024 * 1024;
 /// keeps serving. A source that stops sending data for this long is abandoned
 /// in favour of the other mirror instead of leaving the user on a frozen bar.
 const STALL: Duration = Duration::from_secs(10);
-/// 下载站拉取失败后，等待这么久再回退到 GitHub 发布直链。
-const SITE_FALLBACK_DELAY: Duration = Duration::from_secs(15);
+/// 检查更新先走下载站镜像，最多等这么久；到点后（无论镜像失败还是仍在超时）
+/// 再回退 GitHub 发布接口。
+const SITE_FALLBACK_DELAY: Duration = Duration::from_secs(10);
 /// The household download site mirrors every release asset under `gh/`, which is
 /// usually much faster than the GitHub asset CDN in mainland China. The share
 /// code is the site's public gate; it is part of the URL, not a credential.
@@ -305,12 +306,14 @@ impl Updates {
         Ok(Some(Discovery::Signed(update)))
     }
     async fn discover(&self, app: &tauri::AppHandle) -> Result<Option<Discovery>> {
-        if let Ok(found) = self.site_discover(app).await {
+        // 下载站镜像优先，最多占用 SITE_FALLBACK_DELAY（10 秒）：镜像卡住时到点
+        // 立刻放行，镜像提前报错也等满这段时间再查 GitHub，避免网络抖动时两个源
+        // 前后脚都失败。
+        let deadline = tokio::time::Instant::now() + SITE_FALLBACK_DELAY;
+        if let Ok(Ok(found)) = tokio::time::timeout_at(deadline, self.site_discover(app)).await {
             return Ok(found);
         }
-        // 下载站拉取失败后先等一会儿再回退 GitHub：国内网络偶发抖动时，
-        // 立刻切源往往同样失败，稍等能让连接恢复，也避免用户看到一闪而过的错误。
-        tokio::time::sleep(SITE_FALLBACK_DELAY).await;
+        tokio::time::sleep_until(deadline).await;
         let release: Release = json_get(
             &self.client,
             &format!("https://api.github.com/repos/{REPOSITORY}/releases/latest"),
