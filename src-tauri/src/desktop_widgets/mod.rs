@@ -1,5 +1,6 @@
 //! Desktop presentation owns no credentials or independent device transports.
 pub mod grid;
+mod diag;
 mod hosts;
 mod input_regions;
 mod motion;
@@ -1942,11 +1943,17 @@ pub async fn desktop_widget_viewport(
     }
     if (css_width - viewport.width).abs() <= 1.25 {
         let host = w.hosts.lock().unwrap().get_mut(window.label()).and_then(|host| {
-            if !revision.is_some_and(|revision| (host.paint_revision..=host.revision).contains(&revision)) { return None; }
+            // A page reporting an older revision is still the page that will
+            // paint this host; refusing it left the card permanently hidden.
+            if revision.is_some_and(|revision| revision > host.revision) { return None; }
             host.ready = true;
             Some(host.clone())
         });
         if let Some(host) = host.filter(|h| h.ready && h.has_content()) {
+            diag::write(format!(
+                "viewport_ready {} css={css_width} revision={revision:?}",
+                window.label()
+            ));
             platform::set_host_region(&window, &host.region_rects())?;
             platform::show(&window)?;
             w.register_host_targets(&window, &host);

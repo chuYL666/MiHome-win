@@ -617,4 +617,6 @@ const ungesture=await listen<{widgetId:string;phase:string;kind?:'move';sequence
 const unresources=await listenResourceState(hostLabel,acceptResources);
 void invoke<ResourceState>('desktop_resource_snapshot').then(acceptResources).catch(()=>{});
 for(let attempt=0;attempt<40&&!disposed;attempt++){try{accept(await desktopWidgets.snapshot());syncViewport();break;}catch{await new Promise(resolve=>setTimeout(resolve,200));}}
+// 后端只在收到视口后才显示宿主窗口；快照失败时也必须上报，否则卡片永远不会出现。
+syncViewport();setTimeout(()=>{if(!disposed)syncViewport();},1200);
 window.addEventListener('pagehide',()=>{disposed=true;motion.removeEventListener('change',motionChanged);cancelAnimationFrame(frame);clearTimeout(viewportTimer);window.removeEventListener('resize',syncViewport);unlisten();unmenu();unsubmit();unreadback();ungesture();unresources();for(const card of cards.values())card.dispose();cards.clear();},{once:true});

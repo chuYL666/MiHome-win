@@ -1,4 +1,5 @@
 //! One fixed WorkerW child per display with cards or a drag preview. No device I/O here.
+use super::diag;
 use super::*;
 use crate::widget_layout::PixelRect;
 use std::collections::{BTreeMap, HashSet};
@@ -509,9 +510,19 @@ impl Widgets {
                     .forget(&name);
                 let window = match self.create_host_window(name.clone(), viewport.clone()).await {
                     Ok(window) => window,
-                    Err(error) => { self.release_host(&name); return Err(error); }
+                    Err(error) => {
+                        diag::write(format!("create_failed {name} {error:?}"));
+                        self.release_host(&name);
+                        return Err(error)
+                    }
                 };
-                if let Err(e) = platform::attach(&window) { self.release_host(&name); return Err(e); }
+                diag::write(format!("created {name} viewport={}x{}", viewport.width, viewport.height));
+                if let Err(e) = platform::attach(&window) {
+                    diag::write(format!("attach_failed {name} {e:?}"));
+                    self.release_host(&name);
+                    return Err(e);
+                }
+                diag::write(format!("attached {name} {:?}", platform::diagnostics(&window)))
                 self.zooms.lock().unwrap().insert(name.clone(), 1.);
                 window
             };
@@ -524,9 +535,21 @@ impl Widgets {
                         Ok(())
                     }
                 }) {
+                    diag::write(format!("position_failed {name} {e:?}"));
                     self.release_host(&name);
                     return Err(e);
                 }
+                diag::write(format!(
+                    "positioned {name} ready={} content={} bounds={},{},{}x{}",
+                    host.ready, has_content, bounds.x, bounds.y, bounds.width, bounds.height
+                ));
+            }
+            // Readiness comes from the page acknowledging the frame it painted.
+            // A page that never answers (renderer suspended, script error, host
+            // created while Explorer was restarting) would stay invisible
+            // forever, so fall back to showing the host anyway.
+            if !host.ready && has_content {
+                self.schedule_show_retry(name.clone(), revision);
             }
             if let Err(e) = platform::set_host_region(&window, &host.region_rects()) {
                 self.release_host(&name);
@@ -602,6 +625,34 @@ impl Widgets {
             if w.gestures.lock().unwrap().is_empty() && w.previews.lock().unwrap().active() {
                 w.schedule_animation();
             }
+        });
+    }
+    /// Show the host even when the page never acknowledged its frame.
+    ///
+    /// Retrying from here keeps the timeout out of the paint path: a slow but
+    /// healthy renderer still reports readiness first and this task becomes a
+    /// no-op.
+    pub(super) fn schedule_show_retry(&self, name: String, revision: u64) {
+        let app = self.app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(900)).await;
+            let widgets = app.state::<Arc<Widgets>>();
+            let host = {
+                let mut hosts = widgets.hosts.lock().unwrap();
+                let Some(host) = hosts.get_mut(&name) else { return };
+                if host.ready || !host.has_content() || host.revision != revision {
+                    return;
+                }
+                host.ready = true;
+                host.clone()
+            };
+            let Some(window) = app.get_webview_window(&name) else { return };
+            diag::write(format!("show_retry {name} revision={revision}"));
+            let _ = platform::set_host_region(&window, &host.region_rects());
+            let _ = platform::apply_host(&window, &host.bounds);
+            let shown = platform::show(&window);
+            diag::write(format!("show_retry_result {name} {shown:?}"));
+            widgets.register_host_targets(&window, &host);
         });
     }
     #[cfg(windows)]
