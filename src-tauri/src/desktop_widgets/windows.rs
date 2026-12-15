@@ -29,14 +29,36 @@ use windows::{
 /// position and `ready = true` while the wallpaper still paints over it — the
 /// card exists but nothing is ever visible.
 const BOTTOM_MODE: bool = true;
-fn below_everything(window: &WebviewWindow) -> Result<()> {
-    window.set_always_on_bottom(true).map_err(|e| {
-        AppError::new(
-            "desktopWidgetHost",
-            format!("桌面组件置底失败：{e}"),
-            true,
-        )
-    })
+/// Keeps the host window directly above the desktop window (Progman). A plain
+/// "always on bottom" call moves it BELOW Progman, where the desktop paints
+/// over it; the card then exists in the z-order but is never visible. Inserting
+/// it right above Progman keeps it on the desktop while every normal window
+/// still covers it.
+fn above_desktop(window: &WebviewWindow) -> Result<()> {
+    unsafe {
+        let hwnd = window.hwnd().map_err(error)?;
+        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let desired = (style | WS_EX_NOACTIVATE.0 as isize | WS_EX_TOOLWINDOW.0 as isize)
+            & !(WS_EX_APPWINDOW.0 as isize);
+        if style != desired {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired);
+        }
+        let progman = FindWindowW(w!("Progman"), None).map_err(error)?;
+        let above = GetWindow(progman, GW_HWNDPREV).unwrap_or_default();
+        let after = if above.0.is_null() { HWND_TOP } else { above };
+        SetWindowPos(hwnd, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+            .map_err(error)?;
+    }
+    Ok(())
+}
+fn over_desktop(hwnd: HWND) -> bool {
+    unsafe {
+        let Ok(progman) = FindWindowW(w!("Progman"), None) else {
+            return false;
+        };
+        let above = GetWindow(progman, GW_HWNDPREV).unwrap_or_default();
+        above == hwnd
+    }
 }
 fn error(_: impl std::fmt::Display) -> AppError {
     AppError::new("desktopWidgetHost", "桌面组件宿主暂不可用。", true)
@@ -155,11 +177,12 @@ pub fn diagnostics(window: &WebviewWindow) -> serde_json::Value {
     let input=STATE.get().map(|s|{let last=s.last_callback_ms.load(Ordering::Acquire);let rejected:serde_json::Map<String,serde_json::Value>=REJECT_REASONS.iter().enumerate().map(|(i,name)|(name.to_string(),s.rejected[i].load(Ordering::Relaxed).into())).collect();let icons=s.icons.lock().unwrap();let targets=s.targets.lock().unwrap();serde_json::json!({"iconProtectionValid":icons.valid&&icons.at.elapsed()<Duration::from_millis(1200),"protectedAreas":icons.areas.len(),"targets":targets.len(),"cachedInputRegions":s.regions.lock().unwrap().len(),"hookInstalled":s.hook_installed.load(Ordering::Acquire),"registeredInputRegions":targets.values().filter(|t|!t.regions.is_empty()).count(),"lastCallbackAgoMs":if last==0{None}else{Some((s.started.elapsed().as_millis() as u64).saturating_sub(last-1))},"rejected":rejected,"gestures":*s.trace.lock().unwrap()})});
     let child =
         host.is_some_and(|h| unsafe { GetWindowLongPtrW(h, GWL_STYLE) & WS_CHILD.0 as isize != 0 });
-    serde_json::json!({"parentClass":parent,"child":child,"alwaysOnTop":topmost,"bounds":rect(window).ok().map(|r|serde_json::json!({"x":r.left,"y":r.top,"width":r.right-r.left,"height":r.bottom-r.top})),"input":input})
+    let over = host.is_some_and(over_desktop);
+    serde_json::json!({"parentClass":parent,"child":child,"overDesktop":over,"alwaysOnTop":topmost,"bounds":rect(window).ok().map(|r|serde_json::json!({"x":r.left,"y":r.top,"width":r.right-r.left,"height":r.bottom-r.top})),"input":input})
 }
 pub fn attach(window: &WebviewWindow) -> Result<()> {
     if BOTTOM_MODE {
-        return below_everything(window);
+        return above_desktop(window);
     }
     if let Ok(hwnd) = window.hwnd() {
         // A new host may reuse a destroyed window's handle; never trust a cached shape.
@@ -235,9 +258,12 @@ fn child_style(window: &WebviewWindow) -> Result<()> {
 }
 pub fn show(window: &WebviewWindow) -> Result<()> {
     if BOTTOM_MODE {
-        let _ = below_everything(window);
+        let hwnd = window.hwnd().map_err(error)?;
         unsafe {
-            let hwnd = window.hwnd().map_err(error)?;
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
+        above_desktop(window)?;
+        unsafe {
             SetWindowPos(
                 hwnd,
                 None,
