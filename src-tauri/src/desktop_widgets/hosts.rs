@@ -522,7 +522,7 @@ impl Widgets {
                     self.release_host(&name);
                     return Err(e);
                 }
-                diag::write(format!("attached {name} {:?}", platform::diagnostics(&window)))
+                diag::write(format!("attached {name} {:?}", platform::diagnostics(&window)));
                 self.zooms.lock().unwrap().insert(name.clone(), 1.);
                 window
             };
