@@ -201,7 +201,7 @@ class DataCard {
  private x=0;private y=0;private z?:number;private contentScale?:number;private width=0;private height=0;private size:ReturnType<typeof cardSize>='medium';
  private dead=false;private regionFrame=0;private regionKey='';private regionBusy=false;private regionDirty=false;private regionEpoch=0;private regionAttempts=0;private regionRetry?:ReturnType<typeof setTimeout>;
  private drag:WidgetDrag;private kindValue?:'move';private sequence=-1;private preview=false;
- constructor(readonly id:string){this.root.dataset.widgetId=id;this.drag=new WidgetDrag(id);this.root.append(this.surface);}
+ constructor(readonly id:string){this.root.dataset.widgetId=id;this.drag=new WidgetDrag(id);this.root.append(this.surface);root.append(this.root);}
  get gesturing(){return this.kindValue!==undefined||this.preview;}
  get geometry(){return this.view?.geometry;}
  get dataKind():DataWidgetKind|undefined{return this.view?.data?.kind;}
@@ -215,7 +215,7 @@ class DataCard {
  reduceMotion(){}
  submission(_event:UiSubmission):void{}
  readbackFailure(_event:UiReadbackFailure):void{}
- setShown(shown:boolean){if(shown===this.shown)return;this.shown=shown;setVisualWorkPaused(this.root,!shown);if(shown)this.scheduleRegions();}
+ setShown(shown:boolean){if(shown===this.shown)return;this.shown=shown;setVisualWorkPaused(this.root,!shown);if(shown){this.render();this.scheduleRegions();}}
  showRefreshing(){this.card?.classList.add('is-refreshing');setTimeout(()=>this.card?.classList.remove('is-refreshing'),1800);}
  invalidateRegions(){++this.regionEpoch;this.regionKey='';this.regionAttempts=0;clearTimeout(this.regionRetry);this.regionRetry=undefined;this.scheduleRegions();}
  update(next:HostCard):void{
@@ -280,7 +280,7 @@ class MonitorCard {
  private drag:WidgetDrag;private kindValue?:'move';private sequence=-1;private preview=false;
  private tile?:Tile;private connection?:MonitorConnection;private observer?:MutationObserver;
  private catalog:MonitorCatalogDevice[]=[];private generation?:number;private quality?:string;private openKey='';private pendingOpen=false;
- constructor(readonly id:string){this.root.dataset.widgetId=id;this.drag=new WidgetDrag(id);this.root.append(this.surface);}
+ constructor(readonly id:string){this.root.dataset.widgetId=id;this.drag=new WidgetDrag(id);this.root.append(this.surface);root.append(this.root);}
  get gesturing(){return this.kindValue!==undefined||this.preview;}
  get geometry(){return this.view?.geometry;}
  get currentDid():string|undefined{return this.view?.device?.did;}
