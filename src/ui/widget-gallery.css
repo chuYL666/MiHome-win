@@ -1,0 +1,49 @@
+/* 桌面小组件面板：和监控墙的摄像头选择器同一套观感，深色弹层 + 行式列表。 */
+.widget-gallery{
+ position:fixed;inset:0;margin:auto;width:min(520px,calc(100vw - 40px));
+ max-height:min(660px,calc(100vh - 60px));padding:0;border:1px solid #4a4a4a;border-radius:16px;
+ background:#171717f5;color:#f2f4f7;display:flex;flex-direction:column;overflow:hidden;
+ box-shadow:0 24px 60px #00000073;
+}
+.widget-gallery:not([open]){display:none}
+.widget-gallery::backdrop{background:#000000a8}
+.widget-gallery-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 18px 10px}
+.widget-gallery-title{font-size:16px;font-weight:600;letter-spacing:.01em}
+.widget-gallery-close{
+ flex:none;display:grid;place-items:center;width:28px;height:28px;padding:0;border:1px solid #ffffff26;border-radius:9px;
+ background:#000000a6;color:#e8eaf0;font-size:13px;line-height:1;cursor:pointer;
+}
+.widget-gallery-close:hover{background:#000000d1;border-color:#ffffff45}
+.widget-gallery-body{flex:1;min-height:0;overflow:auto;padding:0 12px 8px;display:flex;flex-direction:column;gap:6px}
+.widget-gallery-section{padding:8px 6px 10px;border-top:1px solid #ffffff14}
+.widget-gallery-section:first-child{border-top:0}
+.widget-gallery-heading{margin:0 0 4px;font-size:13px;font-weight:600;color:#f2f4f7}
+.widget-gallery-note{margin:0 0 8px;color:#9aa0a8;font-size:12px;line-height:1.5}
+.widget-gallery-row{display:flex;align-items:center;gap:10px;padding:7px 8px;border-radius:9px}
+.widget-gallery-row:hover{background:#ffffff10}
+.widget-gallery-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.widget-gallery-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.widget-gallery-detail{color:#9aa0a8;font-size:11.5px}
+.widget-gallery-add,.widget-gallery-remove,.widget-gallery-done{
+ flex:none;min-height:30px;padding:0 12px;border:1px solid #ffffff26;border-radius:9px;
+ background:#000000a6;color:#e8eaf0;font-size:12.5px;cursor:pointer;
+}
+.widget-gallery-add:hover,.widget-gallery-done:hover{background:#ffffff1f;border-color:#ffffff45}
+.widget-gallery-remove{color:#ffb3b3;border-color:#ff7b7b3d}
+.widget-gallery-remove:hover{background:#8f2c2c3d;border-color:#ff7b7b66}
+.widget-gallery-add:disabled,.widget-gallery-remove:disabled,.widget-gallery-done:disabled{opacity:.4;cursor:default}
+.widget-gallery-select{
+ width:100%;margin:2px 0 8px;padding:8px 10px;border:1px solid #ffffff26;border-radius:9px;
+ background:#0f0f0fee;color:#e8eaf0;font-size:13px;appearance:none;cursor:pointer;
+}
+.widget-gallery-select:disabled{opacity:.45;cursor:default}
+.widget-gallery-empty{margin:8px 6px 14px;color:#c9cfd6;font-size:13px;line-height:1.6}
+.widget-gallery-notice{margin:4px 6px 10px;padding:8px 10px;border-radius:9px;background:#8f2c2c33;color:#ffc4c4;font-size:12px;line-height:1.5}
+.widget-gallery-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 16px 14px;border-top:1px solid #ffffff14}
+.widget-gallery-hint{min-width:0;color:#9aa0a8;font-size:11.5px;line-height:1.45}
+.widget-gallery-done{background:#50c0df;border-color:#50c0df;color:#101418;font-weight:600}
+.widget-gallery-done:hover{background:#6fd0e8;border-color:#6fd0e8}
+@media(max-width:560px){
+ .widget-gallery{width:calc(100vw - 24px)}
+ .widget-gallery-hint{display:none}
+}
