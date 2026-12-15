@@ -209,8 +209,16 @@ impl Resources {
             let hovered = desktop_hover
                 .as_ref()
                 .is_some_and(|(owner, _)| owner == &label);
+            // Desktop widgets are bottom-placed windows, so any normal window
+            // covering them makes the occlusion probe report "hidden" and the
+            // page then paints nothing at all. Trust the window's own state.
             #[cfg(windows)]
-            let visible = (label != "main" && busy) || hovered || scene.visible(&window, &regions);
+            let visible = (label != "main" && busy)
+                || hovered
+                || (label != "main"
+                    && window.is_visible().unwrap_or(true)
+                    && !window.is_minimized().unwrap_or(false))
+                || scene.visible(&window, &regions);
             #[cfg(not(windows))]
             let visible =
                 window.is_visible().unwrap_or(true) && !window.is_minimized().unwrap_or(false);
@@ -238,6 +246,7 @@ impl Resources {
                                     || desktop_hover
                                         .as_ref()
                                         .is_some_and(|(owner, id)| owner == &label && id == _id)
+                                    || visible
                                     || scene.visible(&window, &[*r])
                             }
                             #[cfg(not(windows))]

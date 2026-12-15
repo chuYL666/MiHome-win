@@ -23,6 +23,21 @@ use windows::{
     },
 };
 
+/// Desktop widgets live in an ordinary top-level window kept below every other
+/// window instead of a WorkerW child. On this Windows 11 build the wallpaper is
+/// composited separately, so a WorkerW child can report `attached`, get a real
+/// position and `ready = true` while the wallpaper still paints over it — the
+/// card exists but nothing is ever visible.
+const BOTTOM_MODE: bool = true;
+fn below_everything(window: &WebviewWindow) -> Result<()> {
+    window.set_always_on_bottom(true).map_err(|e| {
+        AppError::new(
+            "desktopWidgetHost",
+            format!("桌面组件置底失败：{e}"),
+            true,
+        )
+    })
+}
 fn error(_: impl std::fmt::Display) -> AppError {
     AppError::new("desktopWidgetHost", "桌面组件宿主暂不可用。", true)
 }
@@ -143,6 +158,9 @@ pub fn diagnostics(window: &WebviewWindow) -> serde_json::Value {
     serde_json::json!({"parentClass":parent,"child":child,"alwaysOnTop":topmost,"bounds":rect(window).ok().map(|r|serde_json::json!({"x":r.left,"y":r.top,"width":r.right-r.left,"height":r.bottom-r.top})),"input":input})
 }
 pub fn attach(window: &WebviewWindow) -> Result<()> {
+    if BOTTOM_MODE {
+        return below_everything(window);
+    }
     if let Ok(hwnd) = window.hwnd() {
         // A new host may reuse a destroyed window's handle; never trust a cached shape.
         region_cache().lock().unwrap().remove(&(hwnd.0 as isize));
@@ -177,6 +195,9 @@ pub fn attach(window: &WebviewWindow) -> Result<()> {
     child_style(window)
 }
 fn child_style(window: &WebviewWindow) -> Result<()> {
+    if BOTTOM_MODE {
+        return Ok(());
+    }
     unsafe {
         let hwnd = window.hwnd().map_err(error)?;
         // SetParent does not convert WS_POPUP into WS_CHILD. GetParent would
@@ -213,6 +234,23 @@ fn child_style(window: &WebviewWindow) -> Result<()> {
     Ok(())
 }
 pub fn show(window: &WebviewWindow) -> Result<()> {
+    if BOTTOM_MODE {
+        let _ = below_everything(window);
+        unsafe {
+            let hwnd = window.hwnd().map_err(error)?;
+            SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW,
+            )
+            .map_err(error)?;
+        }
+        return Ok(());
+    }
     child_style(window)?;
     unsafe {
         let _ = ShowWindow(window.hwnd().map_err(error)?, SW_SHOWNOACTIVATE);
@@ -227,6 +265,22 @@ pub fn hide(window: &WebviewWindow) {
     }
 }
 fn set_rect(window: &WebviewWindow, x: i32, y: i32, width: i32, height: i32) -> Result<()> {
+    if BOTTOM_MODE {
+        unsafe {
+            let hwnd = window.hwnd().map_err(error)?;
+            SetWindowPos(
+                hwnd,
+                None,
+                x,
+                y,
+                width,
+                height,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            )
+            .map_err(error)?;
+        }
+        return Ok(());
+    }
     child_style(window)?;
     unsafe {
         let hwnd = window.hwnd().map_err(error)?;

@@ -2584,6 +2584,7 @@
         "sampleRate": 16000
       },
       "ptz": true,
+      "zoom": true,
       "care": false,
       "qualities": [
         {
