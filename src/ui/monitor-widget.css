@@ -1,6 +1,6 @@
 /* 监控画面桌面卡片：圆角黑底容器里放一张九宫格瓦片，标题条和菜单常显。 */
 .widget-monitor-card{position:relative;width:100%;height:100%;overflow:hidden;border-radius:20px;background:#000;color:#fff;container-type:size;container-name:monitorcard;}
-.widget-monitor-card .monitor-tile{position:absolute;inset:0;border-radius:0;}
+.widget-monitor-card .monitor-tile{position:absolute;inset:0;border:0;border-radius:0;}
 .widget-monitor-card .monitor-tile:focus-visible{outline:none;}
 
 /* 标题条：摄像头名称（点了换摄像头）和更多选项，始终可见，也是桌面卡片仅有的可点区域之一。 */
