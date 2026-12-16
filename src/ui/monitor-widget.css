@@ -25,7 +25,7 @@
 /* 设备还没就绪（加载中/不可用）时的占位。 */
 .widget-monitor-placeholder{position:absolute;inset:0;z-index:5;border-radius:0;background:#0d0d0d;color:#98a2ab;padding:46px 18px 18px;text-align:center;}
 
-.widget-menu.widget-monitor-menu{width:224px;max-width:100%;}
+.widget-menu.widget-monitor-menu-popup{width:224px;max-width:100%;}
 .widget-menu .widget-monitor-menu-item{justify-content:flex-start;gap:6px;text-align:left;max-width:100%;}
 .widget-menu .widget-monitor-menu-item>span:not(.widget-data-menu-tick):not(.widget-monitor-offline){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .widget-monitor-menu-item.is-current .widget-monitor-menu-item-label,.widget-monitor-menu-item.is-current{color:var(--accent,#1f7ae0);font-weight:600;}

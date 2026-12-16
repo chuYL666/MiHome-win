@@ -1049,7 +1049,7 @@ unsafe extern "system" fn changed(
     if event == EVENT_SYSTEM_DESKTOPSWITCH {
         cancel_sequence();
         CAPTURE.with(|c| {
-            if let Some((target, _, sequence)) = c.borrow_mut().take() {
+            if let Some((target, _, sequence, _)) = c.borrow_mut().take() {
                 if let Some(sequence) = sequence {
                     sequence.pointer.cancel();
                 }
@@ -1075,7 +1075,7 @@ unsafe extern "system" fn changed(
     }
 }
 thread_local! {static HOVER:std::cell::RefCell<Option<Target>>=const{std::cell::RefCell::new(None)};}
-thread_local! {static CAPTURE:std::cell::RefCell<Option<(Target,u32,Option<Arc<NativeSequence>>)>>=const{std::cell::RefCell::new(None)};}
+thread_local! {static CAPTURE:std::cell::RefCell<Option<(Target,u32,Option<Arc<NativeSequence>>,bool)>>=const{std::cell::RefCell::new(None)};}
 struct HoverUpdate(Option<Target>);
 impl Drop for HoverUpdate {
     fn drop(&mut self) {
@@ -1118,6 +1118,70 @@ impl Drop for HoverUpdate {
         }
     }
 }
+/// 在卡片主体（不在控件区、也不是弹出菜单）上按下且卡片已上报输入区域时，
+/// 创建原生拖动序列并通知后台开始移动卡片。
+unsafe fn request_native(state: &State, target: &Target, pt: POINT) -> Option<Arc<NativeSequence>> {
+    if target.widget_id == "menu" {
+        return None;
+    }
+    let width = (target.rect.right - target.rect.left) as f64;
+    let height = (target.rect.bottom - target.rect.top) as f64;
+    if width <= 0. || height <= 0. {
+        return None;
+    }
+    let x = (pt.x - target.rect.left) as f64 / width;
+    let y = (pt.y - target.rect.top) as f64 / height;
+    let excluded = target.regions.iter().any(|(kind, r)| {
+        kind == "control" && x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height
+    });
+    if excluded {
+        return None;
+    }
+    if target.regions.is_empty() {
+        reject(state, 6);
+        return None;
+    }
+    let token = state.sequence_id.fetch_add(1, Ordering::Relaxed) + 1;
+    let Ok(mut sequence) = state.sequence.try_lock() else {
+        reject(state, 4);
+        return None;
+    };
+    if let Some(previous) = sequence.as_ref() {
+        if previous.pointer.status(previous.elapsed()).0 {
+            previous.pointer.cancel();
+        }
+    }
+    let current = Arc::new(NativeSequence {
+        base_width: target.base_width,
+        scale: target.radius / 20.,
+        token,
+        rect: PixelRect {
+            x: target.rect.left as f64,
+            y: target.rect.top as f64,
+            width: (target.rect.right - target.rect.left) as f64,
+            height: (target.rect.bottom - target.rect.top) as f64,
+        },
+        owner: target.owner.clone(),
+        id: target.widget_id.clone(),
+        start: pt,
+        at: Instant::now(),
+        pointer: crate::widget_pointer::PointerSequence::new(
+            (pt.x, pt.y),
+            target.radius / 20.,
+        ),
+    });
+    *sequence = Some(current.clone());
+    drop(sequence);
+    trace(state, "candidate", token);
+    let _ = state.activity.try_send(());
+    let _ = state.gestures.send((
+        target.owner.clone(),
+        target.widget_id.clone(),
+        PointerSession(current.clone()),
+        "move".into(),
+    ));
+    Some(current)
+}
 unsafe fn post(target: &Target, msg: u32, p: POINT, buttons: usize) -> bool {
     let mut local = p;
     let _ = ScreenToClient(handle(target.input), &mut local);
@@ -1145,16 +1209,17 @@ unsafe extern "system" fn mouse(code: i32, msg: WPARAM, data: LPARAM) -> LRESULT
     let message = msg.0 as u32;
     if matches!(message, WM_LBUTTONDOWN | WM_RBUTTONDOWN) && state.has_menu.load(Ordering::Acquire)
     {
-        let on_desktop = matches!(
-            class(GetAncestor(WindowFromPoint(event.pt), GA_ROOT)).as_str(),
-            "Progman" | "WorkerW"
-        );
-        let inside = state.targets.try_lock().ok().is_some_and(|targets| {
-            targets
+        // 宿主窗口现在位于桌面之上并直接接收原生点击：点到宿主窗口里（菜单项、卡片按钮等）
+        // 由页面自己处理，只有点到桌面其它区域或别的应用窗口时钩子才通知页面收起菜单。
+        let root = GetAncestor(WindowFromPoint(event.pt), GA_ROOT);
+        let (inside, own) = state.targets.try_lock().ok().map_or((false, false), |targets| {
+            let inside = targets
                 .values()
-                .any(|t| t.z == usize::MAX && contains(&t.rect, event.pt))
+                .any(|t| t.z == usize::MAX && contains(&t.rect, event.pt));
+            let own = targets.values().any(|t| t.host == root.0 as isize);
+            (inside, own)
         });
-        if (!on_desktop || !inside) && state.has_menu.swap(false, Ordering::AcqRel) {
+        if !inside && !own && state.has_menu.swap(false, Ordering::AcqRel) {
             let _ = state.dismiss.send(());
         }
     }
@@ -1169,9 +1234,34 @@ unsafe extern "system" fn mouse(code: i32, msg: WPARAM, data: LPARAM) -> LRESULT
     };
     // Continue the sequence even outside the card, so drag release is not lost.
     let captured = CAPTURE.with(|c| c.borrow().clone());
-    if let Some((target, button, captured_sequence)) = captured {
+    if let Some((target, button, captured_sequence, passthrough)) = captured {
         if matches!(message, WM_LBUTTONDOWN | WM_RBUTTONDOWN) {
             return LRESULT(1);
+        }
+        if passthrough {
+            // 宿主窗口直接接收原生鼠标事件：这里只采样指针位置驱动拖动，
+            // 不重复投递消息；鼠标移动与松开照常交给窗口，页面负责抑制拖动后的误触。
+            if message == WM_MOUSEMOVE || message == WM_LBUTTONUP || message == WM_RBUTTONUP {
+                let released = message == WM_LBUTTONUP && button == WM_LBUTTONDOWN
+                    || message == WM_RBUTTONUP && button == WM_RBUTTONDOWN;
+                if message != WM_MOUSEMOVE && !released {
+                    return LRESULT(1);
+                }
+                if let Some(s) = captured_sequence.as_ref() {
+                    s.pointer.sample((event.pt.x, event.pt.y), s.elapsed());
+                    if released {
+                        s.pointer.release((event.pt.x, event.pt.y));
+                        trace(state, "released", s.token);
+                    }
+                }
+                if message == WM_MOUSEMOVE {
+                    let _ = state.activity.try_send(());
+                    return CallNextHookEx(None, code, msg, data);
+                }
+                CAPTURE.with(|c| *c.borrow_mut() = None);
+                return CallNextHookEx(None, code, msg, data);
+            }
+            return CallNextHookEx(None, code, msg, data);
         }
         if message == WM_MOUSEMOVE || message == WM_LBUTTONUP || message == WM_RBUTTONUP {
             let released = message == WM_LBUTTONUP && button == WM_LBUTTONDOWN
@@ -1266,6 +1356,25 @@ unsafe extern "system" fn mouse(code: i32, msg: WPARAM, data: LPARAM) -> LRESULT
     let hit = WindowFromPoint(event.pt);
     let root = GetAncestor(hit, GA_ROOT);
     if !matches!(class(root).as_str(), "Progman" | "WorkerW") {
+        // 宿主窗口位于桌面之上，点在自己的卡片上时窗口会直接收到原生点击：
+        // 菜单项、按钮等交给窗口处理，这里只补上原生拖动的起点接管。
+        if message == WM_LBUTTONDOWN {
+            let mut target = None;
+            if let Ok(targets) = state.targets.try_lock() {
+                if targets.values().any(|t| t.host == root.0 as isize) {
+                    target = targets
+                        .values()
+                        .filter(|t| target_hit(t, event.pt))
+                        .max_by_key(|t| t.z)
+                        .cloned();
+                }
+            }
+            if let Some(target) = target {
+                if let Some(current) = request_native(state, &target, event.pt) {
+                    CAPTURE.with(|c| *c.borrow_mut() = Some((target, message, Some(current), true)));
+                }
+            }
+        }
         reject(state, 0);
         return CallNextHookEx(None, code, msg, data);
     }
@@ -1301,66 +1410,12 @@ unsafe extern "system" fn mouse(code: i32, msg: WPARAM, data: LPARAM) -> LRESULT
         reject(state, 5);
     }
     if let Some(target) = target {
-        let mut native_request = None;
-        let mut captured_sequence = None;
-        if message == WM_LBUTTONDOWN && target.widget_id != "menu" {
-            let x = (event.pt.x - target.rect.left) as f64
-                / (target.rect.right - target.rect.left) as f64;
-            let y = (event.pt.y - target.rect.top) as f64
-                / (target.rect.bottom - target.rect.top) as f64;
-            let excluded = target.regions.iter().any(|(kind, r)| {
-                kind == "control" && x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height
-            });
-            if !excluded && target.regions.is_empty() {
-                reject(state, 6);
-            }
-            if !excluded && !target.regions.is_empty() {
-                let token = state.sequence_id.fetch_add(1, Ordering::Relaxed) + 1;
-                let Ok(mut sequence) = state.sequence.try_lock() else {
-                    reject(state, 4);
-                    return CallNextHookEx(None, code, msg, data);
-                };
-                if let Some(previous) = sequence.as_ref() {
-                    if previous.pointer.status(previous.elapsed()).0 {
-                        previous.pointer.cancel();
-                    }
-                }
-                let current = Arc::new(NativeSequence {
-                    base_width: target.base_width,
-                    scale: target.radius / 20.,
-                    token,
-                    rect: PixelRect {
-                        x: target.rect.left as f64,
-                        y: target.rect.top as f64,
-                        width: (target.rect.right - target.rect.left) as f64,
-                        height: (target.rect.bottom - target.rect.top) as f64,
-                    },
-                    owner: target.owner.clone(),
-                    id: target.widget_id.clone(),
-                    start: event.pt,
-                    at: Instant::now(),
-                    pointer: crate::widget_pointer::PointerSequence::new(
-                        (event.pt.x, event.pt.y),
-                        target.radius / 20.,
-                    ),
-                });
-                *sequence = Some(current.clone());
-                captured_sequence = Some(current.clone());
-                drop(sequence);
-                native_request = Some((
-                    target.owner.clone(),
-                    target.widget_id.clone(),
-                    PointerSession(current),
-                    "move".into(),
-                ));
-            }
-        }
-        let native_owned = native_request.is_some();
-        if let Some(request) = native_request {
-            trace(state, "candidate", request.2.token());
-            let _ = state.activity.try_send(());
-            let _ = state.gestures.send(request);
-        }
+        let captured_sequence = if message == WM_LBUTTONDOWN {
+            request_native(state, &target, event.pt)
+        } else {
+            None
+        };
+        let native_owned = captured_sequence.is_some();
         let sent = post(
             &target,
             message,
@@ -1381,7 +1436,7 @@ unsafe extern "system" fn mouse(code: i32, msg: WPARAM, data: LPARAM) -> LRESULT
                 }
             }
             if message != WM_MOUSEMOVE {
-                CAPTURE.with(|c| *c.borrow_mut() = Some((target, message, captured_sequence)));
+                CAPTURE.with(|c| *c.borrow_mut() = Some((target, message, captured_sequence, false)));
                 return LRESULT(1);
             }
         }
@@ -1536,10 +1591,10 @@ pub fn install(app: tauri::AppHandle) {
             let mut msg = MSG::default();
             CAPTURE.with(|capture| {
                 let mut capture = capture.borrow_mut();
-                if capture.as_ref().is_some_and(|(_, _, s)| {
+                if capture.as_ref().is_some_and(|(_, _, s, _)| {
                     s.as_ref().is_some_and(|s| s.pointer.status(s.elapsed()).1)
                 }) {
-                    if let Some((target, _, _)) = capture.take() {
+                    if let Some((target, _, _, _)) = capture.take() {
                         let _ = PostMessageW(
                             Some(handle(target.input)),
                             WM_CANCELMODE,

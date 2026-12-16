@@ -74,6 +74,7 @@ class LiveCard {
   if(this.card){this.templateControls.setActive(this.shown&&this.interactive&&!this.view?.error&&cardSize(this.view?.geometry.size)==='large'&&!this.gesturing);updateCardControls(this.card,this.templateControls.presentation,(id,value)=>this.templateControls.write(id,value),this.interactive&&!this.gesturing&&!this.view?.error);}
  }
  get gesturing(){return this.kind!==undefined||this.preview;}
+ get suppressClick(){return this.gesturing||this.drag.suppressOpen;}
  get geometry(){return this.view?.geometry;}
  readbackFailure(event:UiReadbackFailure){const view=this.view;if(view?.homeId!==event.homeId||!view.device||!event.dids.includes(view.device.did))return;for(const field of event.fields){this.templateControls.rejectNative(field.id,field.sequence);this.switchGroup.rejectNative(field.id,field.sequence);if(`${view.card?.binding.siid}:${view.card?.binding.piid}`===field.id)this.operations.rejectNative(view.device.did,field.sequence);}}
  submission(event:UiSubmission):void{const view=this.view;if(!view?.device||view.homeId!==event.homeId||!event.dids.includes(view.device.did))return;this.templateControls.reflect(event.controlIds,event.value,event.sequence);if(view.card?.group)this.switchGroup.reflect(`${event.siid}:${event.piid}`,event.value===true||event.value===1,event.sequence);else if(view.card?.binding.siid===event.siid&&view.card.binding.piid===event.piid)this.operations.reflect(view.device.did,event.value===true||event.value===1?'on':'off',cardReportedIntent(view.card),event.sequence);}
@@ -203,6 +204,7 @@ class DataCard {
  private drag:WidgetDrag;private kindValue?:'move';private sequence=-1;private preview=false;
  constructor(readonly id:string){this.root.dataset.widgetId=id;this.drag=new WidgetDrag(id);this.root.append(this.surface);root.append(this.root);}
  get gesturing(){return this.kindValue!==undefined||this.preview;}
+ get suppressClick(){return this.gesturing||this.drag.suppressOpen;}
  get geometry(){return this.view?.geometry;}
  get dataKind():DataWidgetKind|undefined{return this.view?.data?.kind;}
  gesture(phase:string,kind:'move'='move',sequence?:number){
@@ -282,6 +284,7 @@ class MonitorCard {
  private catalog:MonitorCatalogDevice[]=[];private generation?:number;private quality?:string;private openKey='';private pendingOpen=false;
  constructor(readonly id:string){this.root.dataset.widgetId=id;this.drag=new WidgetDrag(id);this.root.append(this.surface);root.append(this.root);}
  get gesturing(){return this.kindValue!==undefined||this.preview;}
+ get suppressClick(){return this.gesturing||this.drag.suppressOpen;}
  get geometry(){return this.view?.geometry;}
  get currentDid():string|undefined{return this.view?.device?.did;}
  get catalogDevices():readonly MonitorCatalogDevice[]{return this.catalog;}
@@ -547,7 +550,7 @@ function openMonitorMenu(live:MonitorCard,x:number,y:number){
  const open=button('打开设备详情','account-menu-item',()=>{closeMenu();void desktopWidgets.open(live.id).catch(report);});open.setAttribute('role','menuitem');
  const separator=element('div','widget-menu-separator');separator.setAttribute('role','separator');
  const remove=button('取消固定','account-menu-item widget-unpin-menu-item',()=>{closeMenu();void desktopWidgets.unpin(live.id).catch(report);});remove.setAttribute('role','menuitem');
- menu=element('div','widget-menu widget-monitor-menu device-context-menu',heading,group,separator,choices,reconnect,open,remove);
+ menu=element('div','widget-menu widget-monitor-menu-popup device-context-menu',heading,group,separator,choices,reconnect,open,remove);
  menu.setAttribute('role','menu');menu.setAttribute('aria-label','监控画面选项');menu.dataset.widgetId=live.id;
  menu.addEventListener('pointerdown',event=>event.stopPropagation());menu.addEventListener('click',event=>event.stopPropagation());
  cardMenuKeys(menu,closeMenu);root.append(menu);placeMenu(x,y);
@@ -600,6 +603,13 @@ root.addEventListener('contextmenu',event=>{
  }).catch(()=>{});
 });
 root.addEventListener('keydown',event=>{if(event.key==='ContextMenu'||event.shiftKey&&event.key==='F10'){const placement=(event.target as Element).closest<HTMLElement>('.widget-placement');if(!placement)return;event.preventDefault();const box=placement.getBoundingClientRect();placement.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:box.x+box.width/2,clientY:box.y+box.height/2}));}});
+// 原生拖动：按下后卡片跟随指针移动，松手时浏览器仍可能派发一次 click；拖动期间和刚结束时吞掉这次误触。
+document.addEventListener('click',event=>{
+ const placement=(event.target as Element|null)?.closest?.<HTMLElement>('.widget-placement');
+ const live=placement?cards.get(placement.dataset.widgetId??''):undefined;
+ if(!live?.suppressClick)return;
+ event.preventDefault();event.stopImmediatePropagation();
+},true);
 document.addEventListener('pointerdown',e=>{
  if(!menu||menu.contains(e.target as Node))return;
  // 数据看板/监控卡片的标题按钮自己负责开合菜单，按下时不能先把菜单关掉，否则点击会变成「关了又开」。

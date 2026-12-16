@@ -1153,6 +1153,8 @@ impl Widgets {
         let _ = self.app.emit_to("main", "desktop-widgets-changed", ());
         if let Some(view) = updated {
             self.notify(view);
+            // 视图已原地写回 views，notify 比较新旧视图相同会提前返回；显式同步宿主帧，桌面卡片立即切到新摄像头。
+            self.schedule_hosts();
         }
         self.schedule_refresh(&pin.scope, &pin.home_id);
         Ok(())
@@ -1210,6 +1212,8 @@ impl Widgets {
         let _ = self.app.emit_to("main", "desktop-widgets-changed", ());
         if let Some(view) = updated {
             self.notify(view);
+            // 视图已原地写回 views，notify 比较新旧视图相同会提前返回；显式同步宿主帧，卡片立即换成本次选中的指标。
+            self.schedule_hosts();
         }
         self.schedule_refresh(&pin.scope, &pin.home_id);
         Ok(())
