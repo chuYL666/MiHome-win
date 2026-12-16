@@ -20,9 +20,9 @@ const MAX_PACKAGE: u64 = 256 * 1024 * 1024;
 /// keeps serving. A source that stops sending data for this long is abandoned
 /// in favour of the other mirror instead of leaving the user on a frozen bar.
 const STALL: Duration = Duration::from_secs(10);
-/// 检查更新先走下载站镜像，最多等这么久；到点后（无论镜像失败还是仍在超时）
-/// 再回退 GitHub 发布接口。
-const SITE_FALLBACK_DELAY: Duration = Duration::from_secs(10);
+/// 检查更新先走下载站镜像，最多等这么久；镜像失败、超时或版本落后时
+/// 立刻回退 GitHub 发布接口。
+const SITE_FALLBACK_DELAY: Duration = Duration::from_secs(8);
 /// The household download site mirrors every release asset under `gh/`, which is
 /// usually much faster than the GitHub asset CDN in mainland China. The share
 /// code is the site's public gate; it is part of the URL, not a credential.
@@ -277,15 +277,63 @@ impl Updates {
         )
         .map_err(|_| issue("发布版本号无效。"))?;
         let local = semver::Version::parse(env!("CARGO_PKG_VERSION")).unwrap();
-        if remote < local {
-            // A stale mirror must never hide a newer GitHub build.
-            return Err(issue("站内更新信息已过期。"));
+        if remote <= local {
+            // The mirror has no newer build (stale or equal). Force the GitHub
+            // direct check instead of answering "already up to date" too early.
+            return Err(issue("站内更新信息不是更新版本。"));
         }
         self.change(app, |s| {
             s.latest_version = Some(remote.to_string());
             s.download_url = None;
         });
-        if remote == local {
+        let mut update = app
+            .updater_builder()
+            .target(self.update_target())
+            .build()
+            .map_err(|_| issue("更新配置无效。"))?
+            .restore_update(manifest)
+            .map_err(|_| issue("更新清单或签名信息无效。"))?
+            .ok_or_else(|| issue("更新版本信息不一致。"))?;
+        let name = self.package_name(&remote);
+        let tag = format!("v{remote}");
+        let announced = &update.download_url;
+        let trusted = site_asset(announced) || release_asset(announced, &tag, &name);
+        if update.version.trim_start_matches('v') != remote.to_string()
+            || !trusted
+            || !announced.path().ends_with(&name)
+        {
+            return Err(issue("更新包与当前版本或平台不匹配。"));
+        }
+        // Prefer the mirrored package bytes; GitHub stays as automatic fallback
+        // inside download_bytes if the mirror stalls.
+        update.download_url =
+            url::Url::parse(&site_url(&name)).map_err(|_| issue("更新地址无效。"))?;
+        Ok(Some(Discovery::Signed(update)))
+    }
+    /// GitHub 发布里的签名清单直链：不经过 api.github.com，不受匿名 API
+    /// 限流影响，作为镜像落后/失败后的首选检查方式。
+    async fn github_manifest_discover(
+        &self,
+        app: &tauri::AppHandle,
+    ) -> Result<Option<Discovery>> {
+        let manifest: serde_json::Value = json_get(
+            &self.client,
+            &format!("https://github.com/{REPOSITORY}/releases/latest/download/latest.json"),
+        )
+        .await?;
+        let remote = semver::Version::parse(
+            manifest["version"]
+                .as_str()
+                .ok_or_else(|| issue("更新信息缺少版本号。"))?
+                .trim_start_matches('v'),
+        )
+        .map_err(|_| issue("发布版本号无效。"))?;
+        let local = semver::Version::parse(env!("CARGO_PKG_VERSION")).unwrap();
+        self.change(app, |s| {
+            s.latest_version = Some(remote.to_string());
+            s.download_url = None;
+        });
+        if remote <= local {
             return Ok(None);
         }
         let update = app
@@ -297,23 +345,23 @@ impl Updates {
             .map_err(|_| issue("更新清单或签名信息无效。"))?
             .ok_or_else(|| issue("更新版本信息不一致。"))?;
         let name = self.package_name(&remote);
+        let tag = format!("v{remote}");
         if update.version.trim_start_matches('v') != remote.to_string()
-            || !site_asset(&update.download_url)
-            || !update.download_url.path().ends_with(&name)
+            || !release_asset(&update.download_url, &tag, &name)
         {
             return Err(issue("更新包与当前版本或平台不匹配。"));
         }
         Ok(Some(Discovery::Signed(update)))
     }
     async fn discover(&self, app: &tauri::AppHandle) -> Result<Option<Discovery>> {
-        // 下载站镜像优先，最多占用 SITE_FALLBACK_DELAY（10 秒）：镜像卡住时到点
-        // 立刻放行，镜像提前报错也等满这段时间再查 GitHub，避免网络抖动时两个源
-        // 前后脚都失败。
-        let deadline = tokio::time::Instant::now() + SITE_FALLBACK_DELAY;
-        if let Ok(Ok(found)) = tokio::time::timeout_at(deadline, self.site_discover(app)).await {
+        // 先查下载站镜像，最多等 SITE_FALLBACK_DELAY（8 秒）。镜像报错、超时、
+        // 或者镜像版本不比当前版本高（说明镜像落后）时，立刻检查 GitHub 直链。
+        if let Ok(Ok(found)) = tokio::time::timeout(SITE_FALLBACK_DELAY, self.site_discover(app)).await {
             return Ok(found);
         }
-        tokio::time::sleep_until(deadline).await;
+        if let Ok(found) = self.github_manifest_discover(app).await {
+            return Ok(found);
+        }
         let release: Release = json_get(
             &self.client,
             &format!("https://api.github.com/repos/{REPOSITORY}/releases/latest"),
