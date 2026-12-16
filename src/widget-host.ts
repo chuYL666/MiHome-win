@@ -101,7 +101,7 @@ class LiveCard {
  }
  private applyMetrics(card:HTMLElement,size:ReturnType<typeof cardSize>,animate=false){
   const scale=this.contentScale??1,logicalWidth=this.width/scale,logicalHeight=this.height/scale;
-  const geometry=this.view?.geometry,free=geometry?.grid===undefined||geometry.height!==undefined;
+  const geometry=this.view?.geometry,free=geometry?.height!==undefined;
   // 自由缩放的卡片按实际宽高排版；旧版栅格卡片继续沿用基准宽度。
   const width=free?logicalWidth:this.baseWidth,height=free?logicalHeight:this.baseWidth*.8;
   applyCardMetrics(card,width,height,size,animate,{width:logicalWidth,height:logicalHeight});
