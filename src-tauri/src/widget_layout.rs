@@ -737,7 +737,8 @@ mod tests {
         assert_eq!(g.fit(1000., 700.).width, 300.);
         g.validate().unwrap();
         let temporary = g.fit(500., 700.);
-        assert_eq!(temporary.actual_width(), 500.);
+        assert_eq!(temporary.actual_width(), 300.);
+        assert_eq!(temporary.fit(200., 700.).actual_width(), 200.);
         assert_eq!(g.width, 300.);
     }
     #[test]

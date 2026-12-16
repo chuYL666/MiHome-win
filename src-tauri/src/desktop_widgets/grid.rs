@@ -27,6 +27,8 @@ impl Widgets {
         scope: &str,
         screens: &[platform::Display],
     ) -> Result<Layout> {
+        // 旧版布局（v1/v2）里没有自有点击几何的卡片仍需自动迁入栅格；v3 起 grid=None 表示自由摆放，不再挪动。
+        let migrating = layout.version < 3;
         for screen in screens
             .iter()
             .filter(|s| layout.display(&s.id).enabled)
@@ -37,7 +39,7 @@ impl Widgets {
                 .values()
                 .filter(|p| {
                     p.scope == scope
-                        && p.geometry.grid.is_some()
+                        && (migrating || p.geometry.grid.is_some())
                         && (p.geometry.monitor == screen.id
                             || p.geometry.monitor.is_empty() && screen.primary)
                 })
