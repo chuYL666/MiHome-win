@@ -787,6 +787,7 @@ impl Sessions {
         let worker_authenticated = authenticated.clone();
         let log_did = did.clone();
         std::thread::spawn(move || {
+            let mut route_used: Option<startup::Route> = None;
             let result = (|| -> Result<()> {
                 if let Some(endpoint) = config.tutk.clone() {
                     return tutk_live(
@@ -799,34 +800,16 @@ impl Sessions {
                         started,
                     );
                 }
-                let remote = || -> Result<transport::Connection> {
-                    let uid = config.uid.as_deref().map(|s| s.as_str()).ok_or_else(|| {
-                        err("videoTransportUnavailable", "云端未提供远程视频标识。")
-                    })?;
-                    let peer = match relay_list::connect(uid, &config.servers, &worker_stop) {
-                        Ok(peer) => peer,
-                        Err(list_error) => relay::connect(uid, &config.servers, &worker_stop)
-                            .map_err(|punch| match punch.kind.as_str() {
-                                // 中继明确说设备离线 / 不认前缀时，比「没发现候选」更说明问题。
-                                "videoDeviceOffline" | "videoRelayRejected" => punch,
-                                _ => list_error,
-                            })?,
-                    };
-                    transport::Connection::from_relay(peer)
-                };
-                let local = || -> Result<transport::Connection> {
-                    transport::Connection::connect(
-                        config.host.ok_or_else(|| {
-                            err("videoTransportUnavailable", "云端未提供局域网地址。")
-                        })?,
-                        &worker_stop,
-                    )
-                };
-                let (mut connection, route) = if let Some(startup) = config.startup.as_ref() {
-                    let (connection, route) = connect::authenticated(
-                        || connect::race(&config, &worker_stop, startup.hint()),
-                        || connect::race_remote(&config, &worker_stop),
-                        |connection, route| {
+                let avoid_local = config
+                    .startup
+                    .as_ref()
+                    .is_some_and(|startup| startup.local_blocked());
+                let hint = config.startup.as_ref().and_then(|startup| startup.hint());
+                let (mut connection, route) = connect::authenticated(
+                    || connect::race(&config, &worker_stop, hint, avoid_local),
+                    || connect::race_remote(&config, &worker_stop),
+                    |connection, route| {
+                        if let Some(startup) = config.startup.as_ref() {
                             startup.mark(|t, ms| {
                                 t.connected_ms = Some(ms);
                                 t.route = Some(match route {
@@ -835,26 +818,16 @@ impl Sessions {
                                     startup::Route::Punch => "punch",
                                 });
                             });
-                            authenticate(connection, &config, &worker_stop)
-                        },
-                        config.uid.is_some(),
-                        &worker_stop,
-                    )?;
-                    (connection, Some(route))
-                } else {
-                    let mut connection = if config.servers.is_empty() {
-                        local().or_else(|_| remote())?
-                    } else {
-                        remote().or_else(|error| local().map_err(|_| error))?
-                    };
-                    authenticate(&mut connection, &config, &worker_stop)?;
-                    (connection, None)
-                };
+                        }
+                        authenticate(connection, &config, &worker_stop)
+                    },
+                    config.uid.is_some(),
+                    &worker_stop,
+                )?;
+                route_used = Some(route);
                 if let Some(startup) = config.startup.as_mut() {
                     startup.mark(|t, ms| t.authenticated_ms = Some(ms));
-                    if let Some(route) = route {
-                        startup.remember(route);
-                    }
+                    startup.remember(route);
                     startup.permits.clear();
                 }
                 let _ = tx.try_send(Event::state("authenticated"));
@@ -1161,13 +1134,18 @@ impl Sessions {
             })();
             if let Some(startup) = config.startup.as_mut() {
                 startup.permits.clear();
-                if result.is_err()
-                    && startup
+                if result.is_err() {
+                    if route_used == Some(startup::Route::Local) {
+                        // A LAN session that authenticated and then broke: reconnect over
+                        // the remote relay first instead of stalling on the same LAN path.
+                        startup.local_failed();
+                    } else if startup
                         .timings
                         .lock()
                         .is_ok_and(|t| t.authenticated_ms.is_none())
-                {
-                    startup.forget();
+                    {
+                        startup.forget();
+                    }
                 }
             }
             let ended = if let Err(error) = result {

@@ -451,7 +451,7 @@ impl Registry {
             let mut h = self.hints.lock().map_err(|_| AppError::stale())?;
             if h.0 != scope {
                 h.0 = scope;
-                h.1 = Arc::new(Mutex::new(BTreeMap::new()));
+                h.1 = Hints::default();
             }
             h.1.clone()
         };
@@ -729,7 +729,7 @@ impl Registry {
     pub fn clear_hints(&self) {
         if let Ok(mut hints) = self.hints.lock() {
             hints.0.clear();
-            hints.1 = Arc::new(Mutex::new(BTreeMap::new()));
+            hints.1 = Hints::default();
         }
     }
     /// Blocks the next create until every retired worker has reported completion.
@@ -850,7 +850,7 @@ mod tests {
             retry_slots: Arc::new(Semaphore::new(1)),
             initial: Arc::new(InitialGate::default()),
             hosts: [("h".into(),OnceCell::new())].into(),
-            hints: Arc::new(Mutex::new(BTreeMap::new())),
+            hints: Hints::default(),
             background: r.background.clone(),
         });
         *r.active.lock().unwrap() = Some(g.clone());

@@ -167,7 +167,7 @@ impl Connection {
                     "摄像机局域网连接超时。请确认电脑与摄像机处于同一网络。",
                 ));
             }
-            if sent.elapsed() >= Duration::from_secs(1) {
+            if sent.elapsed() >= Duration::from_millis(300) {
                 udp.send_to(&request, peer)
                     .map_err(|_| err("videoNetwork", "视频握手发送失败。"))?;
                 if !punched {

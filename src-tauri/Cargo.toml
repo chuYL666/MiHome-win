@@ -1,6 +1,6 @@
 [package]
 name = "mijia-desktop"
-version = "1.4.2"
+version = "1.4.3"
 description = "Cross-platform desktop client for Xiaomi Home"
 edition = "2021"
 rust-version = "1.98"
@@ -44,6 +44,7 @@ url = "2"
 uuid = { version = "1", features = ["v4"] }
 keyring = { version = "3.6.3", default-features = false }
 dirs = "=7.0.0"
+if-addrs = "0.13"
 tauri-plugin-dialog = { version = "=2.8.4", optional = true }
 tauri-plugin-autostart = { version = "2", optional = true }
 tauri-plugin-single-instance = { version = "2", optional = true }
