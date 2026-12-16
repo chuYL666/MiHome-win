@@ -2,7 +2,7 @@
 use crate::{
     error::{AppError, Result},
     preferences::CardSize,
-    widget_layout::{Geometry, PixelRect},
+    widget_layout::{Geometry, PinKind, PixelRect},
 };
 use serde::{Deserialize, Serialize};
 
@@ -35,6 +35,34 @@ pub struct Anchor {
     pub half_row: u8,
     pub size: CardSize,
 }
+/// 卡片跨的列数。监控卡片用 1/2/4 列呈现小/中/大三种大小，其它卡片沿用 1/1/2。
+pub fn span(kind: PinKind, size: CardSize) -> u8 {
+    if kind == PinKind::Monitor {
+        match size {
+            CardSize::Small => 1,
+            CardSize::Medium => 2,
+            CardSize::Large => 4,
+        }
+    } else {
+        match size {
+            CardSize::Large => 2,
+            _ => 1,
+        }
+    }
+}
+/// 卡片占用的半行数。监控卡片占 span×span 个网格（正方形占位），画面按
+/// 16:9 在占位内垂直居中；数据卡沿用半行/全行语义。
+pub fn half_rows(kind: PinKind, size: CardSize) -> u8 {
+    if kind == PinKind::Monitor {
+        span(kind, size) * 2
+    } else if size == CardSize::Small {
+        1
+    } else {
+        2
+    }
+}
+/// 监控卡片的目标宽高比（高/宽）。画面按 16:9 完整铺满卡片。
+pub const MONITOR_ASPECT: f64 = 9.0 / 16.0;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Placement {
@@ -92,14 +120,14 @@ impl Grid {
         grid.top = padding.top;
         Ok(grid)
     }
-    pub fn valid(self, a: Anchor) -> bool {
+    pub fn valid(self, kind: PinKind, a: Anchor) -> bool {
         let (c, r) = self.preset.dimensions();
-        a.column < c
-            && a.half_row < r * 2
-            && (a.size == CardSize::Small || a.half_row % 2 == 0)
-            && (a.size != CardSize::Large || a.column + 1 < c)
+        let (cols, rows) = (span(kind, a.size) as u16, half_rows(kind, a.size) as u16);
+        a.column as u16 + cols <= c as u16
+            && a.half_row as u16 + rows <= r as u16 * 2
+            && (a.half_row % 2 == 0 || (kind != PinKind::Monitor && a.size == CardSize::Small))
     }
-    pub fn anchors(self, size: CardSize) -> impl Iterator<Item = Anchor> {
+    pub fn anchors(self, kind: PinKind, size: CardSize) -> impl Iterator<Item = Anchor> {
         let (c, r) = self.preset.dimensions();
         (0..r * 2)
             .flat_map(move |half_row| {
@@ -109,50 +137,68 @@ impl Grid {
                     size,
                 })
             })
-            .filter(move |a| self.valid(*a))
+            .filter(move |a| self.valid(kind, *a))
     }
-    pub fn rect(self, a: Anchor) -> PixelRect {
+    pub fn rect(self, kind: PinKind, a: Anchor) -> PixelRect {
+        let cols = span(kind, a.size) as f64;
+        let rows = half_rows(kind, a.size) as f64 / 2.;
+        let width = if kind == PinKind::Monitor {
+            self.width + (cols - 1.) * (self.cell_w + 12.)
+        } else if a.size == CardSize::Large {
+            self.width + self.cell_w + 12.
+        } else {
+            self.width
+        };
+        let cell_top = self.top
+            + 12.
+            + (a.half_row / 2) as f64 * (self.cell_h + 12.)
+            + (self.cell_h - self.height) / 2.
+            + if a.half_row % 2 == 1 {
+                (self.height + 12.) / 2.
+            } else {
+                0.
+            };
+        let slot_height = rows * self.cell_h + (rows - 1.) * 12.;
+        let height = if kind == PinKind::Monitor {
+            width * MONITOR_ASPECT
+        } else if a.size == CardSize::Small {
+            (self.height - 12.) / 2.
+        } else {
+            self.height
+        };
+        let y = if kind == PinKind::Monitor {
+            // 画面在正方形占位内垂直居中，上下留白对称。
+            cell_top + (slot_height - height) / 2.
+        } else {
+            cell_top
+        };
         PixelRect {
             x: self.left
                 + 12.
                 + a.column as f64 * (self.cell_w + 12.)
                 + (self.cell_w - self.width) / 2.,
-            y: self.top
-                + 12.
-                + (a.half_row / 2) as f64 * (self.cell_h + 12.)
-                + (self.cell_h - self.height) / 2.
-                + if a.half_row % 2 == 1 {
-                    (self.height + 12.) / 2.
-                } else {
-                    0.
-                },
-            width: if a.size == CardSize::Large {
-                self.width + self.cell_w + 12.
-            } else {
-                self.width
-            },
-            height: if a.size == CardSize::Small {
-                (self.height - 12.) / 2.
-            } else {
-                self.height
-            },
+            y,
+            width,
+            height,
         }
     }
-    pub fn nearest(self, size: CardSize, x: f64, y: f64) -> Anchor {
-        self.anchors(size)
+    pub fn nearest(self, kind: PinKind, size: CardSize, x: f64, y: f64) -> Anchor {
+        self.anchors(kind, size)
             .min_by(|a, b| {
                 let d = |a: Anchor| {
-                    let r = self.rect(a);
+                    let r = self.rect(kind, a);
                     (r.x - x).hypot(r.y - y)
                 };
                 d(*a).total_cmp(&d(*b))
             })
             .unwrap()
     }
-    pub fn geometry(self, monitor: &str, a: Anchor) -> Geometry {
-        let r = self.rect(a);
+    pub fn geometry(self, monitor: &str, kind: PinKind, a: Anchor) -> Geometry {
+        let r = self.rect(kind, a);
         Geometry {
             size: a.size,
+            span: (kind == PinKind::Monitor).then(|| span(kind, a.size)),
+            aspect: (kind == PinKind::Monitor).then_some(MONITOR_ASPECT),
             monitor: monitor.into(),
             x: r.x,
             y: r.y,
@@ -165,31 +211,32 @@ impl Grid {
             }),
         }
     }
-    pub fn place(self, size: CardSize, x: f64, y: f64, occupied: &[Anchor]) -> Option<Anchor> {
-        self.anchors(size)
-            .filter(|a| occupied.iter().all(|b| !overlap(*a, *b)))
+    pub fn place(
+        self,
+        kind: PinKind,
+        size: CardSize,
+        x: f64,
+        y: f64,
+        occupied: &[Anchor],
+    ) -> Option<Anchor> {
+        self.anchors(kind, size)
+            .filter(|a| occupied.iter().all(|b| !overlap(kind, *a, *b)))
             .min_by(|a, b| {
                 let d = |a: Anchor| {
-                    let r = self.rect(a);
+                    let r = self.rect(kind, a);
                     (r.x - x).hypot(r.y - y)
                 };
                 d(*a).total_cmp(&d(*b))
             })
     }
 }
-pub fn overlap(a: Anchor, b: Anchor) -> bool {
-    let extent = |s: CardSize| {
-        (
-            if s == CardSize::Large { 2 } else { 1 },
-            if s == CardSize::Small { 1 } else { 2 },
-        )
-    };
-    let (aw, ah) = extent(a.size);
-    let (bw, bh) = extent(b.size);
-    a.column < b.column + bw
-        && b.column < a.column + aw
-        && a.half_row < b.half_row + bh
-        && b.half_row < a.half_row + ah
+pub fn overlap(kind: PinKind, a: Anchor, b: Anchor) -> bool {
+    let (aw, ah) = (span(kind, a.size) as u16, half_rows(kind, a.size) as u16);
+    let (bw, bh) = (span(kind, b.size) as u16, half_rows(kind, b.size) as u16);
+    (a.column as u16) < (b.column as u16) + bw
+        && (b.column as u16) < (a.column as u16) + aw
+        && (a.half_row as u16) < (b.half_row as u16) + bh
+        && (b.half_row as u16) < (a.half_row as u16) + ah
 }
 pub fn anchor(g: &Geometry) -> Option<Anchor> {
     g.grid.as_ref().map(|p| Anchor {
@@ -216,15 +263,21 @@ mod tests {
     fn counts_and_shapes() {
         for (p, c, r) in [(Preset::Six, 6, 4), (Preset::Eight, 8, 6)] {
             let g = Grid::new(p, 1706., 930.).unwrap();
-            assert_eq!(g.anchors(CardSize::Medium).count(), c * r);
-            assert_eq!(g.anchors(CardSize::Small).count(), c * r * 2);
-            let m = g.rect(a(0, 0, CardSize::Medium));
-            let s = g.rect(a(0, 0, CardSize::Small));
-            let l = g.rect(a(0, 0, CardSize::Large));
+            assert_eq!(g.anchors(PinKind::Device, CardSize::Medium).count(), c * r);
+            assert_eq!(
+                g.anchors(PinKind::Device, CardSize::Small).count(),
+                c * r * 2
+            );
+            let m = g.rect(PinKind::Device, a(0, 0, CardSize::Medium));
+            let s = g.rect(PinKind::Device, a(0, 0, CardSize::Small));
+            let l = g.rect(PinKind::Device, a(0, 0, CardSize::Large));
             assert!((m.width / m.height - 1.25).abs() < 0.001);
             assert_eq!(s.height * 2. + 12., m.height);
             assert!(
-                (l.width - (g.rect(a(1, 0, CardSize::Medium)).x + m.width - m.x)).abs() < 0.001
+                (l.width
+                    - (g.rect(PinKind::Device, a(1, 0, CardSize::Medium)).x + m.width - m.x))
+                    .abs()
+                    < 0.001
             );
         }
     }
@@ -233,11 +286,14 @@ mod tests {
         let g = Grid::new(Preset::Six, 1920., 1040.).unwrap();
         let top = a(0, 0, CardSize::Small);
         let bottom = a(0, 1, CardSize::Small);
-        assert!(!overlap(top, bottom));
-        assert!(overlap(top, a(0, 0, CardSize::Medium)));
-        assert_eq!(g.place(CardSize::Small, 12., 12., &[top]), Some(bottom));
-        assert!(!g.valid(a(5, 0, CardSize::Large)));
-        assert!(!g.valid(a(0, 1, CardSize::Medium)));
+        assert!(!overlap(PinKind::Device, top, bottom));
+        assert!(overlap(PinKind::Device, top, a(0, 0, CardSize::Medium)));
+        assert_eq!(
+            g.place(PinKind::Device, CardSize::Small, 12., 12., &[top]),
+            Some(bottom)
+        );
+        assert!(!g.valid(PinKind::Device, a(5, 0, CardSize::Large)));
+        assert!(!g.valid(PinKind::Device, a(0, 1, CardSize::Medium)));
     }
     #[test]
     fn dense_and_tiny() {
@@ -268,18 +324,18 @@ mod padding_tests {
             let grid = Grid::padded(preset, 1920., 1200., padding).unwrap();
             let (cols, rows) = preset.dimensions();
             assert_eq!(
-                grid.anchors(CardSize::Medium).count(),
+                grid.anchors(PinKind::Device, CardSize::Medium).count(),
                 (cols * rows) as usize
             );
             for size in [CardSize::Small, CardSize::Medium, CardSize::Large] {
-                for a in grid.anchors(size) {
-                    let r = grid.rect(a);
+                for a in grid.anchors(PinKind::Device, size) {
+                    let r = grid.rect(PinKind::Device, a);
                     assert!(r.x >= padding.left && r.y >= padding.top);
                     assert!(
                         r.x + r.width <= 1920. - padding.right
                             && r.y + r.height <= 1200. - padding.bottom
                     );
-                    assert_eq!(grid.nearest(size, r.x, r.y), a);
+                    assert_eq!(grid.nearest(PinKind::Device, size, r.x, r.y), a);
                 }
             }
         }

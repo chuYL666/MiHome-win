@@ -898,7 +898,13 @@ impl Widgets {
             .filter_map(|p| crate::widget_grid::anchor(&p.geometry))
             .collect();
         let a = grid
-            .place(crate::preferences::CardSize::Medium, 0., 0., &occupied)
+            .place(
+                pin.kind,
+                crate::preferences::CardSize::Medium,
+                0.,
+                0.,
+                &occupied,
+            )
             .ok_or_else(|| {
                 AppError::new(
                     "desktopGridFull",
@@ -906,7 +912,7 @@ impl Widgets {
                     false,
                 )
             })?;
-        pin.geometry = grid.geometry(&screen.id, a);
+        pin.geometry = grid.geometry(&screen.id, pin.kind, a);
         pin.layouts
             .entry(screen.id.clone())
             .or_default()
@@ -2642,6 +2648,7 @@ pub(super) fn start_native_gesture(
                         owner: owner.clone(),
                         native,
                         geometry,
+                        kind: pin.kind,
                         snapshot: snapshot.clone(),
                         candidate: None,
                         candidate_monitor: String::new(),

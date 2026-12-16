@@ -9,7 +9,7 @@ export interface MonitorCatalogDevice{did:string;name:string;model?:string;roomN
 export interface MonitorWidgetData{kind:'monitor';generation?:number;catalog?:MonitorCatalogDevice[]}
 export interface MonitorTarget{homeId:string;generation:number;viewerId:string;did:string;revision:number}
 export type DesktopGridPreset='6x4'|'8x6';
-export interface WidgetGeometry{size?:import('./card-size').CardSize;monitor:string;x:number;y:number;width:number;grid?:{preset:DesktopGridPreset;column:number;halfRow:number;step:number}}
+export interface WidgetGeometry{size?:import('./card-size').CardSize;monitor:string;x:number;y:number;width:number;span?:number;aspect?:number;grid?:{preset:DesktopGridPreset;column:number;halfRow:number;step:number}}
 export interface WidgetView{id:string;homeId:string;revision:number;device:Device|null;card:HomeCardEntry|null;status:HomeCardStatus|null;presentation?:import('./types').HomeCardPresentation|null;presentationStale?:boolean;groupIntent?:import('./types').SwitchGroupResult|null;controlIntent?:import('./types').CardControlResult|null;pending:HomeCardIntent|null;origin?:string|null;error:AppError|null;data?:DataWidgetData|null;monitor?:MonitorWidgetData|null;geometry:WidgetGeometry}
 export interface HostViewport{clip?:{x:number;y:number;width:number;height:number};monitor:string;width:number;height:number;scale:number}
 export interface WidgetGesture{sequence:number;kind:'move'}
@@ -22,10 +22,13 @@ export interface DesktopGridSettings{supported:boolean;displays:{id:string;name:
 export interface WidgetSupport{enabledDisplays?:number;supported:boolean;reason:string|null;pins:{id:string;homeId:string;did:string;kind?:'device'|'data'|'monitor'}[]}
 /** Availability is visual only; the native save rechecks the current layout. */
 export function widgetSizeAvailable(geometry:WidgetGeometry,size:import('./card-size').CardSize,others:readonly WidgetGeometry[]):boolean{
- const at=geometry.grid;if(!at)return true;const cols=at.preset==='6x4'?6:8,rows=at.preset==='6x4'?8:12;
- const column=at.column,row=size==='small'?at.halfRow:Math.floor(at.halfRow/2)*2,w=size==='large'?2:1,h=size==='small'?1:2;
- if(column+w>cols||row+h>rows)return false;
- return others.every(g=>{const p=g.grid;if(g.monitor!==geometry.monitor||!p)return true;const width=g.size==='large'?2:1,height=g.size==='small'?1:2;return column>=p.column+width||column+w<=p.column||row>=p.halfRow+height||row+h<=p.halfRow;});
+ const at=geometry.grid;if(!at)return true;const cols=at.preset==='6x4'?6:8,halfRows=at.preset==='6x4'?8:12;
+ const monitor=geometry.aspect!=null;
+ const w=monitor?(size==='small'?1:size==='medium'?2:4):(size==='large'?2:1);
+ const h=monitor?w*2:(size==='small'?1:2);
+ const column=at.column,row=monitor?at.halfRow:(size==='small'?at.halfRow:Math.floor(at.halfRow/2)*2);
+ if(column+w>cols||row+h>halfRows)return false;
+ return others.every(g=>{const p=g.grid;if(g.monitor!==geometry.monitor||!p)return true;const gm=g.aspect!=null;const width=gm?(g.size==='small'?1:g.size==='medium'?2:4):(g.size==='large'?2:1);const height=gm?width*2:(g.size==='small'?1:2);const grow=gm?p.halfRow:(g.size==='small'?p.halfRow:Math.floor(p.halfRow/2)*2);return column>=p.column+width||column+w<=p.column||row>=grow+height||row+h<=grow;});
 }
 export const desktopWidgets={
  grids:(monitor?:string,preset?:DesktopGridPreset,patch?:DesktopDisplayPatch)=>invoke<DesktopGridSettings>('desktop_widget_grids',{monitor,preset,...patch}),

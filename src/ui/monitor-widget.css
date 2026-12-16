@@ -13,8 +13,10 @@
 .widget-monitor-title:hover,.widget-monitor-menu:hover{background:#2c2c2ce6;}
 .widget-monitor-title:focus-visible,.widget-monitor-menu:focus-visible{outline:2px solid #50c0df;outline-offset:1px;}
 
-/* 桌面卡片没有 hover 提示，工具栏常显；全屏按钮和诊断测试按钮在桌面卡片里不适用。 */
-.widget-monitor-card .monitor-tile-tools{opacity:1;visibility:visible;pointer-events:auto;transform:none;overflow:visible;}
+/* 桌面卡片工具栏默认隐藏，鼠标悬停时显示、移走自动收起；全屏按钮和诊断测试按钮在桌面卡片里不适用。 */
+.widget-monitor-card .monitor-tile-tools{transform:none;overflow:visible;}
+.widget-monitor-card.is-hovering .monitor-tile-tools,
+.widget-monitor-card:focus-within .monitor-tile-tools{opacity:1;visibility:visible;pointer-events:auto;transform:none;}
 .widget-monitor-card .monitor-tile-footer{left:8px;right:8px;bottom:7px;}
 .widget-monitor-card .monitor-name{display:none;}
 .widget-monitor-card .monitor-tile-button[aria-label$="画面全屏"]{display:none;}

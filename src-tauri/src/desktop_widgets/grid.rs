@@ -50,6 +50,7 @@ impl Widgets {
             let mut waiting = vec![];
             for id in ids {
                 let p = &layout.pins[&id];
+                let kind = p.kind;
                 let saved = p
                     .layouts
                     .get(&screen.id)
@@ -63,18 +64,20 @@ impl Widgets {
                             .and_then(|_| widget_grid::anchor(&p.geometry))
                     });
                 if let Some(a) = saved.filter(|a| {
-                    grid.valid(*a) && occupied.iter().all(|b| !widget_grid::overlap(*a, *b))
+                    grid.valid(kind, *a)
+                        && occupied.iter().all(|b| !widget_grid::overlap(kind, *a, *b))
                 }) {
                     occupied.push(a);
-                    Self::assign(&mut layout, &id, grid.geometry(&screen.id, a));
+                    Self::assign(&mut layout, &id, grid.geometry(&screen.id, kind, a));
                 } else {
                     waiting.push(id);
                 }
             }
             for id in waiting {
                 let p = &layout.pins[&id];
+                let kind = p.kind;
                 let a = grid
-                    .place(p.geometry.size, p.geometry.x, p.geometry.y, &occupied)
+                    .place(kind, p.geometry.size, p.geometry.x, p.geometry.y, &occupied)
                     .ok_or_else(|| {
                         AppError::new(
                             "desktopGridFull",
@@ -83,7 +86,7 @@ impl Widgets {
                         )
                     })?;
                 occupied.push(a);
-                Self::assign(&mut layout, &id, grid.geometry(&screen.id, a));
+                Self::assign(&mut layout, &id, grid.geometry(&screen.id, kind, a));
             }
         }
         if !layout.displays.is_empty() {
@@ -137,8 +140,8 @@ impl Widgets {
             return Err(AppError::invalid("请先在设置中开启此屏幕的桌面卡片。"));
         }
         let grid = Self::grid_for(layout, screen)?;
-        let a = grid.nearest(g.size, g.x, g.y);
-        let snapped = grid.geometry(&screen.id, a);
+        let a = grid.nearest(pin.kind, g.size, g.x, g.y);
+        let snapped = grid.geometry(&screen.id, pin.kind, a);
         let mut changes = BTreeMap::new();
         changes.insert(id.into(), snapped.clone());
         let other: Vec<_> = layout
@@ -146,7 +149,8 @@ impl Widgets {
             .values()
             .filter(|p| p.id != id && p.scope == pin.scope && p.geometry.monitor == g.monitor)
             .filter(|p| {
-                widget_grid::anchor(&p.geometry).is_some_and(|b| widget_grid::overlap(a, b))
+                widget_grid::anchor(&p.geometry)
+                    .is_some_and(|b| widget_grid::overlap(pin.kind, a, b))
             })
             .collect();
         let mut valid = other.is_empty();
@@ -156,7 +160,7 @@ impl Widgets {
                 let sg = Self::grid_for(layout, source)?;
                 if let Some(mut back) = widget_grid::anchor(&pin.geometry) {
                     back.size = b.geometry.size;
-                    valid = sg.valid(back)
+                    valid = sg.valid(pin.kind, back)
                         && layout
                             .pins
                             .values()
@@ -168,11 +172,11 @@ impl Widgets {
                             })
                             .all(|p| {
                                 widget_grid::anchor(&p.geometry)
-                                    .is_none_or(|x| !widget_grid::overlap(back, x))
+                                    .is_none_or(|x| !widget_grid::overlap(pin.kind, back, x))
                             })
-                        && (screen.id != source.id || !widget_grid::overlap(a, back));
+                        && (screen.id != source.id || !widget_grid::overlap(pin.kind, a, back));
                     if valid {
-                        changes.insert(b.id.clone(), sg.geometry(&source.id, back));
+                        changes.insert(b.id.clone(), sg.geometry(&source.id, pin.kind, back));
                     }
                 }
             }
@@ -198,20 +202,21 @@ impl Widgets {
             return Err(AppError::invalid("请先在设置中开启此屏幕的桌面卡片。"));
         }
         let grid = Self::grid_for(layout, screen)?;
-        let mut at = widget_grid::anchor(&pin.geometry)
-            .unwrap_or_else(|| grid.nearest(pin.geometry.size, pin.geometry.x, pin.geometry.y));
+        let mut at = widget_grid::anchor(&pin.geometry).unwrap_or_else(|| {
+            grid.nearest(pin.kind, pin.geometry.size, pin.geometry.x, pin.geometry.y)
+        });
         at.size = size;
         if size != crate::preferences::CardSize::Small {
             at.half_row = at.half_row / 2 * 2;
         }
-        if !grid.valid(at) {
+        if !grid.valid(pin.kind, at) {
             return Err(AppError::new(
                 "desktopGridOccupied",
                 "周围空间不足，无法切换到此尺寸。",
                 false,
             ));
         }
-        let geometry = grid.geometry(&screen.id, at);
+        let geometry = grid.geometry(&screen.id, pin.kind, at);
         if !Self::decide_drop(layout, id, &geometry, true, screens)?.valid {
             return Err(AppError::new(
                 "desktopGridOccupied",
@@ -282,24 +287,24 @@ impl Widgets {
             .filter_map(|p| widget_grid::anchor(&p.geometry))
             .collect();
         let mut hints: Vec<_> = grid
-            .anchors(crate::preferences::CardSize::Small)
-            .filter(|a| occupied.iter().all(|b| !widget_grid::overlap(*a, *b)))
+            .anchors(pin.kind, crate::preferences::CardSize::Small)
+            .filter(|a| occupied.iter().all(|b| !widget_grid::overlap(pin.kind, *a, *b)))
             .filter_map(|a| {
                 let full = Anchor {
                     half_row: a.half_row / 2 * 2,
                     size: crate::preferences::CardSize::Medium,
                     ..a
                 };
-                if occupied.iter().all(|b| !widget_grid::overlap(full, *b)) {
-                    (a.half_row % 2 == 0).then_some((grid.rect(full), "empty"))
+                if occupied.iter().all(|b| !widget_grid::overlap(pin.kind, full, *b)) {
+                    (a.half_row % 2 == 0).then_some((grid.rect(pin.kind, full), "empty"))
                 } else {
-                    Some((grid.rect(a), "empty"))
+                    Some((grid.rect(pin.kind, a), "empty"))
                 }
             })
             .collect();
         if let Some(plan) = plan {
             hints.push((
-                grid.rect(widget_grid::anchor(&plan.geometry).unwrap()),
+                grid.rect(pin.kind, widget_grid::anchor(&plan.geometry).unwrap()),
                 if plan.valid { "valid" } else { "invalid" },
             ));
         }
@@ -438,7 +443,9 @@ mod tests {
         }
     }
     fn geometry(l: &Layout, s: &platform::Display, a: Anchor) -> Geometry {
-        Widgets::grid_for(l, s).unwrap().geometry(&s.id, a)
+        Widgets::grid_for(l, s)
+            .unwrap()
+            .geometry(&s.id, crate::widget_layout::PinKind::Device, a)
     }
     #[test]
     fn settings_snapshot_exposes_primary_without_renumbering_or_mutating_layout() {
@@ -632,7 +639,7 @@ mod tests {
             assert!(slots
                 .iter()
                 .skip(i + 1)
-                .all(|b| !widget_grid::overlap(*a, *b)));
+                .all(|b| !widget_grid::overlap(crate::widget_layout::PinKind::Device, *a, *b)));
         }
     }
     #[test]

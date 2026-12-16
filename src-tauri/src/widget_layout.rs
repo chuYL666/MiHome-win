@@ -90,6 +90,14 @@ pub struct Geometry {
     pub grid: Option<crate::widget_grid::Placement>,
     #[serde(default)]
     pub size: crate::preferences::CardSize,
+    /// 卡片占用的列数。监控卡片用 1/2/4 列呈现三种大小，其它卡片沿用
+    /// 1/1/2 列；缺省时按 size 推导以兼容旧数据。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub span: Option<u8>,
+    /// 视频卡片的目标宽高比（高/宽）。监控卡片为 9/16（16:9），表示
+    /// 卡片高度 = 宽度 × aspect，让画面完整铺满卡片、不产生黑边。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aspect: Option<f64>,
     pub monitor: String,
     pub x: f64,
     pub y: f64,
@@ -100,6 +108,8 @@ impl Default for Geometry {
         Self {
             grid: None,
             size: crate::preferences::CardSize::Medium,
+            span: None,
+            aspect: None,
             monitor: String::new(),
             x: 40.,
             y: 40.,
@@ -126,8 +136,14 @@ impl Geometry {
         }
         if let Some(p) = &self.grid {
             let (c, r) = p.preset.dimensions();
-            if p.column >= c
-                || p.half_row >= r * 2
+            let kind = if self.aspect.is_some() {
+                PinKind::Monitor
+            } else {
+                PinKind::Device
+            };
+            if p.column as u16 + crate::widget_grid::span(kind, self.size) as u16 > c as u16
+                || p.half_row as u16 + crate::widget_grid::half_rows(kind, self.size) as u16
+                    > (r as u16) * 2
                 || !p.step.is_finite()
                 || p.step < self.width
                 || p.step > 16384.
@@ -137,8 +153,16 @@ impl Geometry {
         }
         Ok(())
     }
+    pub fn span(&self) -> u8 {
+        self.span.unwrap_or_else(|| match self.size {
+            crate::preferences::CardSize::Large => 2,
+            _ => 1,
+        })
+    }
     pub fn actual_width(&self) -> f64 {
-        if self.size == crate::preferences::CardSize::Large {
+        if let (Some(p), Some(span)) = (&self.grid, self.span) {
+            self.width + (span as f64 - 1.) * p.step
+        } else if self.size == crate::preferences::CardSize::Large {
             self.width
                 + self
                     .grid
@@ -150,7 +174,9 @@ impl Geometry {
         }
     }
     pub fn height(&self) -> f64 {
-        if self.size == crate::preferences::CardSize::Small {
+        if let Some(aspect) = self.aspect {
+            self.actual_width() * aspect
+        } else if self.size == crate::preferences::CardSize::Small {
             (self.width * 0.8 - 12.) / 2.
         } else {
             self.width * 0.8
@@ -345,12 +371,15 @@ impl Layout {
                                 _ => return true,
                             };
                             let (c, r) = p.dimensions();
-                            a.column >= c
-                                || a.half_row >= r * 2
-                                || (a.size != crate::preferences::CardSize::Small
+                            a.column as u16
+                                + crate::widget_grid::span(pin.kind, a.size) as u16
+                                > c as u16
+                                || a.half_row as u16
+                                    + crate::widget_grid::half_rows(pin.kind, a.size) as u16
+                                    > (r as u16) * 2
+                                || (pin.kind != PinKind::Monitor
+                                    && a.size != crate::preferences::CardSize::Small
                                     && a.half_row % 2 != 0)
-                                || (a.size == crate::preferences::CardSize::Large
-                                    && a.column + 1 >= c)
                         })
                 })
             {
@@ -546,7 +575,7 @@ mod tests {
                 .entry("screen".into())
                 .or_default()
                 .insert(g.preset.key().into(), a);
-            p.geometry = g.geometry("screen", a);
+            p.geometry = g.geometry("screen", PinKind::Device, a);
         }
         let id = p.id.clone();
         next.pins.insert(id.clone(), p);
@@ -593,6 +622,8 @@ mod tests {
         let g = Geometry {
             grid: None,
             size: crate::preferences::CardSize::Medium,
+            span: None,
+            aspect: None,
             monitor: "removed".into(),
             x: 1300.,
             y: 900.,

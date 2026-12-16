@@ -356,6 +356,8 @@ pub fn fit_geometry(g: &Geometry) -> Result<Geometry> {
     Ok(Geometry {
         grid: g.grid.clone(),
         size: g.size,
+        span: g.span,
+        aspect: g.aspect,
         monitor: s.id,
         x: (r.x - s.x as f64) / s.scale,
         y: (r.y - s.y as f64) / s.scale,
@@ -454,6 +456,7 @@ pub struct Gesture {
     rect: PixelRect,
     scale: f64,
     size: crate::preferences::CardSize,
+    kind: crate::widget_layout::PinKind,
     sequence: Option<Arc<NativeSequence>>,
     preview: Option<PixelRect>,
     topology: String,
@@ -474,6 +477,11 @@ pub fn begin(geometry: &Geometry, kind: &str) -> Result<Gesture> {
         rect,
         scale: screen.scale,
         size: geometry.size,
+        kind: if geometry.aspect.is_some() {
+            crate::widget_layout::PinKind::Monitor
+        } else {
+            crate::widget_layout::PinKind::Device
+        },
         sequence: None,
         preview: None,
         topology: topology(),
@@ -593,7 +601,7 @@ fn grid_movement_at(
                 .min(work.y + (work.height - physical.height).max(0.));
         }
     }
-    let mut next = grid.geometry(&screen.id, grid.nearest(g.size, 0., 0.));
+    let mut next = grid.geometry(&screen.id, g.kind, grid.nearest(g.kind, g.size, 0., 0.));
     next.x = (physical.x - screen.x as f64) / screen.scale;
     next.y = (physical.y - screen.y as f64) / screen.scale;
     g.preview = Some(physical);
@@ -1656,6 +1664,7 @@ mod display_tests {
         let grid = super::super::super::Widgets::grid_for(&layout, &screens[0]).unwrap();
         let geometry = grid.geometry(
             "a",
+            crate::widget_layout::PinKind::Device,
             Anchor {
                 column: 2,
                 half_row: 2,
@@ -1672,6 +1681,7 @@ mod display_tests {
             rect,
             scale: 1.25,
             size: CardSize::Medium,
+            kind: crate::widget_layout::PinKind::Device,
             sequence: None,
             preview: None,
             topology: format!("{:?}", screens),

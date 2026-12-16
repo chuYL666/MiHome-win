@@ -70,6 +70,7 @@ pub struct Drag {
     pub owner: String,
     pub native: platform::Gesture,
     pub geometry: Geometry,
+    pub kind: crate::widget_layout::PinKind,
     pub snapshot: Arc<DragSnapshot>,
     pub candidate: Option<crate::widget_grid::Anchor>,
     pub candidate_monitor: String,
@@ -99,7 +100,7 @@ impl Drag {
     pub fn update_candidate(&mut self, id: &str) {
         let screen = self.snapshot.screens.iter().find(|screen| screen.id == self.geometry.monitor);
         let candidate = screen.and_then(|screen| Widgets::grid_for(&self.snapshot.layout, screen).ok())
-            .map(|grid| grid.nearest(self.geometry.size, self.geometry.x, self.geometry.y));
+            .map(|grid| grid.nearest(self.kind, self.geometry.size, self.geometry.x, self.geometry.y));
         if self.candidate == candidate && self.candidate_monitor == self.geometry.monitor { return; }
         self.candidate = candidate;
         self.candidate_monitor = self.geometry.monitor.clone();

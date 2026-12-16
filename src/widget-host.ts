@@ -308,7 +308,7 @@ class MonitorCard {
   if(shown){
    this.tile?.setResourcePaused(false);
    if(this.pendingOpen&&this.tile&&this.connection&&this.view&&this.generation!==undefined){
-    this.pendingOpen=false;this.connection.open({homeId:this.view.homeId,generation:this.generation},[this.tile.device.did]);
+    this.pendingOpen=false;this.connection.setPollingPaused(false);this.connection.open({homeId:this.view.homeId,generation:this.generation},[this.tile.device.did]);
    }else this.connection?.setPollingPaused(false);
    this.scheduleRegions();
   }else{
@@ -349,6 +349,9 @@ class MonitorCard {
   more.setAttribute('aria-label','监控画面选项');more.setAttribute('aria-haspopup','menu');
   const head=element('div','widget-monitor-head',title,more);
   card.append(head);this.card=card;this.titleText=text;
+  // 工具栏默认隐藏，悬停显示、移走收起；class 变化会被 MutationObserver 捕获并重算可点区域。
+  card.addEventListener('pointerenter',()=>card.classList.add('is-hovering'));
+  card.addEventListener('pointerleave',()=>card.classList.remove('is-hovering'));
   this.drag.bind(card,report);this.surface.replaceChildren(card);this.root.replaceChildren(this.surface);
  }
  private teardownStream(){
