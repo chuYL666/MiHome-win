@@ -119,6 +119,14 @@ impl Default for Geometry {
 }
 impl Geometry {
     pub fn validate(&self) -> Result<()> {
+        let kind = if self.aspect.is_some() {
+            PinKind::Monitor
+        } else {
+            PinKind::Device
+        };
+        self.validate_for(kind)
+    }
+    pub fn validate_for(&self, kind: PinKind) -> Result<()> {
         if !self.x.is_finite()
             || !self.y.is_finite()
             || !self.width.is_finite()
@@ -136,11 +144,6 @@ impl Geometry {
         }
         if let Some(p) = &self.grid {
             let (c, r) = p.preset.dimensions();
-            let kind = if self.aspect.is_some() {
-                PinKind::Monitor
-            } else {
-                PinKind::Device
-            };
             if p.column as u16 + crate::widget_grid::span(kind, self.size) as u16 > c as u16
                 || p.half_row as u16 + crate::widget_grid::half_rows(kind, self.size) as u16
                     > (r as u16) * 2
@@ -359,7 +362,7 @@ impl Layout {
             if pin.kind == PinKind::Monitor && data_pin_kind(&pin.did).is_some() {
                 return Err(AppError::invalid("桌面监控卡片身份无效。"));
             }
-            pin.geometry.validate()?;
+            pin.geometry.validate_for(pin.kind)?;
             if pin.layouts.len() > 128
                 || pin.layouts.iter().any(|(monitor, profiles)| {
                     monitor.len() > 512
@@ -397,6 +400,51 @@ impl Layout {
         }
         Ok(())
     }
+    /// 兼容 1.3.x 保存的监控卡片：旧配置没有 aspect/span，且中号卡片只占 1 列。
+    /// 升级到 1.4 的 2 列网格后，把仍有效的旧卡片迁移到最近的可放置位置，
+    /// 避免整份配置校验失败被当成损坏文件而丢失所有桌面卡片。
+    pub fn migrate(&mut self) {
+        use crate::widget_grid::{half_rows, span, Preset, MONITOR_ASPECT};
+        for pin in self.pins.values_mut() {
+            if pin.kind != PinKind::Monitor {
+                continue;
+            }
+            let geometry = &mut pin.geometry;
+            if geometry.aspect.is_none() {
+                geometry.aspect = Some(MONITOR_ASPECT);
+            }
+            if geometry.span.is_none() {
+                geometry.span = Some(span(PinKind::Monitor, geometry.size));
+            }
+            let row_span = half_rows(PinKind::Monitor, geometry.size);
+            if let Some(placement) = &mut geometry.grid {
+                let (columns, rows) = placement.preset.dimensions();
+                let column_span = span(PinKind::Monitor, geometry.size);
+                placement.column = placement.column.min(columns.saturating_sub(column_span));
+                placement.half_row = placement
+                    .half_row
+                    .min(rows.saturating_mul(2).saturating_sub(row_span))
+                    & !1;
+            }
+            for profiles in pin.layouts.values_mut() {
+                for (key, anchor) in profiles.iter_mut() {
+                    let preset = match key.as_str() {
+                        "6x4" => Preset::Six,
+                        "8x6" => Preset::Eight,
+                        _ => continue,
+                    };
+                    let (columns, rows) = preset.dimensions();
+                    let column_span = span(PinKind::Monitor, anchor.size);
+                    let rows_needed = half_rows(PinKind::Monitor, anchor.size);
+                    anchor.column = anchor.column.min(columns.saturating_sub(column_span));
+                    anchor.half_row = anchor
+                        .half_row
+                        .min(rows.saturating_mul(2).saturating_sub(rows_needed))
+                        & !1;
+                }
+            }
+        }
+    }
     pub fn existing(&self, scope: &str, home: &str, did: &str) -> Option<&Pin> {
         self.pins
             .values()
@@ -420,6 +468,10 @@ impl Store {
                 .ok()
                 .filter(|b| b.len() <= 2 * 1024 * 1024)
                 .and_then(|b| serde_json::from_slice::<Layout>(&b).ok())
+                .map(|mut l| {
+                    l.migrate();
+                    l
+                })
                 .filter(|l| l.validate().is_ok());
             match parsed {
                 Some(l) => {
@@ -875,6 +927,48 @@ mod monitor_pin_tests {
         assert!(restored.monitor_pin("account", "home", "cam-1").is_some());
         // 普通设备卡片的查找不会被监控卡片顶掉。
         assert!(!restored.existing("account", "home", "cam-1").unwrap().is_monitor());
+    }
+
+    #[test]
+    fn legacy_monitor_card_missing_aspect_is_migrated_instead_of_lost() {
+        let path =
+            std::env::temp_dir().join(format!("widget-legacy-{}.json", uuid::Uuid::new_v4()));
+        let id = "e3db626b-7253-4600-bbae-b8b836c12a53";
+        let legacy = serde_json::json!({
+            "version": 3,
+            "grids": {},
+            "displays": {"screen": {"enabled": true, "padding": {"top": 0, "right": 0, "bottom": 0, "left": 0}}},
+            "pins": {
+                id: {
+                    "kind": "monitor",
+                    "id": id,
+                    "scope": "account",
+                    "homeId": "home",
+                    "did": "1034334793",
+                    "fingerprint": "fp",
+                    "name": "老家二楼",
+                    "layouts": {"screen": {"6x4": {"column": 5, "halfRow": 0, "size": "medium"}}},
+                    "geometry": {
+                        "size": "medium",
+                        "monitor": "screen",
+                        "x": 1335.33,
+                        "y": 22.43,
+                        "width": 252.67,
+                        "grid": {"preset": "6x4", "column": 5, "halfRow": 0, "step": 264.67}
+                    }
+                }
+            }
+        });
+        std::fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+        let restored = Store::new(path.clone()).unwrap();
+        let pin = &restored.layout.pins[id];
+        assert_eq!(pin.kind, PinKind::Monitor);
+        assert_eq!(pin.geometry.aspect, Some(crate::widget_grid::MONITOR_ASPECT));
+        assert_eq!(pin.geometry.span, Some(2));
+        assert_eq!(pin.geometry.grid.as_ref().unwrap().column, 4);
+        assert_eq!(pin.layouts["screen"]["6x4"].column, 4);
+        restored.layout.validate().unwrap();
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

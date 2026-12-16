@@ -20,29 +20,28 @@ const MAX_PACKAGE: u64 = 256 * 1024 * 1024;
 /// keeps serving. A source that stops sending data for this long is abandoned
 /// in favour of the other mirror instead of leaving the user on a frozen bar.
 const STALL: Duration = Duration::from_secs(10);
-/// 检查更新先走下载站镜像，最多等这么久；镜像失败、超时或版本落后时
-/// 立刻回退 GitHub 发布接口。
-const SITE_FALLBACK_DELAY: Duration = Duration::from_secs(8);
-/// The household download site mirrors every release asset under `gh/`, which is
-/// usually much faster than the GitHub asset CDN in mainland China. The share
-/// code is the site's public gate; it is part of the URL, not a credential.
-const SITE_HOST: &str = "fcbox-apk-center.app.workbuddy.host";
-const SITE_SHARECODE: &str = "53XWPMSNJ2";
-fn site_url(name: &str) -> String {
-    format!("https://{SITE_HOST}/gh/{name}?sharecode={SITE_SHARECODE}")
+/// 检查更新先走码云镜像，最多等这么久；镜像失败或版本落后时立刻回退 GitHub 直链。
+const MIRROR_FALLBACK_DELAY: Duration = Duration::from_secs(8);
+/// 码云镜像：公开的源码仓库 `downloads` 分支，只保留当前版本的两个包和小清单。
+/// 走码云原始文件地址，国内不经过 GitHub CDN；清单里的包地址同样改写到这里。
+const GITEE_REPOSITORY: &str = "CHUYONGLIN/mihome-wins";
+const GITEE_MIRROR_REF: &str = "downloads";
+const GITEE_HOST: &str = "gitee.com";
+const GITEE_RAW_HOST: &str = "raw.giteeusercontent.com";
+fn gitee_url(name: &str) -> String {
+    format!("https://{GITEE_HOST}/{GITEE_REPOSITORY}/raw/{GITEE_MIRROR_REF}/{name}")
 }
-/// Every site download must stay on the mirror path with the public gate.
-fn site_asset(url: &url::Url) -> bool {
+fn gitee_asset(url: &url::Url) -> bool {
     url.scheme() == "https"
-        && url.host_str() == Some(SITE_HOST)
+        && url.host_str() == Some(GITEE_HOST)
         && url.port().is_none()
         && url.username().is_empty()
         && url.password().is_none()
         && url.fragment().is_none()
-        && url.path().starts_with("/gh/")
-        && url
-            .query()
-            .is_some_and(|query| query == format!("sharecode={SITE_SHARECODE}"))
+        && url.query().is_none()
+        && url.path().starts_with(&format!(
+            "/{GITEE_REPOSITORY}/raw/{GITEE_MIRROR_REF}/"
+        ))
 }
 
 #[derive(Clone, Serialize)]
@@ -58,7 +57,7 @@ pub struct Status {
     pub checked_at: Option<String>,
     pub downloaded_bytes: u64,
     pub total_bytes: Option<u64>,
-    /// 当前实际使用的下载源：`下载站` 或 `GitHub`，未开始下载时为空。
+    /// 当前实际使用的下载源：`码云` 或 `GitHub`，未开始下载时为空。
     pub source: Option<String>,
     /// 最近一次测得的下载速度（字节/秒），下载结束或失败后清空。
     pub speed: Option<u64>,
@@ -120,6 +119,8 @@ fn client() -> Result<reqwest::Client> {
                             | "api.github.com"
                             | "release-assets.githubusercontent.com"
                             | "objects.githubusercontent.com"
+                            | GITEE_HOST
+                            | GITEE_RAW_HOST
                     )
                 )
             {
@@ -264,11 +265,10 @@ impl Updates {
             }
         )
     }
-    /// The mirrored manifest is one small request on the CDN that also serves the
-    /// package, so a mainland connection pays no GitHub round trip. Any failure
-    /// falls back to the GitHub discovery below.
-    async fn site_discover(&self, app: &tauri::AppHandle) -> Result<Option<Discovery>> {
-        let manifest: serde_json::Value = json_get(&self.client, &site_url("latest.json")).await?;
+    /// 码云清单优先：命中新版本直接返回；镜像确认当前是最新版时仍做一次
+    /// 有超时的 GitHub 直链检查防止镜像滞后，但 GitHub 不通不再算检查失败。
+    async fn gitee_discover(&self, app: &tauri::AppHandle) -> Result<Option<Discovery>> {
+        let manifest: serde_json::Value = json_get(&self.client, &gitee_url("latest.json")).await?;
         let remote = semver::Version::parse(
             manifest["version"]
                 .as_str()
@@ -277,10 +277,12 @@ impl Updates {
         )
         .map_err(|_| issue("发布版本号无效。"))?;
         let local = semver::Version::parse(env!("CARGO_PKG_VERSION")).unwrap();
-        if remote <= local {
-            // The mirror has no newer build (stale or equal). Force the GitHub
-            // direct check instead of answering "already up to date" too early.
-            return Err(issue("站内更新信息不是更新版本。"));
+        if remote < local {
+            // 镜像落后于当前版本，需要继续回退 GitHub 检查。
+            return Err(issue("镜像更新信息落后于当前版本。"));
+        }
+        if remote == local {
+            return Ok(None);
         }
         self.change(app, |s| {
             s.latest_version = Some(remote.to_string());
@@ -297,17 +299,16 @@ impl Updates {
         let name = self.package_name(&remote);
         let tag = format!("v{remote}");
         let announced = &update.download_url;
-        let trusted = site_asset(announced) || release_asset(announced, &tag, &name);
+        let trusted = gitee_asset(announced) || release_asset(announced, &tag, &name);
         if update.version.trim_start_matches('v') != remote.to_string()
             || !trusted
             || !announced.path().ends_with(&name)
         {
             return Err(issue("更新包与当前版本或平台不匹配。"));
         }
-        // Prefer the mirrored package bytes; GitHub stays as automatic fallback
-        // inside download_bytes if the mirror stalls.
+        // 包地址统一改写成码云镜像；下载失败时 download_bytes 会回退 GitHub。
         update.download_url =
-            url::Url::parse(&site_url(&name)).map_err(|_| issue("更新地址无效。"))?;
+            url::Url::parse(&gitee_url(&name)).map_err(|_| issue("更新地址无效。"))?;
         Ok(Some(Discovery::Signed(update)))
     }
     /// GitHub 发布里的签名清单直链：不经过 api.github.com，不受匿名 API
@@ -353,15 +354,10 @@ impl Updates {
         }
         Ok(Some(Discovery::Signed(update)))
     }
-    async fn discover(&self, app: &tauri::AppHandle) -> Result<Option<Discovery>> {
-        // 先查下载站镜像，最多等 SITE_FALLBACK_DELAY（8 秒）。镜像报错、超时、
-        // 或者镜像版本不比当前版本高（说明镜像落后）时，立刻检查 GitHub 直链。
-        if let Ok(Ok(found)) = tokio::time::timeout(SITE_FALLBACK_DELAY, self.site_discover(app)).await {
-            return Ok(found);
-        }
-        if let Ok(found) = self.github_manifest_discover(app).await {
-            return Ok(found);
-        }
+    async fn github_api_discover(
+        &self,
+        app: &tauri::AppHandle,
+    ) -> Result<Option<Discovery>> {
         let release: Release = json_get(
             &self.client,
             &format!("https://api.github.com/repos/{REPOSITORY}/releases/latest"),
@@ -394,6 +390,30 @@ impl Updates {
             notes: release.body.clone(),
             url,
         }))
+    }
+    async fn discover(&self, app: &tauri::AppHandle) -> Result<Option<Discovery>> {
+        // 检查顺序：码云镜像 → GitHub 发布直链 → GitHub API。
+        // 码云返回错误、超时或版本落后时继续 GitHub；码云确认当前已是最新版时，
+        // GitHub 只做有超时保护的最佳努力，不能把“已是最新”变成检查失败。
+        match tokio::time::timeout(MIRROR_FALLBACK_DELAY, self.gitee_discover(app)).await {
+            Ok(Ok(Some(found))) => return Ok(Some(found)),
+            Ok(Ok(None)) => {
+                if let Ok(Ok(Some(found))) = tokio::time::timeout(
+                    MIRROR_FALLBACK_DELAY,
+                    self.github_manifest_discover(app),
+                )
+                .await
+                {
+                    return Ok(Some(found));
+                }
+                return Ok(None);
+            }
+            Ok(Err(_)) | Err(_) => {}
+        }
+        if let Ok(found) = self.github_manifest_discover(app).await {
+            return Ok(found);
+        }
+        self.github_api_discover(app).await
     }
     async fn signed_update(
         &self,
@@ -573,16 +593,20 @@ impl Updates {
     fn package_sources(&self, update: &Update) -> Vec<(&'static str, url::Url)> {
         let url = &update.download_url;
         let name = url.path().rsplit('/').next().unwrap_or_default().to_string();
-        let mirrored = site_asset(url);
-        let mut sources = vec![(if mirrored { "下载站" } else { "GitHub" }, url.clone())];
         let version = update.version.trim_start_matches('v');
-        let alternate = if mirrored {
-            format!("https://github.com/{REPOSITORY}/releases/download/v{version}/{name}")
+        let github = format!("https://github.com/{REPOSITORY}/releases/download/v{version}/{name}");
+        let ordered: Vec<(&'static str, String)> = if gitee_asset(url) {
+            vec![("码云", url.to_string()), ("GitHub", github)]
         } else {
-            site_url(&name)
+            vec![("GitHub", url.to_string()), ("码云", gitee_url(&name))]
         };
-        if let Ok(parsed) = url::Url::parse(&alternate) {
-            sources.push((if mirrored { "GitHub" } else { "下载站" }, parsed));
+        let mut sources = Vec::new();
+        for (label, raw) in ordered {
+            if let Ok(parsed) = url::Url::parse(&raw) {
+                if !sources.iter().any(|(_, existing): &(&str, url::Url)| existing == &parsed) {
+                    sources.push((label, parsed));
+                }
+            }
         }
         sources
     }
@@ -752,7 +776,7 @@ pub fn open_app_download(url: String) -> Result<()> {
         && parsed
             .path()
             .starts_with(&format!("/{REPOSITORY}/releases/download/"));
-    if !github && !site_asset(&parsed) {
+    if !github && !gitee_asset(&parsed) {
         return Err(issue("下载地址无效。"));
     }
     crate::platform_paths::open_browser(&url).map_err(|_| issue("无法打开下载页。"))
