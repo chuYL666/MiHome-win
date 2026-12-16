@@ -106,6 +106,7 @@ impl Widgets {
         }
     }
     pub(super) fn ensure_grid(&self) -> Result<()> {
+        self.ensure_displays_initialized();
         let scope = self.current_scope()?;
         let mut store = self.store.lock().unwrap();
         let next = Self::normalized(store.layout.clone(), &scope, &platform::displays())?;
@@ -334,6 +335,7 @@ pub async fn desktop_widget_grids(
 ) -> Result<serde_json::Value> {
     main_only(&window)?;
     let w = app.state::<Arc<Widgets>>();
+    w.ensure_displays_initialized();
     if let Some(monitor) = monitor {
         let _lifecycle = w.lifecycle.lock().await;
         if !w.gestures.lock().unwrap().is_empty()

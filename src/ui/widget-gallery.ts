@@ -76,7 +76,7 @@ export function openWidgetGallery(options:WidgetGalleryOptions):HTMLDialogElemen
    return;
   }
   if(!enabled){
-   body.append(element('p','widget-gallery-empty','没有检测到可放置组件的桌面显示器，接上显示器或关闭「仅主屏」后再试。'));
+   body.append(element('p','widget-gallery-empty','还没有开启可放置桌面卡片的显示器，请到「设置 → 桌面卡片」开启对应屏幕后再试。'));
   }
 
   const dataBox=section('数据看板','温度、湿度、用电、用水各一张，固定后数据跟首页看板同源。');

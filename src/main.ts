@@ -379,7 +379,8 @@ export class App {
   private widgetIntents=new Map<string,HomeCardIntent>();
   private async refreshWidgetSupport():Promise<void>{try{this.widgetSupport=await desktopWidgets.support();}catch{this.widgetSupport={supported:false,reason:null,pins:[]};}if(!this.disposed)this.patchDashboard();}
   /** 桌面小组件面板：把数据看板、监控画面、设备卡片三类可固定组件集中列出来，不用再去右键菜单里找。 */
-  private showWidgetGallery():void{
+  private async showWidgetGallery():Promise<void>{
+    await this.refreshWidgetSupport();
     openWidgetGallery({
       support:()=>this.widgetSupport,
       homeId:()=>this.snapshot?.homeId,
@@ -1377,7 +1378,7 @@ export class App {
       element('p', 'home-greeting-clock', element('span', 'home-greeting-time', clockText()), element('span', 'home-greeting-sep', '|'), element('span', 'home-greeting-date', dateText())),
     );
     top.append(picker,greeting,actions);main.append(top);
-    if(this.accountMenuOpen)main.append(dropdownMenu({label:'账号菜单',className:'account-menu',id:'account-actions-menu',items:[{value:'widgets',label:'桌面小组件',className:'account-menu-item',focusKey:'account-menu-widgets'},{value:'settings',label:'设置',className:'account-menu-item',focusKey:'account-menu-settings'},{value:'profile',label:'个人信息',className:'account-menu-item',focusKey:'account-menu-profile'}],choose:value=>{this.accountMenuOpen=false;if(value==='widgets'){this.showWidgetGallery();}else if(value==='settings'){this.settingsView=createSettingsViewState();this.monitorSettingsReturn=undefined;this.settingsOpen=true;}else this.accountOpen=true;this.render();},dismiss:()=>{this.accountMenuOpen=false;this.render();this.root.querySelector<HTMLButtonElement>('.home-account')?.focus({preventScroll:true});}}));
+    if(this.accountMenuOpen)main.append(dropdownMenu({label:'账号菜单',className:'account-menu',id:'account-actions-menu',items:[{value:'widgets',label:'桌面小组件',className:'account-menu-item',focusKey:'account-menu-widgets'},{value:'settings',label:'设置',className:'account-menu-item',focusKey:'account-menu-settings'},{value:'profile',label:'个人信息',className:'account-menu-item',focusKey:'account-menu-profile'}],choose:value=>{this.accountMenuOpen=false;if(value==='widgets'){void this.showWidgetGallery();}else if(value==='settings'){this.settingsView=createSettingsViewState();this.monitorSettingsReturn=undefined;this.settingsOpen=true;}else this.accountOpen=true;this.render();},dismiss:()=>{this.accountMenuOpen=false;this.render();this.root.querySelector<HTMLButtonElement>('.home-account')?.focus({preventScroll:true});}}));
     if(this.homeMenuOpen)main.append(dropdownMenu({label:'切换家庭',className:'home-menu',id:'home-switcher-menu',selection:true,items:this.homes.map(home=>({value:home.id,label:`${home.name}${home.shared?' · 共享':''}`,selected:home.id===this.selectedHomeId,className:'home-choice',focusKey:`home-choice-${home.id}`})),choose:value=>{this.homeMenuOpen=false;void this.selectHome(value,true);},dismiss:()=>{this.homeMenuOpen=false;this.render();this.root.querySelector<HTMLButtonElement>('.home-title')?.focus({preventScroll:true});}}));
     const rooms = element('nav', 'room-tabs'); rooms.setAttribute('aria-label', '房间');
     rooms.append(button('场景',`room-tab${this.roomId==='@scenes'?' active':''}`,()=>{this.roomId='@scenes';this.render();void this.scenes.load();void this.scenes.loadEnvironment(this.sceneDevices());}));

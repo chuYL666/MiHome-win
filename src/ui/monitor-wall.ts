@@ -31,6 +31,8 @@ export class MonitorWall {
  private pageRequest?:number;
  private presetKey?:string;private preferredPreset?:MonitorPreset;private maxPreset:MonitorPreset=4;private preset:MonitorPreset=4;
  private visibleKey?:string;private chosenDids?:Set<string>;private picker?:HTMLDialogElement;
+ /** 自定义勾选变化后通知外层刷新筛选按钮文案。 */
+ onSelectionChanged?:()=>void;
  /** 在线/离线筛选：与首页设备图标卡片共用同一份偏好。 */
  private statusFilter:DeviceStatusFilter=readDeviceStatusFilter();
  private deferredRoster=false;
@@ -133,7 +135,16 @@ export class MonitorWall {
    }
    this.reveal();
   }else for(const device of devices){const tile=this.tiles.get(device.did);if(tile)tile.setDevice(device);}
-  this.updatePagination();this.updateSplitMenu();this.layout();
+  this.updatePagination();this.updateSplitMenu();this.layout();this.onSelectionChanged?.();
+ }
+ /** 当前是否启用了自定义摄像头勾选，以及实际显示的台数。 */
+ get customSelection():number|undefined{return this.chosenDids?this.order.length:undefined;}
+ /** 回到显示当前筛选下的全部摄像头，删除自定义勾选记录。 */
+ clearCameraSelection():void{
+  if(this.chosenDids===undefined)return;
+  this.chosenDids=undefined;
+  if(this.visibleKey)try{localStorage.removeItem(this.visibleKey);}catch{/* 仅影响下次启动的勾选记忆 */}
+  this.page=0;this.pageRequest=0;this.refreshSelection();this.onSelectionChanged?.();
  }
  private pageBusy():boolean{return this.detailOpening||!!this.detail||[...this.tiles.values()].some(tile=>tile.protectedWork);}
  private refreshSelection():void{
@@ -233,7 +244,7 @@ export class MonitorWall {
   return {visible:this.order.length,total};
  }
  /** 勾选要显示哪几台摄像头；勾一下立即生效并记住，下次打开还是这份选择。 */
- private async openCameraPicker():Promise<void>{
+ async openCameraPicker():Promise<void>{
   if(!this.enabled||this.paused||this.detail||this.detailOpening)return;
   const plan=this.selection;if(!plan)return;
   this.closeSplitMenu();
@@ -259,6 +270,7 @@ export class MonitorWall {
    this.chosenDids=new Set(chosen);
    writeMonitorVisible(this.visibleKey,[...chosen]);
    this.page=0;this.pageRequest=0;this.refreshSelection();
+   this.onSelectionChanged?.();
   };
   title.textContent=`选择摄像头（${selectedCount()}/${devices.length}）`;
   for(const device of devices){

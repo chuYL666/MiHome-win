@@ -78,8 +78,11 @@ let statusDismiss:()=>void=()=>{};
 let statusFilter=readDeviceStatusFilter();
 const STATUS_LABEL:Record<DeviceStatusMode,string>={all:'全部摄像头',online:'只看在线',offline:'只看离线'};
 function syncStatusButton():void{
- statusButton.textContent=`筛选 · ${STATUS_LABEL[deviceStatusMode(statusFilter)]}`;
+ const custom=wall.customSelection;
+ statusButton.textContent=custom!==undefined?`筛选 · 自定义（${custom} 台）`:`筛选 · ${STATUS_LABEL[deviceStatusMode(statusFilter)]}`;
+ statusButton.title=custom!==undefined?'当前只显示自定义勾选的摄像头':'按在线状态或自定义选择筛选摄像头';
 }
+wall.onSelectionChanged=syncStatusButton;
 function closeStatusMenu():void{
  statusDismiss();statusDismiss=()=>{};statusMenu?.remove();statusMenu=undefined;
  statusButton.setAttribute('aria-expanded','false');
@@ -88,12 +91,18 @@ function openStatusMenu():void{
  if(statusMenu){closeStatusMenu();return;}
  if(hasOpenDropdown())return;
  const modes:DeviceStatusMode[]=['all','online','offline'];
- const current=deviceStatusMode(statusFilter);
+ const current=deviceStatusMode(statusFilter),custom=wall.customSelection;
+ const items=[
+  ...modes.map(mode=>({value:mode,label:STATUS_LABEL[mode],selected:custom===undefined&&mode===current})),
+  {value:'custom',label:custom!==undefined?`自定义选择摄像头（已选 ${custom} 台）…`:'自定义选择摄像头…',selected:custom!==undefined,className:'monitor-status-custom'},
+ ];
  statusMenu=dropdownMenu({label:'筛选摄像头',id:'monitor-status-menu',className:'monitor-status-menu',selection:true,
-  items:modes.map(mode=>({value:mode,label:STATUS_LABEL[mode],selected:mode===current})),
+  items,
   choose:value=>{
    closeStatusMenu();
+   if(value==='custom'){void wall.openCameraPicker();return;}
    const mode=modes.find(item=>item===value);if(!mode)return;
+   wall.clearCameraSelection();
    applyStatusFilter(deviceStatusFilter(mode));
   }});
  document.body.append(statusMenu);
@@ -139,6 +148,7 @@ function load():Promise<void>{
    homeButton.textContent=currentHome?`家庭 · ${homeName(currentHome)}`:'切换家庭';
    notice.hidden=true;
    wall.updateAll(scoped(catalog,homeId));
+   syncStatusButton();
   }catch(error){report(normalizeError(error).message);}
  })().finally(()=>{flight=undefined;});
  return flight;
@@ -164,6 +174,7 @@ void listen<DeviceStatusFilter>('device-status-filter-changed',event=>{
  if(show.online===statusFilter.online&&show.offline===statusFilter.offline)return;
  statusFilter={online:show.online,offline:show.offline};
  writeDeviceStatusFilter(statusFilter);
+ wall.clearCameraSelection();
  syncStatusButton();
  wall.setStatusFilter(statusFilter);
 }).catch(()=>{});

@@ -373,6 +373,7 @@ impl Widgets {
             dashboard_cache: tokio::sync::Mutex::new(HashMap::new()),
             started: Instant::now(),
         });
+        widgets.ensure_displays_initialized();
         app.manage(widgets.clone());
         let mut changes = app.state::<AppState>().card_changes.subscribe();
         let observer = Arc::downgrade(&widgets);
@@ -547,7 +548,26 @@ impl Widgets {
         }
         self.schedule_hosts();
     }
+    /// Enable connected displays once when their identifiers have never been configured.
+    /// Keeps explicit per-display choices respected but fixes fresh installs / changed ids.
+    fn ensure_displays_initialized(&self) {
+        if !platform::supported() {
+            return;
+        }
+        let ids: Vec<String> = platform::displays().iter().map(|s| s.id.clone()).collect();
+        let mut store = self.store.lock().unwrap();
+        if store.failure.is_some() {
+            return;
+        }
+        let mut next = store.layout.clone();
+        if next.enable_unconfigured_displays(&ids) {
+            if store.save(next.clone()).is_err() {
+                store.layout = next;
+            }
+        }
+    }
     pub async fn support(&self) -> Support {
+        self.ensure_displays_initialized();
         let scope = self.app.state::<AppState>().account_scope().await.ok();
         let failure = self.store.lock().unwrap().failure.clone();
         let supported = platform::supported() && failure.is_none();

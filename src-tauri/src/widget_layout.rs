@@ -326,6 +326,25 @@ impl Layout {
     pub fn display(&self, id: &str) -> DisplayPreferences {
         self.displays.get(id).copied().unwrap_or_default()
     }
+    /// Fresh installs and new monitor identifiers have no saved preference yet. Enable the
+    /// connected displays once so desktop cards work out of the box; if any current display
+    /// already has a saved choice, keep it untouched (including an explicit "all off").
+    pub fn enable_unconfigured_displays(&mut self, ids: &[String]) -> bool {
+        if ids.is_empty() || ids.iter().any(|id| self.displays.contains_key(id)) {
+            return false;
+        }
+        for id in ids {
+            self.displays.insert(
+                id.clone(),
+                DisplayPreferences {
+                    enabled: true,
+                    padding: Padding::default(),
+                },
+            );
+        }
+        self.version = 3;
+        true
+    }
     pub fn validate(&self) -> Result<()> {
         if ![1, 2, 3].contains(&self.version)
             || self.pins.len() > 512
@@ -790,6 +809,35 @@ mod tests {
 #[cfg(test)]
 mod display_settings_tests {
     use super::*;
+    #[test]
+    fn fresh_layout_enables_unconfigured_connected_displays_only() {
+        let mut fresh = Layout::default();
+        assert!(fresh.enable_unconfigured_displays(&["a".into(), "b".into()]));
+        assert!(fresh.display("a").enabled && fresh.display("b").enabled);
+        assert!(!fresh.enable_unconfigured_displays(&["a".into(), "b".into()]));
+
+        let mut explicit = Layout::default();
+        explicit.displays.insert(
+            "a".into(),
+            DisplayPreferences {
+                enabled: false,
+                padding: Padding::default(),
+            },
+        );
+        assert!(!explicit.enable_unconfigured_displays(&["a".into(), "b".into()]));
+        assert!(!explicit.display("b").enabled);
+
+        let mut moved = Layout::default();
+        moved.displays.insert(
+            "old".into(),
+            DisplayPreferences {
+                enabled: true,
+                padding: Padding::default(),
+            },
+        );
+        assert!(moved.enable_unconfigured_displays(&["new".into()]));
+        assert!(moved.display("new").enabled);
+    }
     #[test]
     fn old_layouts_default_off_and_backup_only_before_first_write() {
         let path =
