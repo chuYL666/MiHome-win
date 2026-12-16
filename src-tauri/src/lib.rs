@@ -382,6 +382,19 @@ mod desktop {
             .await
     }
     #[tauri::command]
+    async fn camera_probe(
+        state: tauri::State<'_, AppState>,
+        home_id: String,
+        generation: u64,
+        did: String,
+        cmd: u32,
+        payload: String,
+    ) -> Result<crate::camera::media_control::Reply> {
+        state
+            .camera_probe(home_id, generation, did, cmd, payload)
+            .await
+    }
+    #[tauri::command]
     async fn camera_microphone(
         state: tauri::State<'_, AppState>,
         home_id: String,
@@ -1597,6 +1610,7 @@ mod desktop {
                 change_vacuum,
                 doorbell_cloud,
                 camera_command,
+                camera_probe,
                 camera_microphone,
                 read_camera,
                 stop_camera,

@@ -452,6 +452,15 @@ impl AppState {
     /// Write the camera's zoom ratio through the standard MIoT property (6.23).
     /// Detail pages and monitor tiles share this path; `self` must be the state that
     /// owns `device` so member-home (shared) cameras validate against their own scope.
+    /// 面板里是否存在标准 MIoT 变焦属性 6.23（zoom-ratio，10–90）。
+    /// CW700S 等机型有，cw701 等机型没有，只能走 MISS 0x212。
+    pub(crate) async fn zoom_supported_by_panel(&self, device: &Device) -> Result<bool> {
+        let schema = self.specs.panel(device).await?;
+        Ok(schema
+            .services
+            .iter()
+            .any(|s| s.siid == 6 && s.properties.iter().any(|p| p.piid == 23)))
+    }
     pub(crate) async fn apply_camera_zoom(
         &self,
         home_id: &str,
@@ -508,13 +517,14 @@ impl AppState {
         {
             return Err(AppError::invalid("此共享设备仅有读取权限。"));
         }
-        // 变焦走 MIoT 属性 set_properties（siid 6 / piid 23 zoom-ratio，10–90
-        // 对应 1×–9×）：双摄机型由固件自行切换长短焦。此前猜测的 MISS 0x212
-        // 指令回包成功但画面不变，实机确认无效，改走这条标准 MIoT 通道。
+        // 面板有 6.23（zoom-ratio，10–90 对应 1×–9×）的机型走 MIoT 属性；
+        // 没有该属性的机型（cw701）走 MISS 0x212，交给摄像头会话发送。
         if let crate::camera::media_control::Operation::Zoom { value } = operation {
-            return self
-                .apply_camera_zoom(&home_id, generation, &cloud, &device, value)
-                .await;
+            if self.zoom_supported_by_panel(&device).await? {
+                return self
+                    .apply_camera_zoom(&home_id, generation, &cloud, &device, value)
+                    .await;
+            }
         }
         let recording = destination.map(|path| crate::camera::media_control::RecordSettings {
             path,
@@ -532,6 +542,29 @@ impl AppState {
                 &session_id,
                 operation,
                 recording,
+            )
+            .await?;
+        self.inner.lock().await.check(&home_id, generation)?;
+        Ok(reply)
+    }
+    pub async fn camera_probe(
+        &self,
+        home_id: String,
+        generation: u64,
+        did: String,
+        cmd: u32,
+        payload: String,
+    ) -> Result<crate::camera::media_control::Reply> {
+        let session_id = self.cameras.active_id(&home_id, generation, &did)?;
+        let reply = self
+            .cameras
+            .command(
+                &home_id,
+                generation,
+                &did,
+                &session_id,
+                crate::camera::media_control::Operation::Probe { cmd, payload },
+                None,
             )
             .await?;
         self.inner.lock().await.check(&home_id, generation)?;

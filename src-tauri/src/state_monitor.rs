@@ -41,18 +41,19 @@ impl AppState {
             .detail_operation(&target, &lease_id, &operation)?;
         let (stream, session) = self.monitors.detail_route(&target, &lease_id, None)?;
         let confirmed_operation = operation.clone();
-        // Zoom is not a MISS command: write MIoT 6.23 through the state that owns
-        // the device (member/shared homes use a scoped camera context).
+        // 面板有 MIoT 6.23 的机型写属性；没有的机型（cw701）继续走 MISS 0x212。
         if let Operation::Zoom { value } = operation {
             let (owner, cloud, device) = self.monitor_scope(&target).await?;
             let state = owner.as_ref().unwrap_or(self);
-            let reply = state
-                .apply_camera_zoom(&target.home_id, target.generation, &cloud, &device, value)
-                .await?;
-            self.monitor_device(&target).await?;
-            self.monitors
-                .detail_confirmed(&target, &lease_id, &confirmed_operation)?;
-            return Ok(reply);
+            if state.zoom_supported_by_panel(&device).await? {
+                let reply = state
+                    .apply_camera_zoom(&target.home_id, target.generation, &cloud, &device, value)
+                    .await?;
+                self.monitor_device(&target).await?;
+                self.monitors
+                    .detail_confirmed(&target, &lease_id, &confirmed_operation)?;
+                return Ok(reply);
+            }
         }
         let reply = stream
             .command(
@@ -149,18 +150,18 @@ impl AppState {
         operation: crate::monitor::actions::Operation,
         destination: Option<std::path::PathBuf>,
     ) -> Result<crate::camera::media_control::Reply> {
-        let device = if let crate::monitor::actions::Operation::Zoom { value } = &operation {
-            // 九宫格里的变焦与详情页共用 MIoT 属性 6.23（zoom-ratio，10–90 对应 1×–9×）。
-            // 共享/成员家庭的摄像头由临时监控上下文持有，必须在这个上下文上校验并写入，
-            // 否则会拿主窗口当前家庭去校验而报「上下文已过期」。
+        if let crate::monitor::actions::Operation::Zoom { value } = &operation {
+            // 面板有 MIoT 6.23 的机型在临时监控上下文里写属性；没有的机型（cw701）
+            // 继续走下面的会话通道发送 MISS 0x212。
             let (owner, cloud, device) = self.monitor_scope(&target).await?;
             let state = owner.as_ref().unwrap_or(self);
-            return state
-                .apply_camera_zoom(&target.home_id, target.generation, &cloud, &device, *value)
-                .await;
-        } else {
-            self.monitor_device(&target).await?.1
-        };
+            if state.zoom_supported_by_panel(&device).await? {
+                return state
+                    .apply_camera_zoom(&target.home_id, target.generation, &cloud, &device, *value)
+                    .await;
+            }
+        }
+        let device = self.monitor_device(&target).await?.1;
         if matches!(
             operation,
             crate::monitor::actions::Operation::Talk { enabled: true }

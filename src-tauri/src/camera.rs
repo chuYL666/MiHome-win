@@ -692,6 +692,21 @@ impl Sessions {
             .map_err(|_| err("cameraOperationTimeout", "摄像机操作等待超时。"))?
             .map_err(|_| err("cameraSessionClosed", "摄像机会话已关闭。"))?
     }
+    pub fn active_id(&self, home: &str, generation: u64, did: &str) -> Result<String> {
+        self.0
+            .lock()
+            .map_err(|_| AppError::stale())?
+            .as_ref()
+            .filter(|s| {
+                s.home == home
+                    && s.generation == generation
+                    && s.did == did
+                    && !s.stop.load(Ordering::Acquire)
+                    && !s.done.load(Ordering::Acquire)
+            })
+            .map(|s| s.id.clone())
+            .ok_or_else(AppError::stale)
+    }
     pub fn owns(&self, home: &str, generation: u64, did: &str, id: &str) -> Result<()> {
         self.0
             .lock()
