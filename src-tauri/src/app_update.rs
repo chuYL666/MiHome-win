@@ -22,14 +22,19 @@ const MAX_PACKAGE: u64 = 256 * 1024 * 1024;
 const STALL: Duration = Duration::from_secs(10);
 /// 检查更新先走码云镜像，最多等这么久；镜像失败或版本落后时立刻回退 GitHub 直链。
 const MIRROR_FALLBACK_DELAY: Duration = Duration::from_secs(8);
-/// 码云镜像：公开的源码仓库 `downloads` 分支，只保留当前版本的两个包和小清单。
-/// 走码云原始文件地址，国内不经过 GitHub CDN；清单里的包地址同样改写到这里。
+/// 码云镜像：`downloads` 分支只放小清单 latest.json；安装包放在码云发行版附件，
+/// 因为码云 raw 下载大文件会要求登录。清单里的包地址统一改写为发行版附件地址。
 const GITEE_REPOSITORY: &str = "CHUYONGLIN/mihome-wins";
 const GITEE_MIRROR_REF: &str = "downloads";
 const GITEE_HOST: &str = "gitee.com";
 const GITEE_RAW_HOST: &str = "raw.giteeusercontent.com";
+const GITEE_CDN_HOST: &str = "foruda.gitee.com";
 fn gitee_url(name: &str) -> String {
     format!("https://{GITEE_HOST}/{GITEE_REPOSITORY}/raw/{GITEE_MIRROR_REF}/{name}")
+}
+/// 码云 raw 对大文件要求登录，安装包必须走发行版附件（公开可匿名下载）。
+fn gitee_release_url(version: &str, name: &str) -> String {
+    format!("https://{GITEE_HOST}/{GITEE_REPOSITORY}/releases/download/v{version}/{name}")
 }
 fn gitee_asset(url: &url::Url) -> bool {
     url.scheme() == "https"
@@ -39,9 +44,11 @@ fn gitee_asset(url: &url::Url) -> bool {
         && url.password().is_none()
         && url.fragment().is_none()
         && url.query().is_none()
-        && url.path().starts_with(&format!(
+        && (url.path().starts_with(&format!(
             "/{GITEE_REPOSITORY}/raw/{GITEE_MIRROR_REF}/"
-        ))
+        )) || url
+            .path()
+            .starts_with(&format!("/{GITEE_REPOSITORY}/releases/download/")))
 }
 
 #[derive(Clone, Serialize)]
@@ -121,6 +128,7 @@ fn client() -> Result<reqwest::Client> {
                             | "objects.githubusercontent.com"
                             | GITEE_HOST
                             | GITEE_RAW_HOST
+                            | GITEE_CDN_HOST
                     )
                 )
             {
@@ -306,9 +314,9 @@ impl Updates {
         {
             return Err(issue("更新包与当前版本或平台不匹配。"));
         }
-        // 包地址统一改写成码云镜像；下载失败时 download_bytes 会回退 GitHub。
-        update.download_url =
-            url::Url::parse(&gitee_url(&name)).map_err(|_| issue("更新地址无效。"))?;
+        // 包地址统一改写成码云发行版附件；下载失败时 download_bytes 会回退 GitHub。
+        update.download_url = url::Url::parse(&gitee_release_url(&remote.to_string(), &name))
+            .map_err(|_| issue("更新地址无效。"))?;
         Ok(Some(Discovery::Signed(update)))
     }
     /// GitHub 发布里的签名清单直链：不经过 api.github.com，不受匿名 API
@@ -598,7 +606,10 @@ impl Updates {
         let ordered: Vec<(&'static str, String)> = if gitee_asset(url) {
             vec![("码云", url.to_string()), ("GitHub", github)]
         } else {
-            vec![("GitHub", url.to_string()), ("码云", gitee_url(&name))]
+            vec![
+                ("GitHub", url.to_string()),
+                ("码云", gitee_release_url(version, &name)),
+            ]
         };
         let mut sources = Vec::new();
         for (label, raw) in ordered {
@@ -763,7 +774,7 @@ pub async fn start_app_update(app: tauri::AppHandle) -> Result<Status> {
     Ok(status)
 }
 
-/// 只接受本仓库发布附件或自己的下载站，避免把任意链接交给浏览器。
+/// 只接受本仓库 GitHub 发布附件或码云发行版附件，避免把任意链接交给浏览器。
 #[tauri::command]
 pub fn open_app_download(url: String) -> Result<()> {
     let parsed = url::Url::parse(&url).map_err(|_| issue("下载地址无效。"))?;
