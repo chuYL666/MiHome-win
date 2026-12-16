@@ -39,7 +39,7 @@ function wheelDelta(event:WheelEvent):number{
 }
 
 /** Elements that keep their own scroll/click behaviour even while zoomed. */
-const INTERACTIVE='button,input,select,textarea,a,[role=button],[role=menu],[role=slider],.camera-live-actions,.camera-playback-timeline,.camera-live-toolbar,.camera-quality-modal,.camera-quality-panel,.cloud-video-controls,.cloud-video-top,.camera-lens-swap,.camera-replay-pause,.monitor-tile-tools,.monitor-quality-menu,.monitor-tile-notice,.monitor-test-button';
+const INTERACTIVE='button,input,select,textarea,a,[role=button],[role=menu],[role=slider],.camera-live-actions,.camera-playback-timeline,.camera-live-toolbar,.camera-quality-modal,.camera-quality-panel,.cloud-video-controls,.cloud-video-top,.camera-lens-swap,.camera-replay-pause,.monitor-tile-tools,.monitor-quality-menu,.monitor-tile-notice';
 
 export interface CameraZoom {
  reset():void;

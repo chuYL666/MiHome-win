@@ -345,9 +345,7 @@ class MonitorCard {
   const title=element('button','widget-monitor-title');title.type='button';title.setAttribute('aria-haspopup','menu');
   const text=element('span','widget-monitor-title-text','监控画面');const caret=element('span','widget-monitor-caret','▾');
   title.append(text,caret);title.addEventListener('click',()=>{const box=title.getBoundingClientRect();openMonitorMenu(this,box.x,box.bottom+6);});
-  const more=button('⋯','widget-monitor-menu',()=>{const box=more.getBoundingClientRect();openMonitorMenu(this,box.x,box.bottom+6);});
-  more.setAttribute('aria-label','监控画面选项');more.setAttribute('aria-haspopup','menu');
-  const head=element('div','widget-monitor-head',title,more);
+  const head=element('div','widget-monitor-head',title);
   card.append(head);this.card=card;this.titleText=text;
   // 工具栏默认隐藏，悬停显示、移走收起；class 变化会被 MutationObserver 捕获并重算可点区域。
   card.addEventListener('pointerenter',()=>card.classList.add('is-hovering'));
@@ -444,7 +442,7 @@ class MonitorCard {
    if(!this.card||!this.shown||!this.interactive||this.dead)return;
    const box=this.card.getBoundingClientRect();if(!box.width||!box.height)return;
    const regions:{kind:string;x:number;y:number;width:number;height:number}[]=[{kind:'body',x:0,y:0,width:box.width,height:box.height}];
-   const nodes=this.card.querySelectorAll<HTMLElement>('.widget-monitor-title,.widget-monitor-menu,.monitor-tile-tools>.monitor-tile-button,.monitor-quality-menu button,.monitor-zoom-menu .monitor-zoom-step,.monitor-zoom-menu .monitor-zoom-range,.monitor-ptz-menu .monitor-ptz-direction,.monitor-retry');
+   const nodes=this.card.querySelectorAll<HTMLElement>('.widget-monitor-title,.monitor-tile-tools>.monitor-tile-button,.monitor-quality-menu button,.monitor-zoom-menu .monitor-zoom-step,.monitor-zoom-menu .monitor-zoom-range,.monitor-ptz-menu .monitor-ptz-direction,.monitor-retry');
    for(const node of nodes){
     if(node.hidden||node.closest('[hidden]'))continue;
     const style=getComputedStyle(node);if(style.display==='none'||style.visibility==='hidden'||style.pointerEvents==='none')continue;
@@ -616,7 +614,7 @@ document.addEventListener('click',event=>{
 document.addEventListener('pointerdown',e=>{
  if(!menu||menu.contains(e.target as Node))return;
  // 数据看板/监控卡片的标题按钮自己负责开合菜单，按下时不能先把菜单关掉，否则点击会变成「关了又开」。
- const trigger=(e.target as Element).closest<HTMLElement>('.data-widget-kind,.widget-monitor-title,.widget-monitor-menu'),placement=trigger?.closest<HTMLElement>('.widget-placement');
+ const trigger=(e.target as Element).closest<HTMLElement>('.data-widget-kind,.widget-monitor-title'),placement=trigger?.closest<HTMLElement>('.widget-placement');
  if(trigger&&placement?.dataset.widgetId&&placement.dataset.widgetId===menu.dataset.widgetId)return;
  closeMenu();
 },{capture:true});

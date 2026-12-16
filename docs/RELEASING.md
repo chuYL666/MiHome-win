@@ -2,7 +2,7 @@
 
 ## 版本与检查
 
-正式包面向 Windows x64。使用 `npm run version:set -- <SemVer>` 同步桌面和官网的清单、锁文件、Tauri 配置与 MCP 参考中的应用版本，再运行 `npm run version:check`。
+正式包面向 Windows x64。使用 `npm run version:set -- <SemVer>` 同步桌面和网站的清单、锁文件、Tauri 配置与 MCP 参考中的应用版本，再运行 `npm run version:check`。
 
 `main` 和 `development` 的 CI 运行前端、Rust、浏览器模拟、MCP 参考及分发检查。正式版额外检查发布产物的边界，`development` 额外验证设备目录和组件库。自动化使用模拟账号和设备传输。
 

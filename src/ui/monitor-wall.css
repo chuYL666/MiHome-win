@@ -3,7 +3,6 @@
 .monitor-tile:fullscreen{width:100vw;height:100vh;background:#000;border:0;border-radius:0}.monitor-tile:focus-visible{outline:2px solid #50c0df;outline-offset:-2px}
 .monitor-tile-footer{position:absolute;z-index:10;left:12px;right:12px;bottom:11px;display:flex;align-items:center;justify-content:space-between;gap:10px;pointer-events:none}.monitor-tile-tools{position:relative;flex:none;display:flex;align-items:center;gap:6px;padding:0;border-radius:0;background:transparent;max-width:100%;overflow-x:auto;overflow-y:visible;scrollbar-width:none}
 .monitor-tile:hover .monitor-tile-tools,.monitor-tile:focus-within .monitor-tile-tools{opacity:1;visibility:visible;pointer-events:auto;transform:translateY(0)}
-@media(prefers-reduced-motion:reduce){.monitor-test-button{transition:none}}
 .monitor-tile-tools>.monitor-tile-button{flex:none}
 .monitor-audio-button .icon{filter:none}.monitor-audio-button[data-talk=on]{color:#12b78b}
 .monitor-tile-button{display:grid;place-items:center;width:30px;height:30px;border:1px solid #ffffff26;border-radius:9px;background:#000000a6;color:#e8eaf0;cursor:pointer;padding:6px;transition:background var(--motion-fast),border-color var(--motion-fast),transform var(--motion-fast)}.monitor-tile-button:hover{background:#000000d1;border-color:#ffffff45}.monitor-tile-button:active{transform:scale(.94)}.monitor-tile-button:disabled{opacity:.35;cursor:default}.monitor-tile-button svg{display:block;width:20px;height:20px;flex:none;filter:none}.monitor-tile-button[data-recording=true]{background:#bd2020;border-color:#ff7b7b59}.monitor-quality-button{width:auto;min-width:46px;white-space:nowrap;font-size:12px;padding:5px 9px;border-radius:9px}
@@ -35,9 +34,6 @@
 .monitor-detail>.device-stage>.device-page{width:100%;height:100%;max-width:none;max-height:none;flex:none;aspect-ratio:auto;box-shadow:none}
 
 .monitor-tile>.device-stage[data-video-state=error] .camera-video-overlay,.monitor-tile[data-playing=true]>.device-stage[data-video-state=decoder-wait] .camera-video-overlay{display:flex!important}.monitor-tile>.device-stage .camera-video-overlay .camera-state{font-size:12px}
-.monitor-test-button{position:absolute;z-index:14;right:10px;top:50%;width:auto;min-width:34px;padding:5px 9px;border-radius:6px;background:#151515d9;color:#fff;font-size:12px;line-height:18px;opacity:0;visibility:hidden;transform:translate(6px,-50%);pointer-events:none;transition:opacity var(--motion-fast),transform var(--motion-fast),visibility var(--motion-fast)}
-.monitor-tile:hover .monitor-test-button,.monitor-tile:focus-within .monitor-test-button{opacity:1;visibility:visible;transform:translate(0,-50%);pointer-events:auto}
-.monitor-test-button:focus-visible{opacity:1;visibility:visible;transform:translate(0,-50%);pointer-events:auto}
 .monitor-recording-mark{left:auto;right:10px;top:10px;background:#d72b35e8;font-variant-numeric:tabular-nums;pointer-events:none}.monitor-recording-mark~.monitor-talking-mark{top:46px}.monitor-tile>.device-stage .camera-recording-status,.monitor-tile>.device-stage .camera-recording-notice{display:none!important}
 
 @container(max-width:480px){.monitor-grid{--monitor-gap:6px}.monitor-tile-footer{left:8px;right:8px;bottom:8px;gap:8px}.monitor-tile-tools{gap:4px}.monitor-tile-button{width:28px;height:28px;padding:4px;border-radius:8px}.monitor-quality-button,.monitor-zoom-button{width:auto;min-width:40px}.monitor-name{font-size:12px;padding:4px 9px}}

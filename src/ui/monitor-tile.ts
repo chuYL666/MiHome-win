@@ -15,7 +15,6 @@ import {cameraOutlineIcon,type CameraOutlineIcon} from './camera-outline-icons';
 import {cameraSoundIcon} from './camera-sound-icons';
 import {showCameraMediaSaved,clearCameraMediaToast} from './camera-media-toast';
 import {cameraTalkingStatus} from './camera-talking-status';
-import {showCameraDiagnostics} from './camera-diagnostics';
 import type {AppError,Device} from '../types';
 import {button,element} from './dom';
 export interface MonitorTileActions {
@@ -85,7 +84,6 @@ export class Tile {
  private deviceOnline?:boolean;
  private wasUnavailable=false;
  private lastReconnectAt=0;
- private testButton=button('测试','monitor-tile-button monitor-test-button',()=>showCameraDiagnostics(this.root,this.device.did,this.actions.label??this.device.name));
  constructor(public device:Device,private reconnect:()=>void,private decoderFailed:()=>void,private actions:MonitorTileActions){
   this.recoveryQuality=actions.initialQuality;
   this.page=new CameraPlayer(()=>this.actions.open(),{
@@ -142,8 +140,7 @@ export class Tile {
   this.tools.setAttribute('role','toolbar');this.tools.setAttribute('aria-label','摄像头工具');this.tools.append(this.fullscreenButton,this.shotButton,this.recordButton,this.soundButton,this.talkButton,this.ptzButton,this.zoomButton,this.qualityButton);
   this.qualityMenu.hidden=true;this.qualityMenu.setAttribute('role','menu');this.qualityMenu.setAttribute('aria-label','视频画质');this.recordingMark.hidden=true;
   this.root.tabIndex=0;this.root.setAttribute('aria-label',device.name+'，双击打开设备详情');
-  this.testButton.setAttribute('aria-description','查看此摄像头的连接日志');
-  this.footer.append(this.label,this.tools);this.root.append(deviceSurfaces(this.page.stage),this.footer,this.state,this.testButton,this.recordingMark,this.talkingMark,this.qualityMenu,this.zoomMenu,this.ptzMenu);
+  this.footer.append(this.label,this.tools);this.root.append(deviceSurfaces(this.page.stage),this.footer,this.state,this.recordingMark,this.talkingMark,this.qualityMenu,this.zoomMenu,this.ptzMenu);
   this.root.addEventListener('dblclick',event=>{if(this.isFullscreen||(event.target as Element).closest('button,.monitor-quality-menu,.monitor-zoom-menu,.monitor-ptz-menu'))return;event.preventDefault();this.actions.open();});
   this.root.addEventListener('keydown',event=>{if(event.key==='Enter'&&event.target===this.root&&!this.isFullscreen){event.preventDefault();this.actions.open();}else if(event.key==='Escape'&&!this.ptzMenu.hidden){event.preventDefault();event.stopPropagation();this.hidePtz();this.ptzButton.focus();}else if(event.key==='Escape'&&!this.zoomMenu.hidden){event.preventDefault();event.stopPropagation();this.hideZoom();this.zoomButton.focus();}else if(event.key==='Escape'&&!this.qualityMenu.hidden){event.preventDefault();event.stopPropagation();this.hideQuality();this.qualityButton.focus();}});
   this.root.addEventListener('pointerleave',()=>{if(!this.ptzMenu.contains(document.activeElement))this.hidePtz();if(!this.qualityMenu.contains(document.activeElement))this.hideQuality();if(!this.zoomMenu.contains(document.activeElement))this.hideZoom();});

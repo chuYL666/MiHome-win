@@ -9,7 +9,7 @@
 <a href="LICENSE"><img alt="许可" src="https://img.shields.io/badge/license-MIT-2ea44f?style=for-the-badge"></a>
 
 [下载 Windows 版](https://github.com/chuYL666/MiHome-win/releases/latest) ·
-[官网](https://chuyl666.github.io/MiHome-win/) ·
+[网站](https://chuyl666.github.io/MiHome-win/) ·
 [更新日志](CHANGELOG.md) ·
 [MCP 指南](docs/MCP.md) ·
 [反馈](https://github.com/chuYL666/MiHome-win/issues)

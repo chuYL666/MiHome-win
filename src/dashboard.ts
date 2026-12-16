@@ -1121,42 +1121,12 @@ export function dashboardSection(model:DashboardModel,options:DashboardOptions={
  }
  const grid=element('div','dashboard-grid');
  const cardsEmpty=element('p','dashboard-cards-empty','四张统计卡片都收起来了。点右上角「卡片」可以重新打开。');
- // 统计卡右上角的「固定到桌面」：固定后在桌面变成同源数据看板组件，点标题或右键能直接切换。
- const pinControl=(id:DashboardCard):HTMLElement|undefined=>{
-  const state=options.widgetPins;if(!state?.supported)return;
-  const pinned=state.pinned.has(id),pin=element('button',`dashboard-card-pin${pinned?' is-pinned':''}`);
-  pin.type='button';pin.dataset.focusKey=`dashboard-card-pin-${id}`;
-  pin.setAttribute('aria-pressed',String(pinned));
-  const text=pinned?'取消固定到桌面':'固定到桌面';
-  pin.setAttribute('aria-label',text);pin.title=pinned?'从桌面移除':text;
-  pin.disabled=!pinned&&!state.enabled;
-  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
-  svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');
-  const head=document.createElementNS(ns,'path');
-  head.setAttribute('d','M8.5 3.5h7l-1.2 5 2.7 2.7v1.3H7v-1.3l2.7-2.7-1.2-5Z');
-  const needle=document.createElementNS(ns,'path');
-  needle.setAttribute('d','M12 12.5V21');
-  for(const path of [head,needle]){
-   path.setAttribute('fill','none');path.setAttribute('stroke','currentColor');path.setAttribute('stroke-width','1.7');
-   path.setAttribute('stroke-linecap','round');path.setAttribute('stroke-linejoin','round');svg.append(path);
-  }
-  pin.append(svg);
-  pin.addEventListener('click',event=>{event.stopPropagation();state.toggle(id);});
-  return pin;
- };
  const drawCards=()=>{
   closeClimateMenu();
   grid.replaceChildren();
   for(const card of dashboardCardList){
    if(!visibleCards.has(card.id))continue;
    const node=card.id==='energy'?energyCard(model.energy,options.onOpenDevice):card.id==='water'?waterCard(model.water,options.onOpenDevice):metricCard(card.id,model.points,model.climate,options.onClimateDevice?{choices:options.climateSources??[],current:options.climateSelected,onPick:options.onClimateDevice}:undefined);
-   const pin=pinControl(card.id);
-   const head=node.querySelector('.dashboard-card-head'),label=head?.querySelector('.dashboard-card-label');
-   if(pin&&head&&label){
-    const tools=element('span','dashboard-card-tools');
-    while(label.nextSibling)tools.append(label.nextSibling);
-    tools.append(pin);head.append(tools);
-   }
    grid.append(node);
   }
   grid.hidden=!grid.childElementCount;

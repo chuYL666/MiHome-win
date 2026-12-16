@@ -3,15 +3,14 @@
 .widget-monitor-card .monitor-tile{position:absolute;inset:0;border:0;border-radius:0;}
 .widget-monitor-card .monitor-tile:focus-visible{outline:none;}
 
-/* 标题条：摄像头名称（点了换摄像头）和更多选项，始终可见，也是桌面卡片仅有的可点区域之一。 */
+/* 标题条：摄像头名称（点击可切换摄像头和卡片选项），始终可见，也是桌面卡片仅有的可点区域之一。 */
 .widget-monitor-head{position:absolute;z-index:30;left:8px;right:8px;top:8px;display:flex;align-items:center;justify-content:space-between;gap:6px;pointer-events:none;}
-.widget-monitor-title,.widget-monitor-menu{pointer-events:auto;display:inline-flex;align-items:center;justify-content:center;height:28px;border:0;border-radius:8px;padding:0 9px;background:#151515cc;color:#fff;font-size:12px;line-height:1;cursor:pointer;backdrop-filter:blur(6px);}
-.widget-monitor-title{min-width:0;max-width:calc(100% - 40px);gap:4px;justify-content:flex-start;}
+.widget-monitor-title{pointer-events:auto;display:inline-flex;align-items:center;justify-content:center;height:28px;border:0;border-radius:8px;padding:0 9px;background:#151515cc;color:#fff;font-size:12px;line-height:1;cursor:pointer;backdrop-filter:blur(6px);}
+.widget-monitor-title{min-width:0;max-width:100%;gap:4px;justify-content:flex-start;}
 .widget-monitor-title-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;}
 .widget-monitor-caret{flex:none;font-size:10px;opacity:.82;}
-.widget-monitor-menu{flex:none;width:28px;padding:0;font-size:17px;letter-spacing:0;}
-.widget-monitor-title:hover,.widget-monitor-menu:hover{background:#2c2c2ce6;}
-.widget-monitor-title:focus-visible,.widget-monitor-menu:focus-visible{outline:2px solid #50c0df;outline-offset:1px;}
+.widget-monitor-title:hover{background:#2c2c2ce6;}
+.widget-monitor-title:focus-visible{outline:2px solid #50c0df;outline-offset:1px;}
 
 /* 桌面卡片工具栏默认隐藏，鼠标悬停时显示、移走自动收起；全屏按钮和诊断测试按钮在桌面卡片里不适用。 */
 .widget-monitor-card .monitor-tile-tools{transform:none;overflow:visible;}
@@ -20,7 +19,6 @@
 .widget-monitor-card .monitor-tile-footer{left:8px;right:8px;bottom:7px;}
 .widget-monitor-card .monitor-name{display:none;}
 .widget-monitor-card .monitor-tile-button[aria-label$="画面全屏"]{display:none;}
-.widget-monitor-card .monitor-test-button{display:none;}
 .widget-monitor-card .monitor-tile>.device-stage{padding:0;background:transparent;display:block;}
 .widget-monitor-card .monitor-tile>.device-stage>.device-page{flex:none;width:100%;height:100%;max-width:none;max-height:none;aspect-ratio:auto;border-radius:0;box-shadow:none;}
 
@@ -43,8 +41,7 @@
 
 @container monitorcard (max-height: 120px){
  .widget-monitor-head{left:6px;right:6px;top:5px;}
- .widget-monitor-title,.widget-monitor-menu{height:24px;font-size:11px;border-radius:7px;}
- .widget-monitor-menu{width:24px;font-size:15px;}
+ .widget-monitor-title{height:24px;font-size:11px;border-radius:7px;}
  .widget-monitor-card .monitor-tile-footer{left:6px;right:6px;bottom:4px;}
  .widget-monitor-card .monitor-tile-tools{padding:2px;gap:1px;}
  .widget-monitor-card .monitor-tile-button{width:26px;height:26px;padding:4px;}
