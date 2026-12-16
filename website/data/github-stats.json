@@ -1,10 +1,10 @@
 {
   "repository": "chuYL666/MiHome-win",
-  "stars": 1,
-  "downloads": 7,
+  "stars": 3,
+  "downloads": 38,
   "latestRelease": {
-    "tag": "v0.2.3",
-    "portable": "https://github.com/chuYL666/MiHome-win/releases/download/v0.2.3/mijia-desktop-0.2.3-portable.zip"
+    "tag": "v1.5.1",
+    "portable": "https://github.com/chuYL666/MiHome-win/releases/download/v1.5.1/MiHome-win-v1.5.1-windows-x64-portable.zip"
   },
-  "updatedAt": "2026-11-30T09:59:14.696Z"
+  "updatedAt": "2026-12-16T16:24:34.575Z"
 }
