@@ -487,20 +487,23 @@ pub fn project_on(g: &Geometry, fit: bool, screens: &[Display]) -> Option<(Displ
 pub fn fit_geometry(g: &Geometry) -> Result<Geometry> {
     g.validate()?;
     let (s, r) = project(g, true).ok_or_else(|| error("display"))?;
+    let fitted = g.fit(
+        s.w as f64 / s.scale,
+        s.h as f64 / s.scale,
+    );
     Ok(Geometry {
         grid: g.grid.clone(),
-        size: g.size,
+        size: fitted.size,
         span: g.span,
         aspect: g.aspect,
+        height: if g.grid.is_some() { g.height } else { fitted.height },
         monitor: s.id,
         x: (r.x - s.x as f64) / s.scale,
         y: (r.y - s.y as f64) / s.scale,
         width: if g.grid.is_some() {
             g.width
-        } else if g.size == crate::preferences::CardSize::Large {
-            (r.width / s.scale - 12.) / 2.
         } else {
-            r.width / s.scale
+            fitted.width
         },
     })
 }
@@ -595,9 +598,11 @@ pub struct Gesture {
     preview: Option<PixelRect>,
     topology: String,
     monitor: String,
+    /// 缩放时按住的边：1 左、2 右、4 上、8 下，组合为角。
+    edges: u8,
 }
 pub fn begin(geometry: &Geometry, kind: &str) -> Result<Gesture> {
-    if kind != "move" {
+    if !matches!(kind, "move" | "resize") {
         return Err(AppError::invalid("无效的组件手势。"));
     }
     let mut start = POINT::default();
@@ -620,7 +625,11 @@ pub fn begin(geometry: &Geometry, kind: &str) -> Result<Gesture> {
         preview: None,
         topology: topology(),
         monitor: geometry.monitor.clone(),
+        edges: 0,
     })
+}
+pub fn set_pin_kind(g: &mut Gesture, kind: crate::widget_layout::PinKind) {
+    g.kind = kind;
 }
 pub fn gesture_scale(g: &Gesture) -> f64 {
     g.scale
@@ -735,10 +744,149 @@ fn grid_movement_at(
                 .min(work.y + (work.height - physical.height).max(0.));
         }
     }
-    let mut next = grid.geometry(&screen.id, g.kind, grid.nearest(g.kind, g.size, 0., 0.));
-    next.x = (physical.x - screen.x as f64) / screen.scale;
-    next.y = (physical.y - screen.y as f64) / screen.scale;
+    let _ = grid;
+    let width = g.rect.width / screen.scale;
+    let height = g.rect.height / screen.scale;
+    let monitor = g.kind == crate::widget_layout::PinKind::Monitor;
+    let next = Geometry {
+        grid: None,
+        size: g.size,
+        span: None,
+        aspect: monitor.then_some(crate::widget_grid::MONITOR_ASPECT),
+        height: (!monitor).then_some(height),
+        monitor: screen.id.clone(),
+        x: (physical.x - screen.x as f64) / screen.scale,
+        y: (physical.y - screen.y as f64) / screen.scale,
+        width,
+    };
     g.preview = Some(physical);
+    Ok(next)
+}
+/// 拖住卡片边缘或右下角自由缩放。普通卡片可独立调整宽高；监控卡片始终保持 16:9。
+pub fn resize_movement(
+    g: &mut Gesture,
+    layout: &crate::widget_layout::Layout,
+    screens: &[Display],
+) -> Result<Geometry> {
+    let p = gesture_point(g).ok_or_else(AppError::stale)?;
+    if format!("{:?}", screens) != g.topology {
+        return Err(AppError::new(
+            "desktopTopologyChanged",
+            "显示配置已变化，已取消本次缩放。",
+            false,
+        ));
+    }
+    let screen = screens
+        .iter()
+        .find(|s| s.id == g.monitor)
+        .filter(|s| layout.display(&s.id).enabled)
+        .ok_or_else(AppError::stale)?;
+    let scale = screen.scale;
+    let work = screen.rect();
+    let (sx, sy, sw, sh) = (g.rect.x, g.rect.y, g.rect.width, g.rect.height);
+    let dx = (p.x - g.start.x) as f64;
+    let dy = (p.y - g.start.y) as f64;
+    let min_w = crate::widget_layout::MIN_WIDTH * scale;
+    let min_h = crate::widget_layout::MIN_HEIGHT * scale;
+    let (left, right, top, bottom) = (g.edges & 1 != 0, g.edges & 2 != 0, g.edges & 4 != 0, g.edges & 8 != 0);
+    if !(left || right || top || bottom) {
+        return Err(AppError::invalid("无效的缩放手势。"));
+    }
+    let mut x: f64;
+    let mut y: f64;
+    let mut w = sw;
+    let mut h = sh;
+    let monitor = g.kind == crate::widget_layout::PinKind::Monitor;
+    if monitor {
+        let aspect = crate::widget_grid::MONITOR_ASPECT;
+        let horizontal = left || right;
+        let vertical = top || bottom;
+        let candidate_w = if horizontal && vertical {
+            if right { sw + dx } else { sw - dx }
+        } else if horizontal {
+            if right { sw + dx } else { sw - dx }
+        } else {
+            let candidate_h = if bottom { sh + dy } else { sh - dy };
+            candidate_h * aspect
+        };
+        let max_w = work.width.min(work.height * aspect);
+        let mut new_w = candidate_w.clamp(min_w.min(max_w), max_w.max(min_w.min(max_w)));
+        if new_w / aspect > work.height {
+            new_w = work.height * aspect;
+        }
+        let new_h = new_w / aspect;
+        x = if left { sx + sw - new_w } else { sx };
+        y = if top { sy + sh - new_h } else { sy };
+        w = new_w;
+        h = new_h;
+        x = x.clamp(work.x, work.x + (work.width - w).max(0.));
+        y = y.clamp(work.y, work.y + (work.height - h).max(0.));
+    } else {
+        if right {
+            w = sw + dx;
+        } else if left {
+            w = sw - dx;
+        }
+        if bottom {
+            h = sh + dy;
+        } else if top {
+            h = sh - dy;
+        }
+        w = w.max(min_w).min(work.width);
+        h = h.max(min_h).min(work.height);
+        if left {
+            let right_edge = sx + sw;
+            x = right_edge - w;
+            if x < work.x {
+                x = work.x;
+                w = (right_edge - x).min(work.width);
+            }
+        } else {
+            x = sx;
+        }
+        if top {
+            let bottom_edge = sy + sh;
+            y = bottom_edge - h;
+            if y < work.y {
+                y = work.y;
+                h = (bottom_edge - y).min(work.height);
+            }
+        } else {
+            y = sy;
+        }
+        x = x.clamp(work.x, work.x + (work.width - w).max(0.));
+        y = y.clamp(work.y, work.y + (work.height - h).max(0.));
+    }
+    let width = w / scale;
+    let height = h / scale;
+    let size = match g.kind {
+        crate::widget_layout::PinKind::Monitor => crate::preferences::CardSize::Medium,
+        crate::widget_layout::PinKind::Data => {
+            if height < 130. { crate::preferences::CardSize::Small } else { crate::preferences::CardSize::Medium }
+        }
+        crate::widget_layout::PinKind::Device => {
+            if width >= 400. && height >= 280. {
+                crate::preferences::CardSize::Large
+            } else if height < 130. {
+                crate::preferences::CardSize::Small
+            } else {
+                crate::preferences::CardSize::Medium
+            }
+        }
+    };
+    let next = Geometry {
+        grid: None,
+        size,
+        span: None,
+        aspect: monitor.then_some(crate::widget_grid::MONITOR_ASPECT),
+        height: (!monitor).then_some(height),
+        monitor: screen.id.clone(),
+        x: (x - screen.x as f64) / scale,
+        y: (y - screen.y as f64) / scale,
+        width,
+    };
+    g.base_width = width;
+    g.preview = Some(PixelRect { x, y, width: w, height: h });
     Ok(next)
 }
 pub fn drop_allowed(g: &Gesture) -> bool {
@@ -766,6 +914,7 @@ struct Target {
     host: isize,
     z: usize,
     radius: f64,
+    scale: f64,
     input: isize,
     rect: RECT,
     regions: Vec<(String, PixelRect)>,
@@ -773,6 +922,7 @@ struct Target {
 struct NativeSequence {
     base_width: f64,
     scale: f64,
+    edges: u8,
     rect: PixelRect,
     token: u64,
     owner: String,
@@ -807,6 +957,7 @@ pub fn activate_native(g: &mut Gesture, session: &PointerSession) -> bool {
     g.rect = session.0.rect;
     g.base_width = session.0.base_width;
     g.scale = session.0.scale;
+    g.edges = session.0.edges;
     g.sequence = Some(session.0.clone());
     true
 }
@@ -975,7 +1126,7 @@ unsafe fn covered_at(p: POINT) -> bool {
         "Progman" | "WorkerW"
     )
 }
-pub fn set_targets(window: &WebviewWindow, rows: Vec<(String, PixelRect, f64, f64, usize)>) {
+pub fn set_targets(window: &WebviewWindow, rows: Vec<(String, PixelRect, f64, f64, f64, usize)>) {
     if let Some(state) = STATE.get() {
         if let Ok(hwnd) = window.hwnd() {
             let input = child(hwnd, "Chrome_WidgetWin_1").unwrap_or(hwnd);
@@ -989,7 +1140,7 @@ pub fn set_targets(window: &WebviewWindow, rows: Vec<(String, PixelRect, f64, f6
             let regions = state.regions.lock().unwrap();
             let prefix = format!("{}#", window.label());
             targets.retain(|key, _| !key.starts_with(&prefix));
-            for (id, r, radius, base_width, z) in rows {
+            for (id, r, radius, scale, base_width, z) in rows {
                 targets.insert(
                     format!("{prefix}{id}"),
                     Target {
@@ -1000,6 +1151,7 @@ pub fn set_targets(window: &WebviewWindow, rows: Vec<(String, PixelRect, f64, f6
                         host: hwnd.0 as isize,
                         input: input.0 as isize,
                         radius,
+                        scale,
                         z,
                         rect: RECT {
                             left: r.x.round() as i32,
@@ -1313,6 +1465,21 @@ unsafe fn request_native(state: &State, target: &Target, pt: POINT) -> Option<Ar
         reject(state, 6);
         return None;
     }
+    // 边缘和四角留给缩放，卡片中部用于拖动；控件区域已在上面排除。
+    let margin = (8. * target.scale.max(1.)).min(width / 4.).min(height / 4.);
+    let local_x = (pt.x - target.rect.left) as f64;
+    let local_y = (pt.y - target.rect.top) as f64;
+    let mut edges = 0u8;
+    if local_x <= margin {
+        edges |= 1;
+    } else if local_x >= width - margin {
+        edges |= 2;
+    }
+    if local_y <= margin {
+        edges |= 4;
+    } else if local_y >= height - margin {
+        edges |= 8;
+    }
     let token = state.sequence_id.fetch_add(1, Ordering::Relaxed) + 1;
     let Ok(mut sequence) = state.sequence.try_lock() else {
         reject(state, 4);
@@ -1325,7 +1492,8 @@ unsafe fn request_native(state: &State, target: &Target, pt: POINT) -> Option<Ar
     }
     let current = Arc::new(NativeSequence {
         base_width: target.base_width,
-        scale: target.radius / 20.,
+        scale: target.scale,
+        edges,
         token,
         rect: PixelRect {
             x: target.rect.left as f64,
@@ -1339,7 +1507,7 @@ unsafe fn request_native(state: &State, target: &Target, pt: POINT) -> Option<Ar
         at: Instant::now(),
         pointer: crate::widget_pointer::PointerSequence::new(
             (pt.x, pt.y),
-            target.radius / 20.,
+            target.scale,
         ),
     });
     *sequence = Some(current.clone());
@@ -1350,7 +1518,7 @@ unsafe fn request_native(state: &State, target: &Target, pt: POINT) -> Option<Ar
         target.owner.clone(),
         target.widget_id.clone(),
         PointerSession(current.clone()),
-        "move".into(),
+        if edges != 0 { "resize".into() } else { "move".into() },
     ));
     Some(current)
 }
@@ -1887,6 +2055,7 @@ mod display_tests {
             preview: None,
             topology: format!("{:?}", screens),
             monitor: "a".into(),
+            edges: 0,
         };
         (g, layout, screens)
     }
@@ -1935,6 +2104,7 @@ mod display_tests {
         let session = PointerSession(Arc::new(NativeSequence {
             base_width: 240.,
             scale: 1.25,
+            edges: 0,
             rect,
             token: 2,
             owner: "target-host".into(),
@@ -1949,5 +2119,71 @@ mod display_tests {
         assert_eq!(gesture_base_width(&g), 240.);
         assert_eq!(gesture_scale(&g), 1.25);
         assert_eq!(gesture_point(&g).unwrap().x, 1960);
+    }
+    #[test]
+    fn corner_resize_is_free_and_monitor_locks_aspect() {
+        let (mut g, layout, screens) = setup();
+        let original = g.rect;
+        g.start = POINT {
+            x: (original.x + original.width) as i32,
+            y: (original.y + original.height) as i32,
+        };
+        g.edges = 2 | 8;
+        let p = POINT {
+            x: g.start.x + 125,
+            y: g.start.y + 200,
+        };
+        let session = PointerSession(Arc::new(NativeSequence {
+            base_width: 240.,
+            scale: 1.25,
+            edges: 2 | 8,
+            rect: original,
+            token: 3,
+            owner: "target-host".into(),
+            id: "resize".into(),
+            start: g.start,
+            at: Instant::now(),
+            pointer: crate::widget_pointer::PointerSequence::new((p.x, p.y), 1.25),
+        }));
+        session.0.pointer.sample((p.x, p.y), 10);
+        session.0.pointer.release((p.x, p.y));
+        assert!(activate_native(&mut g, &session));
+        let next = resize_movement(&mut g, &layout, &screens).unwrap();
+        assert!(next.grid.is_none());
+        assert!((next.width - (original.width / 1.25 + 100.)).abs() < 0.01);
+        assert!((next.height.unwrap() - (original.height / 1.25 + 160.)).abs() < 0.01);
+
+        let (mut monitor, layout, screens) = setup();
+        monitor.kind = crate::widget_layout::PinKind::Monitor;
+        let original = monitor.rect;
+        monitor.start = POINT {
+            x: (original.x + original.width) as i32,
+            y: (original.y + original.height) as i32,
+        };
+        monitor.edges = 2 | 8;
+        let p = POINT {
+            x: monitor.start.x + 250,
+            y: monitor.start.y + 10,
+        };
+        let session = PointerSession(Arc::new(NativeSequence {
+            base_width: 240.,
+            scale: 1.25,
+            edges: 2 | 8,
+            rect: original,
+            token: 4,
+            owner: "target-host".into(),
+            id: "resize-monitor".into(),
+            start: monitor.start,
+            at: Instant::now(),
+            pointer: crate::widget_pointer::PointerSequence::new((p.x, p.y), 1.25),
+        }));
+        session.0.pointer.sample((p.x, p.y), 10);
+        session.0.pointer.release((p.x, p.y));
+        assert!(activate_native(&mut monitor, &session));
+        let next = resize_movement(&mut monitor, &layout, &screens).unwrap();
+        assert!(next.grid.is_none());
+        assert!(next.height.is_none());
+        let ratio = next.height() / next.width;
+        assert!((ratio - crate::widget_grid::MONITOR_ASPECT).abs() < 1e-9);
     }
 }

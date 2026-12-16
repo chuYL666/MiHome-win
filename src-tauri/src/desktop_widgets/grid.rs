@@ -37,6 +37,7 @@ impl Widgets {
                 .values()
                 .filter(|p| {
                     p.scope == scope
+                        && p.geometry.grid.is_some()
                         && (p.geometry.monitor == screen.id
                             || p.geometry.monitor.is_empty() && screen.primary)
                 })
@@ -140,6 +141,21 @@ impl Widgets {
         if !layout.display(&screen.id).enabled {
             return Err(AppError::invalid("请先在设置中开启此屏幕的桌面卡片。"));
         }
+        if g.grid.is_none() {
+            // 自由摆放：不吸附网格、不与其它卡片交换，直接保存精确位置和尺寸。
+            let fitted = g.fit(
+                screen.rect().width / screen.scale,
+                screen.rect().height / screen.scale,
+            );
+            fitted.validate_for(pin.kind)?;
+            let mut changes = BTreeMap::new();
+            changes.insert(id.into(), fitted.clone());
+            return Ok(DropPlan {
+                geometry: fitted,
+                changes,
+                valid: true,
+            });
+        }
         let grid = Self::grid_for(layout, screen)?;
         let a = grid.nearest(pin.kind, g.size, g.x, g.y);
         let snapped = grid.geometry(&screen.id, pin.kind, a);
@@ -201,6 +217,33 @@ impl Widgets {
             .ok_or_else(AppError::stale)?;
         if !layout.display(&screen.id).enabled {
             return Err(AppError::invalid("请先在设置中开启此屏幕的桌面卡片。"));
+        }
+        if pin.geometry.grid.is_none() {
+            // 自由卡片通过右键菜单切换档位时，沿用原位置，按档位给一个直观的初始尺寸。
+            let mut next = pin.geometry.clone();
+            next.grid = None;
+            next.span = None;
+            next.height = None;
+            next.size = size;
+            next.width = match (pin.kind, size) {
+                (crate::widget_layout::PinKind::Monitor, crate::preferences::CardSize::Small) => 240.,
+                (crate::widget_layout::PinKind::Monitor, crate::preferences::CardSize::Medium) => 360.,
+                (crate::widget_layout::PinKind::Monitor, crate::preferences::CardSize::Large) => 520.,
+                (_, crate::preferences::CardSize::Small) => 220.,
+                (_, crate::preferences::CardSize::Medium) => 300.,
+                (_, crate::preferences::CardSize::Large) => 420.,
+            };
+            if pin.kind != crate::widget_layout::PinKind::Monitor {
+                next.height = Some(match size {
+                    crate::preferences::CardSize::Small => 120.,
+                    crate::preferences::CardSize::Medium => 240.,
+                    crate::preferences::CardSize::Large => 320.,
+                });
+            }
+            return Ok(next.fit(
+                screen.rect().width / screen.scale,
+                screen.rect().height / screen.scale,
+            ));
         }
         let grid = Self::grid_for(layout, screen)?;
         let mut at = widget_grid::anchor(&pin.geometry).unwrap_or_else(|| {
@@ -271,6 +314,9 @@ impl Widgets {
         g: &Geometry,
         plan: Option<&DropPlan>,
     ) -> Vec<(PixelRect, &'static str)> {
+        if g.grid.is_none() {
+            return vec![];
+        }
         let monitor = g.monitor.as_str();
         let Some(s) = screens.iter().find(|s| s.id == monitor) else {
             return vec![];
@@ -304,8 +350,11 @@ impl Widgets {
             })
             .collect();
         if let Some(plan) = plan {
+            let Some(anchor) = widget_grid::anchor(&plan.geometry) else {
+                return hints;
+            };
             hints.push((
-                grid.rect(pin.kind, widget_grid::anchor(&plan.geometry).unwrap()),
+                grid.rect(pin.kind, anchor),
                 if plan.valid { "valid" } else { "invalid" },
             ));
         }

@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
 
 pub const MIN_WIDTH: f64 = 160.;
-pub const MAX_WIDTH: f64 = 480.;
+pub const MAX_WIDTH: f64 = 4096.;
+pub const MIN_HEIGHT: f64 = 96.;
+pub const MAX_HEIGHT: f64 = 4096.;
 /// Physical desktop pixels. Screen origins may be negative; never mix these
 /// with the per-card DIP coordinates persisted in Geometry.
 #[derive(Clone, Copy, Debug, Serialize, PartialEq)]
@@ -98,6 +100,9 @@ pub struct Geometry {
     /// 卡片高度 = 宽度 × aspect，让画面完整铺满卡片、不产生黑边。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aspect: Option<f64>,
+    /// 自由缩放后的卡片高度（DIP）。监控卡片由 width × aspect 推导，这里为空。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<f64>,
     pub monitor: String,
     pub x: f64,
     pub y: f64,
@@ -110,6 +115,7 @@ impl Default for Geometry {
             size: crate::preferences::CardSize::Medium,
             span: None,
             aspect: None,
+            height: None,
             monitor: String::new(),
             x: 40.,
             y: 40.,
@@ -136,6 +142,9 @@ impl Geometry {
                 MAX_WIDTH
             })
                 .contains(&self.width)
+            || self.height.is_some_and(|h| {
+                !h.is_finite() || !(MIN_HEIGHT..=MAX_HEIGHT).contains(&h)
+            })
             || self.monitor.len() > 512
             || self.x.abs() > 100000.
             || self.y.abs() > 100000.
@@ -163,6 +172,9 @@ impl Geometry {
         })
     }
     pub fn actual_width(&self) -> f64 {
+        if self.grid.is_none() {
+            return self.width;
+        }
         if let (Some(p), Some(span)) = (&self.grid, self.span) {
             self.width + (span as f64 - 1.) * p.step
         } else if self.size == crate::preferences::CardSize::Large {
@@ -179,6 +191,8 @@ impl Geometry {
     pub fn height(&self) -> f64 {
         if let Some(aspect) = self.aspect {
             self.actual_width() * aspect
+        } else if let Some(height) = self.height {
+            height
         } else if self.size == crate::preferences::CardSize::Small {
             (self.width * 0.8 - 12.) / 2.
         } else {
@@ -193,19 +207,18 @@ impl Geometry {
             return result;
         }
         let mut result = self.clone();
-        result.width = result.width.min(
-            (if self.size == crate::preferences::CardSize::Large {
-                (width - 12.) / 2.
-            } else {
-                width
-            })
-            .min(if self.size == crate::preferences::CardSize::Small {
-                (height * 2. + 12.) / 0.8
-            } else {
-                height / 0.8
-            })
-            .clamp(MIN_WIDTH, MAX_WIDTH),
-        );
+        let max_width = width.max(MIN_WIDTH).min(MAX_WIDTH);
+        let max_height = height.max(MIN_HEIGHT).min(MAX_HEIGHT);
+        result.width = result.width.clamp(MIN_WIDTH.min(max_width), max_width);
+        if let Some(aspect) = result.aspect {
+            if aspect > 0. {
+                result.width = result.width.min(max_height / aspect).max(MIN_WIDTH.min(max_width));
+            }
+            result.height = None;
+        } else {
+            let custom = self.height();
+            result.height = Some(custom.clamp(MIN_HEIGHT.min(max_height), max_height));
+        }
         result.x = result.x.clamp(0., (width - result.actual_width()).max(0.));
         result.y = result.y.clamp(0., (height - result.height()).max(0.));
         result
@@ -683,10 +696,14 @@ mod tests {
         }
         assert!(l.validate().is_err());
         let mut g = Geometry::default();
-        g.width = 481.;
+        g.width = MAX_WIDTH + 1.;
         assert!(g.validate().is_err());
         g.width = 160.;
         assert_eq!(g.height(), 128.);
+        g.width = 700.;
+        g.height = Some(420.);
+        g.validate().unwrap();
+        assert_eq!(g.height(), 420.);
     }
     #[test]
     fn missing_monitor_fit_does_not_change_preferred_geometry() {
@@ -695,6 +712,7 @@ mod tests {
             size: crate::preferences::CardSize::Medium,
             span: None,
             aspect: None,
+            height: None,
             monitor: "removed".into(),
             x: 1300.,
             y: 900.,

@@ -2,7 +2,7 @@
 .data-widget-card{
  --data-accent:#8c959c;
  position:relative;width:100%;height:100%;min-width:0;min-height:0;overflow:hidden;
- border:1px solid var(--border,#e8e8e8);border-radius:20px;
+ border:1px solid var(--border,#e8e8e8);border-radius:0;
  background:var(--home-card,#f5f8fad9);color:var(--text,#171717);
  text-align:left;cursor:default;user-select:none;
 }
@@ -56,7 +56,7 @@
 .data-widget-message{margin:auto 0;font-size:clamp(11px,4.8cqw,13px);color:var(--text-secondary,#8c959c);line-height:1.45}
 
 /* 小卡片只有一半高度：只留标题与主读数，趋势和副标题收起。 */
-.data-widget-card[data-card-size="small"]{border-radius:18px}
+.data-widget-card[data-card-size="small"]{border-radius:0}
 .data-widget-card[data-card-size="small"] .data-widget-body{padding:10px 14px;gap:2px}
 .data-widget-card[data-card-size="small"] .data-widget-sub,
 .data-widget-card[data-card-size="small"] .data-widget-trend{display:none}

@@ -5,10 +5,10 @@ export class WidgetDrag{
  private card?:HTMLElement;private suppressedUntil=0;private disposed=false;private rebound?:Animation;
  get suppressOpen(){return performance.now()<this.suppressedUntil;}
  get active(){return this.suppressedUntil===Infinity;}
- native(phase:string,_kind:'move'='move'){
+ native(phase:string,kind:'move'|'resize'='move'){
   if(this.disposed)return;
-  if(phase==='started'){this.stopRebound();this.suppressedUntil=Infinity;if(this.card){cancelCardPress(this.card);this.card.classList.add('widget-moving');}}
-  else{this.card?.classList.remove('widget-moving');if(phase==='ended'){
+  if(phase==='started'){this.stopRebound();this.suppressedUntil=Infinity;if(this.card){cancelCardPress(this.card);this.card.classList.add(kind==='resize'?'widget-resizing':'widget-moving');}}
+  else{this.card?.classList.remove('widget-moving','widget-resizing');if(phase==='ended'){
    this.suppressedUntil=performance.now()+500;
    this.stopRebound();
    if(this.card&&!matchMedia('(prefers-reduced-motion: reduce)').matches){const animation=this.card.animate([{transform:'scale(.985)'},{transform:'scale(1)'}],{duration:300,easing:'cubic-bezier(.2,.8,.2,1)'});this.rebound=animation;void animation.finished.then(()=>{if(this.rebound===animation)this.rebound=undefined;}).catch(()=>{});}
@@ -24,5 +24,5 @@ export class WidgetDrag{
  }
  reduceMotion(){this.stopRebound();}
  private stopRebound(){this.rebound?.cancel();this.rebound=undefined;}
- dispose(){this.disposed=true;this.stopRebound();this.card?.classList.remove('widget-moving');this.card=undefined;}
+ dispose(){this.disposed=true;this.stopRebound();this.card?.classList.remove('widget-moving','widget-resizing');this.card=undefined;}
 }

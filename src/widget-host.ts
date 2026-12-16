@@ -58,7 +58,7 @@ const report=(error:unknown)=>{root.setAttribute('aria-description',(error as {m
 const closeMenu=()=>{if(!menu)return;menu.remove();menu=undefined;void desktopWidgets.menu(null).catch(()=>{});};
 
 class LiveCard {
- gesture(phase:string,kind:'move'='move',sequence?:number){
+ gesture(phase:string,kind:'move'|'resize'='move',sequence?:number){
   if(sequence!==undefined&&sequence<this.sequence)return;
   if(phase==='started'&&this.kind===kind&&sequence!==undefined&&sequence===this.sequence)return;
   if(sequence!==undefined)this.sequence=sequence;
@@ -79,7 +79,7 @@ class LiveCard {
  readbackFailure(event:UiReadbackFailure){const view=this.view;if(view?.homeId!==event.homeId||!view.device||!event.dids.includes(view.device.did))return;for(const field of event.fields){this.templateControls.rejectNative(field.id,field.sequence);this.switchGroup.rejectNative(field.id,field.sequence);if(`${view.card?.binding.siid}:${view.card?.binding.piid}`===field.id)this.operations.rejectNative(view.device.did,field.sequence);}}
  submission(event:UiSubmission):void{const view=this.view;if(!view?.device||view.homeId!==event.homeId||!event.dids.includes(view.device.did))return;this.templateControls.reflect(event.controlIds,event.value,event.sequence);if(view.card?.group)this.switchGroup.reflect(`${event.siid}:${event.piid}`,event.value===true||event.value===1,event.sequence);else if(view.card?.binding.siid===event.siid&&view.card.binding.piid===event.piid)this.operations.reflect(view.device.did,event.value===true||event.value===1?'on':'off',cardReportedIntent(view.card),event.sequence);}
  private preview=false;
- private sequence=-1;private kind?:'move';private x=0;private y=0;
+ private sequence=-1;private kind?:'move'|'resize';private x=0;private y=0;
  private surface=element('div','widget-surface');
  reduceMotion(){if(this.resizeAnimation){this.resizeAnimation.cancel();this.resizeAnimation=undefined;this.invalidateRegions();}if(this.card)cancelCardMetrics(this.card);this.drag.reduceMotion();}
  invalidateRegions(){++this.regionEpoch;this.regionKey='';this.regionAttempts=0;clearTimeout(this.regionRetry);this.regionRetry=undefined;this.scheduleRegions();}
@@ -100,15 +100,18 @@ class LiveCard {
   this.templateControls=new CardControlSession(change=>desktopWidgets.cardControl(this.id,change),()=>this.render());
  }
  private applyMetrics(card:HTMLElement,size:ReturnType<typeof cardSize>,animate=false){
-  const scale=this.contentScale??1;
-  applyCardMetrics(card,this.baseWidth,this.baseWidth*.8,size,animate,{width:this.width/scale,height:this.height/scale});
+  const scale=this.contentScale??1,logicalWidth=this.width/scale,logicalHeight=this.height/scale;
+  const geometry=this.view?.geometry,free=geometry?.grid===undefined||geometry.height!==undefined;
+  // 自由缩放的卡片按实际宽高排版；旧版栅格卡片继续沿用基准宽度。
+  const width=free?logicalWidth:this.baseWidth,height=free?logicalHeight:this.baseWidth*.8;
+  applyCardMetrics(card,width,height,size,animate,{width:logicalWidth,height:logicalHeight});
  }
  update(next:HostCard):void{
   const oldWidth=this.width,oldHeight=this.height,size=cardSize(next.view.geometry.size);this.preview=!!next.preview;
   if(next.gesture)this.gesture('started',next.gesture.kind,next.gesture.sequence);
   else if(next.gesture===null&&this.kind)this.gesture('ended');
   const dimensionsChanged=oldWidth!==next.width||oldHeight!==next.height,sizeChanged=this.size!==size;
-  const animate=dimensionsChanged&&!!this.card&&!next.preview&&this.kind!=='move'&&!matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const animate=dimensionsChanged&&!!this.card&&!next.preview&&!this.kind&&!matchMedia('(prefers-reduced-motion: reduce)').matches;
   const from=animate?(this.resizeAnimation?this.root.getBoundingClientRect():{x:this.x,y:this.y,width:oldWidth,height:oldHeight}):undefined;
   if(this.resizeFrozen){this.resizeFrozen=false;this.resizeAnimation?.cancel();this.resizeAnimation=undefined;this.invalidateRegions();}
   if(this.x!==next.x||this.y!==next.y||this.z===undefined){
@@ -201,13 +204,13 @@ class DataCard {
  private card?:HTMLElement;private view?:WidgetView;private interactive=false;shown=true;
  private x=0;private y=0;private z?:number;private contentScale?:number;private width=0;private height=0;private size:ReturnType<typeof cardSize>='medium';
  private dead=false;private regionFrame=0;private regionKey='';private regionBusy=false;private regionDirty=false;private regionEpoch=0;private regionAttempts=0;private regionRetry?:ReturnType<typeof setTimeout>;
- private drag:WidgetDrag;private kindValue?:'move';private sequence=-1;private preview=false;
+ private drag:WidgetDrag;private kindValue?:'move'|'resize';private sequence=-1;private preview=false;
  constructor(readonly id:string){this.root.dataset.widgetId=id;this.drag=new WidgetDrag(id);this.root.append(this.surface);root.append(this.root);}
  get gesturing(){return this.kindValue!==undefined||this.preview;}
  get suppressClick(){return this.gesturing||this.drag.suppressOpen;}
  get geometry(){return this.view?.geometry;}
  get dataKind():DataWidgetKind|undefined{return this.view?.data?.kind;}
- gesture(phase:string,kind:'move'='move',sequence?:number){
+ gesture(phase:string,kind:'move'|'resize'='move',sequence?:number){
   if(sequence!==undefined&&sequence<this.sequence)return;
   if(phase==='started'&&this.kindValue===kind&&sequence!==undefined&&sequence===this.sequence)return;
   if(sequence!==undefined)this.sequence=sequence;
@@ -279,7 +282,7 @@ class MonitorCard {
  private view?:WidgetView;private interactive=false;shown=true;
  private x=0;private y=0;private z?:number;private contentScale?:number;private width=0;private height=0;
  private dead=false;private regionFrame=0;private regionKey='';private regionBusy=false;private regionDirty=false;private regionEpoch=0;private regionAttempts=0;private regionRetry?:ReturnType<typeof setTimeout>;
- private drag:WidgetDrag;private kindValue?:'move';private sequence=-1;private preview=false;
+ private drag:WidgetDrag;private kindValue?:'move'|'resize';private sequence=-1;private preview=false;
  private tile?:Tile;private connection?:MonitorConnection;private observer?:MutationObserver;
  private catalog:MonitorCatalogDevice[]=[];private generation?:number;private quality?:string;private openKey='';private pendingOpen=false;
  constructor(readonly id:string){this.root.dataset.widgetId=id;this.drag=new WidgetDrag(id);this.root.append(this.surface);root.append(this.root);}
@@ -288,7 +291,7 @@ class MonitorCard {
  get geometry(){return this.view?.geometry;}
  get currentDid():string|undefined{return this.view?.device?.did;}
  get catalogDevices():readonly MonitorCatalogDevice[]{return this.catalog;}
- gesture(phase:string,kind:'move'='move',sequence?:number){
+ gesture(phase:string,kind:'move'|'resize'='move',sequence?:number){
   if(sequence!==undefined&&sequence<this.sequence)return;
   if(phase==='started'&&this.kindValue===kind&&sequence!==undefined&&sequence===this.sequence)return;
   if(sequence!==undefined)this.sequence=sequence;
@@ -629,7 +632,7 @@ const unlisten=await listen<HostFrame>('desktop-widget-host-state',event=>accept
 const unmenu=await listen('desktop-widget-menu-dismiss',closeMenu);
 const unsubmit=await listen<UiSubmission>('ui-control-submitted',event=>{for(const card of cards.values())card.submission(event.payload);});
 const unreadback=await listen<UiReadbackFailure>('ui-control-readback-failed',event=>{for(const card of cards.values())card.readbackFailure(event.payload);});
-const ungesture=await listen<{widgetId:string;phase:string;kind?:'move';sequence?:number}>('desktop-widget-gesture',event=>cards.get(event.payload.widgetId)?.gesture(event.payload.phase,event.payload.kind,event.payload.sequence));
+const ungesture=await listen<{widgetId:string;phase:string;kind?:'move'|'resize';sequence?:number}>('desktop-widget-gesture',event=>cards.get(event.payload.widgetId)?.gesture(event.payload.phase,event.payload.kind,event.payload.sequence));
 
 const unresources=await listenResourceState(hostLabel,acceptResources);
 void invoke<ResourceState>('desktop_resource_snapshot').then(acceptResources).catch(()=>{});

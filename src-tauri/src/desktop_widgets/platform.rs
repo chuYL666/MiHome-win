@@ -29,7 +29,7 @@ mod fallback {
     }
     pub fn install(_: tauri::AppHandle) {}
     pub fn stop() {}
-    pub fn set_targets(_: &WebviewWindow, _: Vec<(String, PixelRect, f64, f64, usize)>) {}
+    pub fn set_targets(_: &WebviewWindow, _: Vec<(String, PixelRect, f64, f64, f64, usize)>) {}
     pub fn forget_widget(_: &str) {}
     pub fn unregister(_: &str) {}
     pub fn attach(_: &WebviewWindow) -> Result<()> {
@@ -47,6 +47,7 @@ mod fallback {
     pub fn begin(_: &Geometry, _: &str) -> Result<Gesture> {
         Err(unavailable())
     }
+    pub fn set_pin_kind(_: &mut Gesture, _: crate::widget_layout::PinKind) {}
     pub fn arm(_: &str, _: &str) -> Result<u64> {
         Err(unavailable())
     }
@@ -85,6 +86,9 @@ mod fallback {
         Err(unavailable())
     }
     pub fn grid_movement(_: &mut Gesture, _: &crate::widget_layout::Layout, _: &[Display]) -> Result<Geometry> {
+        Err(unavailable())
+    }
+    pub fn resize_movement(_: &mut Gesture, _: &crate::widget_layout::Layout, _: &[Display]) -> Result<Geometry> {
         Err(unavailable())
     }
     pub fn gesture_base_width(_: &Gesture) -> f64 {

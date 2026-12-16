@@ -9,10 +9,10 @@ export interface MonitorCatalogDevice{did:string;name:string;model?:string;roomN
 export interface MonitorWidgetData{kind:'monitor';generation?:number;catalog?:MonitorCatalogDevice[]}
 export interface MonitorTarget{homeId:string;generation:number;viewerId:string;did:string;revision:number}
 export type DesktopGridPreset='6x4'|'8x6';
-export interface WidgetGeometry{size?:import('./card-size').CardSize;monitor:string;x:number;y:number;width:number;span?:number;aspect?:number;grid?:{preset:DesktopGridPreset;column:number;halfRow:number;step:number}}
+export interface WidgetGeometry{size?:import('./card-size').CardSize;monitor:string;x:number;y:number;width:number;height?:number;span?:number;aspect?:number;grid?:{preset:DesktopGridPreset;column:number;halfRow:number;step:number}}
 export interface WidgetView{id:string;homeId:string;revision:number;device:Device|null;card:HomeCardEntry|null;status:HomeCardStatus|null;presentation?:import('./types').HomeCardPresentation|null;presentationStale?:boolean;groupIntent?:import('./types').SwitchGroupResult|null;controlIntent?:import('./types').CardControlResult|null;pending:HomeCardIntent|null;origin?:string|null;error:AppError|null;data?:DataWidgetData|null;monitor?:MonitorWidgetData|null;geometry:WidgetGeometry}
 export interface HostViewport{clip?:{x:number;y:number;width:number;height:number};monitor:string;width:number;height:number;scale:number}
-export interface WidgetGesture{sequence:number;kind:'move'}
+export interface WidgetGesture{sequence:number;kind:'move'|'resize'}
 export interface HostCard{baseWidth?:number;preview?:boolean;gesture?:WidgetGesture|null;contentScale?:number;view:WidgetView;x:number;y:number;width:number;height:number;z:number;interactive:boolean}
 export interface GridHint{x:number;y:number;width:number;height:number;state:string}
 export interface HostFrame{revision:number;reset:boolean;viewport:HostViewport;cards:HostCard[];removed:string[];hints?:GridHint[]}
@@ -71,7 +71,7 @@ export const desktopWidgets={
   if(guard&&!change.confirmOnly){guard.blocked++;return Promise.reject({kind:'uiTestWriteBlocked',message:'界面验证已阻止原生写入。',retryable:false});}
   return invoke<import('./types').CardControlResult>('desktop_widget_card_control',{widgetId,change});
  },
- gesture:(widgetId:string,phase:'arm'|'begin'|'move'|'end'|'cancel',kind?:'move')=>invoke<WidgetGeometry>('desktop_widget_gesture',{widgetId,change:{phase,kind}}),
+ gesture:(widgetId:string,phase:'arm'|'begin'|'move'|'end'|'cancel',kind?:'move'|'resize')=>invoke<WidgetGeometry>('desktop_widget_gesture',{widgetId,change:{phase,kind}}),
 };
 /** Window-independent intent/result revision gate; stale readbacks cannot win. */
 export class WidgetRevisions{

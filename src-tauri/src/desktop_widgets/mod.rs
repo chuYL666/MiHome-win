@@ -783,8 +783,7 @@ impl Widgets {
         }
         let mut pins = self.active_pins(&scope);
         if self.gestures.lock().unwrap().is_empty()
-            && (pins.iter().any(|p| p.geometry.grid.is_none())
-                || *self.last_topology.lock().unwrap() != platform::topology())
+            && *self.last_topology.lock().unwrap() != platform::topology()
         {
             if let Err(error) = self.ensure_grid() {
                 let _ = self.app.emit_to("main", "desktop-widget-error", error);
@@ -874,9 +873,8 @@ impl Widgets {
         self.host_force.store(true, Ordering::Release);
         self.schedule_hosts();
     }
-    /// 把新卡片放进主窗口所在屏幕的栅格空位，并记录各档栅格的落点。
+    /// 新卡片默认按自由布局放到主窗口所在屏幕，带一点错落偏移，之后可任意拖动缩放。
     fn place_new_pin(&self, scope: &str, pin: &mut Pin) -> Result<()> {
-        self.ensure_grid()?;
         let screens: Vec<_> = {
             let store = self.store.lock().unwrap();
             platform::displays()
@@ -908,35 +906,43 @@ impl Widgets {
             .or_else(|| screens.iter().find(|s| s.primary))
             .or(screens.first())
             .ok_or_else(AppError::stale)?;
-        let store = self.store.lock().unwrap();
-        let grid = Self::grid_for(&store.layout, screen)?;
-        let occupied: Vec<_> = store
+        let existing = self
+            .store
+            .lock()
+            .unwrap()
             .layout
             .pins
             .values()
             .filter(|p| p.scope == scope && p.geometry.monitor == screen.id)
-            .filter_map(|p| crate::widget_grid::anchor(&p.geometry))
-            .collect();
-        let a = grid
-            .place(
-                pin.kind,
-                crate::preferences::CardSize::Medium,
-                0.,
-                0.,
-                &occupied,
-            )
-            .ok_or_else(|| {
-                AppError::new(
-                    "desktopGridFull",
-                    "此显示器没有可用位置，请先移动卡片或调整栅格。",
-                    false,
-                )
-            })?;
-        pin.geometry = grid.geometry(&screen.id, pin.kind, a);
-        pin.layouts
-            .entry(screen.id.clone())
-            .or_default()
-            .insert(grid.preset.key().into(), a);
+            .count();
+        let offset = (existing % 6) as f64 * 28.;
+        let width = match pin.kind {
+            PinKind::Monitor => 360.,
+            PinKind::Data => 280.,
+            PinKind::Device => 260.,
+        };
+        let mut geometry = Geometry {
+            grid: None,
+            size: crate::preferences::CardSize::Medium,
+            span: None,
+            aspect: (pin.kind == PinKind::Monitor)
+                .then_some(crate::widget_grid::MONITOR_ASPECT),
+            height: (pin.kind != PinKind::Monitor).then_some(if pin.kind == PinKind::Data {
+                220.
+            } else {
+                width * 0.8
+            }),
+            monitor: screen.id.clone(),
+            x: 48. + offset,
+            y: 48. + offset,
+            width,
+        };
+        geometry = geometry.fit(
+            screen.rect().width / screen.scale,
+            screen.rect().height / screen.scale,
+        );
+        pin.geometry = geometry;
+        pin.layouts.clear();
         Ok(())
     }
     pub async fn pin(&self, home: String, generation: u64, did: String) -> Result<Support> {
@@ -2659,6 +2665,7 @@ pub(super) fn start_native_gesture(
                     cancelled = true;
                     break;
                 };
+                platform::set_pin_kind(&mut native, pin.kind);
                 if !platform::activate_native(&mut native, &session) {
                     break;
                 }
@@ -2669,6 +2676,7 @@ pub(super) fn start_native_gesture(
                         native,
                         geometry,
                         kind: pin.kind,
+                        gesture: kind.clone(),
                         snapshot: snapshot.clone(),
                         candidate: None,
                         candidate_monitor: String::new(),
@@ -2693,7 +2701,12 @@ pub(super) fn start_native_gesture(
                         .get_mut(&id)
                         .filter(|d| d.owner == owner)
                         .and_then(|d| {
-                            let g = match platform::grid_movement(&mut d.native, &snapshot.layout, &screens) {
+                            let moved = if kind == "resize" {
+                                platform::resize_movement(&mut d.native, &snapshot.layout, &screens)
+                            } else {
+                                platform::grid_movement(&mut d.native, &snapshot.layout, &screens)
+                            };
+                            let g = match moved {
                                 Ok(g) => g,
                                 Err(e) => {
                                     let _ = app.emit_to("main", "desktop-widget-error", e);
@@ -2723,7 +2736,12 @@ pub(super) fn start_native_gesture(
             let drag = w.gestures.lock().unwrap().remove(&id);
             if !cancelled && platform::topology() == topology {
                 if let Some(mut d) = drag.filter(|d| platform::drop_allowed(&d.native)) {
-                    if let Ok(g) = platform::grid_movement(&mut d.native, &snapshot.layout, &screens) {
+                    let finished = if kind == "resize" {
+                        platform::resize_movement(&mut d.native, &snapshot.layout, &screens)
+                    } else {
+                        platform::grid_movement(&mut d.native, &snapshot.layout, &screens)
+                    };
+                    if let Ok(g) = finished {
                         if let Err(e) = w.commit_drop(&id, &g, false) {
                             if e.kind != "desktopGridOccupied" {
                                 let _ = app.emit_to("main", "desktop-widget-error", e);

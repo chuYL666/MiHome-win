@@ -71,6 +71,7 @@ pub struct Drag {
     pub native: platform::Gesture,
     pub geometry: Geometry,
     pub kind: crate::widget_layout::PinKind,
+    pub gesture: String,
     pub snapshot: Arc<DragSnapshot>,
     pub candidate: Option<crate::widget_grid::Anchor>,
     pub candidate_monitor: String,
@@ -98,6 +99,20 @@ fn projected(geometry: &Geometry, screens: &[platform::Display]) -> Option<motio
 }
 impl Drag {
     pub fn update_candidate(&mut self, id: &str) {
+        if self.geometry.grid.is_none() {
+            self.candidate = None;
+            self.candidate_monitor = self.geometry.monitor.clone();
+            self.plan = Widgets::decide_drop(
+                &self.snapshot.layout,
+                id,
+                &self.geometry,
+                self.gesture == "resize",
+                &self.snapshot.screens,
+            )
+            .ok();
+            self.hints = Arc::new(vec![]);
+            return;
+        }
         let screen = self.snapshot.screens.iter().find(|screen| screen.id == self.geometry.monitor);
         let candidate = screen.and_then(|screen| Widgets::grid_for(&self.snapshot.layout, screen).ok())
             .map(|grid| grid.nearest(self.kind, self.geometry.size, self.geometry.x, self.geometry.y));
@@ -137,14 +152,6 @@ impl Host {
         let scale = self.viewport.scale;
         let mut rects = Vec::with_capacity(self.cards.len() + self.hints.len() + 1);
         for card in &self.cards {
-            let base = if card.view.monitor.is_none()
-                && card.view.data.is_some()
-                && card.view.geometry.size == crate::preferences::CardSize::Small
-            {
-                18.
-            } else {
-                20.
-            };
             rects.push((
                 PixelRect {
                     x: self.bounds.x + card.x * scale,
@@ -152,7 +159,7 @@ impl Host {
                     width: card.width * scale,
                     height: card.height * scale,
                 },
-                base * scale * card.content_scale,
+                0.,
             ));
         }
         for hint in &self.hints {
@@ -163,7 +170,7 @@ impl Host {
                     width: hint.width * scale,
                     height: hint.height * scale,
                 },
-                20. * scale,
+                0.,
             ));
         }
         if let Some(menu) = self.menu {
@@ -432,7 +439,7 @@ impl Widgets {
                         preview: p.preview,
                         gesture: drags.get(&view.id).map(|d| GesturePresentation {
                             sequence: platform::gesture_sequence(&d.native),
-                            kind: "move".into(),
+                            kind: d.gesture.clone(),
                         }),
                         view,
                         x: (r.x - bounds.x) / screen.scale,
@@ -720,7 +727,8 @@ impl Widgets {
                         width: c.width * host.viewport.scale,
                         height: c.height * host.viewport.scale,
                     },
-                    20. * host.viewport.scale * c.content_scale,
+                    0.,
+                    host.viewport.scale * c.content_scale,
                     c.base_width,
                     c.z,
                 )
@@ -730,7 +738,8 @@ impl Widgets {
             targets.push((
                 "menu".into(),
                 menu,
-                10. * host.viewport.scale,
+                12. * host.viewport.scale,
+                host.viewport.scale,
                 240.,
                 usize::MAX,
             ));

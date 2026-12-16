@@ -199,6 +199,7 @@ impl Grid {
             size: a.size,
             span: (kind == PinKind::Monitor).then(|| span(kind, a.size)),
             aspect: (kind == PinKind::Monitor).then_some(MONITOR_ASPECT),
+            height: None,
             monitor: monitor.into(),
             x: r.x,
             y: r.y,
