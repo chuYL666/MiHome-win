@@ -67,6 +67,12 @@ static VISIBLE_HOSTS: OnceLock<Mutex<Vec<isize>>> = OnceLock::new();
 fn visible_hosts() -> &'static Mutex<Vec<isize>> {
     VISIBLE_HOSTS.get_or_init(|| Mutex::new(Vec::new()))
 }
+/// 被用户点击临时提到普通窗口之上的宿主。只在这些窗口失去前台时放回桌面层，
+/// 这样点一下卡片能盖住挡住它的窗口，切到别的程序后卡片仍回到桌面。
+static RAISED_HOSTS: OnceLock<Mutex<Vec<isize>>> = OnceLock::new();
+fn raised_hosts() -> &'static Mutex<Vec<isize>> {
+    RAISED_HOSTS.get_or_init(|| Mutex::new(Vec::new()))
+}
 fn remember_host(hwnd: HWND) {
     let value = hwnd.0 as isize;
     let mut list = visible_hosts().lock().unwrap();
@@ -77,6 +83,7 @@ fn remember_host(hwnd: HWND) {
 fn forget_host(hwnd: HWND) {
     let value = hwnd.0 as isize;
     visible_hosts().lock().unwrap().retain(|h| *h != value);
+    raised_hosts().lock().unwrap().retain(|h| *h != value);
 }
 fn is_visible_host(hwnd: HWND) -> bool {
     visible_hosts()
@@ -137,6 +144,37 @@ unsafe fn restore_host(hwnd: HWND, force_top: bool) {
         0,
         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
     );
+}
+/// 点击卡片时临时把宿主提到普通窗口最上面，但不抢焦点；否则卡片会被前面的窗口挡住。
+fn raise_host(hwnd: HWND) {
+    if !is_visible_host(hwnd) {
+        return;
+    }
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOP),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+    }
+    let value = hwnd.0 as isize;
+    let mut list = raised_hosts().lock().unwrap();
+    if !list.contains(&value) {
+        list.push(value);
+    }
+}
+/// 前台切到别的程序时，把临时提起的卡片放回桌面层，保持卡片默认不压住应用窗口。
+fn lower_raised_hosts() {
+    let list = std::mem::take(&mut *raised_hosts().lock().unwrap());
+    for value in list {
+        unsafe {
+            restore_host(handle(value), false);
+        }
+    }
 }
 fn restore_hosts() {
     let force = RAISE_HOSTS.swap(false, Ordering::AcqRel);
@@ -1197,6 +1235,8 @@ unsafe extern "system" fn shell_event(
             );
             if desktop {
                 RAISE_HOSTS.store(true, Ordering::Release);
+            } else {
+                lower_raised_hosts();
             }
             desktop
         }
@@ -1490,7 +1530,7 @@ unsafe extern "system" fn mouse(code: i32, msg: WPARAM, data: LPARAM) -> LRESULT
     if !matches!(class(root).as_str(), "Progman" | "WorkerW") {
         // 宿主窗口位于桌面之上，点在自己的卡片上时窗口会直接收到原生点击：
         // 菜单项、按钮等交给窗口处理，这里只补上原生拖动的起点接管。
-        if message == WM_LBUTTONDOWN {
+        if matches!(message, WM_LBUTTONDOWN | WM_RBUTTONDOWN) {
             let mut target = None;
             if let Ok(targets) = state.targets.try_lock() {
                 if targets.values().any(|t| t.host == root.0 as isize) {
@@ -1502,8 +1542,11 @@ unsafe extern "system" fn mouse(code: i32, msg: WPARAM, data: LPARAM) -> LRESULT
                 }
             }
             if let Some(target) = target {
-                if let Some(current) = request_native(state, &target, event.pt) {
-                    CAPTURE.with(|c| *c.borrow_mut() = Some((target, message, Some(current), true)));
+                raise_host(handle(target.host));
+                if message == WM_LBUTTONDOWN {
+                    if let Some(current) = request_native(state, &target, event.pt) {
+                        CAPTURE.with(|c| *c.borrow_mut() = Some((target, message, Some(current), true)));
+                    }
                 }
             }
         }
@@ -1548,6 +1591,9 @@ unsafe extern "system" fn mouse(code: i32, msg: WPARAM, data: LPARAM) -> LRESULT
             None
         };
         let native_owned = captured_sequence.is_some();
+        if matches!(message, WM_LBUTTONDOWN | WM_RBUTTONDOWN) {
+            raise_host(handle(target.host));
+        }
         let sent = post(
             &target,
             message,
