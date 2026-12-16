@@ -60,6 +60,100 @@ fn over_desktop(hwnd: HWND) -> bool {
         above == hwnd
     }
 }
+
+/// 主机窗口当前注册为"应显示在桌面上"的句柄集合。任务栏「显示桌面」会最小化
+/// 或把桌面提到最上层，这一步之后由 shell_event/restore_hosts 把它们重新放到桌面上。
+static VISIBLE_HOSTS: OnceLock<Mutex<Vec<isize>>> = OnceLock::new();
+fn visible_hosts() -> &'static Mutex<Vec<isize>> {
+    VISIBLE_HOSTS.get_or_init(|| Mutex::new(Vec::new()))
+}
+fn remember_host(hwnd: HWND) {
+    let value = hwnd.0 as isize;
+    let mut list = visible_hosts().lock().unwrap();
+    if !list.contains(&value) {
+        list.push(value);
+    }
+}
+fn forget_host(hwnd: HWND) {
+    let value = hwnd.0 as isize;
+    visible_hosts().lock().unwrap().retain(|h| *h != value);
+}
+fn is_visible_host(hwnd: HWND) -> bool {
+    visible_hosts()
+        .lock()
+        .unwrap()
+        .contains(&(hwnd.0 as isize))
+}
+/// 判断 hwnd 是否排在 Progman 之上（哪怕中间隔着其它宿主窗口）。
+fn above_desktop_order(hwnd: HWND) -> bool {
+    unsafe {
+        let Ok(progman) = FindWindowW(w!("Progman"), None) else {
+            return false;
+        };
+        let mut current = progman;
+        for _ in 0..256 {
+            let next = GetWindow(current, GW_HWNDPREV).unwrap_or_default();
+            if next.0.is_null() {
+                return false;
+            }
+            if next == hwnd {
+                return true;
+            }
+            current = next;
+        }
+        false
+    }
+}
+/// 「显示桌面」把桌面层提到了最上面（前景变成 Progman/WorkerW）。这时只把宿主
+/// 插回 Progman 上方不够，要整体提到所有普通窗口之上。
+static RAISE_HOSTS: AtomicBool = AtomicBool::new(false);
+/// 把被「显示桌面」最小化或压到桌面下面的宿主窗口放回桌面之上。
+unsafe fn restore_host(hwnd: HWND, force_top: bool) {
+    if IsIconic(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() {
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    }
+    let after = if force_top {
+        HWND_TOP
+    } else {
+        let Ok(progman) = FindWindowW(w!("Progman"), None) else {
+            return;
+        };
+        let above = GetWindow(progman, GW_HWNDPREV).unwrap_or_default();
+        if above == hwnd {
+            return;
+        }
+        if above.0.is_null() {
+            HWND_TOP
+        } else {
+            above
+        }
+    };
+    let _ = SetWindowPos(
+        hwnd,
+        Some(after),
+        0,
+        0,
+        0,
+        0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+    );
+}
+fn restore_hosts() {
+    let force = RAISE_HOSTS.swap(false, Ordering::AcqRel);
+    let list = visible_hosts().lock().unwrap().clone();
+    for value in list {
+        unsafe {
+            let hwnd = handle(value);
+            if force
+                || IsIconic(hwnd).as_bool()
+                || !IsWindowVisible(hwnd).as_bool()
+                || !above_desktop_order(hwnd)
+            {
+                restore_host(hwnd, force);
+            }
+        }
+    }
+}
 fn error(_: impl std::fmt::Display) -> AppError {
     AppError::new("desktopWidgetHost", "桌面组件宿主暂不可用。", true)
 }
@@ -275,6 +369,7 @@ pub fn show(window: &WebviewWindow) -> Result<()> {
             )
             .map_err(error)?;
         }
+        remember_host(hwnd);
         return Ok(());
     }
     child_style(window)?;
@@ -285,6 +380,7 @@ pub fn show(window: &WebviewWindow) -> Result<()> {
 }
 pub fn hide(window: &WebviewWindow) {
     if let Ok(hwnd) = window.hwnd() {
+        forget_host(hwnd);
         unsafe {
             let _ = ShowWindow(hwnd, SW_HIDE);
         }
@@ -1082,6 +1178,34 @@ unsafe extern "system" fn changed(
         }
     }
 }
+unsafe extern "system" fn shell_event(
+    _: HWINEVENTHOOK,
+    event: u32,
+    hwnd: HWND,
+    _: i32,
+    _: i32,
+    _: u32,
+    _: u32,
+) {
+    let Some(s) = STATE.get() else { return };
+    let relevant = match event {
+        EVENT_SYSTEM_MINIMIZESTART | EVENT_SYSTEM_MINIMIZEEND => is_visible_host(hwnd),
+        EVENT_SYSTEM_FOREGROUND => {
+            let desktop = matches!(
+                class(hwnd).as_str(),
+                "Progman" | "WorkerW" | "SHELLDLL_DefView"
+            );
+            if desktop {
+                RAISE_HOSTS.store(true, Ordering::Release);
+            }
+            desktop
+        }
+        _ => false,
+    };
+    if relevant {
+        wake(s);
+    }
+}
 thread_local! {static HOVER:std::cell::RefCell<Option<Target>>=const{std::cell::RefCell::new(None)};}
 thread_local! {static CAPTURE:std::cell::RefCell<Option<(Target,u32,Option<Arc<NativeSequence>>,bool)>>=const{std::cell::RefCell::new(None)};}
 struct HoverUpdate(Option<Target>);
@@ -1549,9 +1673,31 @@ pub fn install(app: tauri::AppHandle) {
         let mut hook = None;
         let mut events = None;
         let mut desktop = None;
+        let mut shell = None;
         while !state.stop.load(Ordering::Acquire) {
             let active =
                 !state.targets.lock().unwrap().is_empty() || CAPTURE.with(|c| c.borrow().is_some());
+            if active && shell.is_none() {
+                let minimize = SetWinEventHook(
+                    EVENT_SYSTEM_MINIMIZESTART,
+                    EVENT_SYSTEM_MINIMIZEEND,
+                    None,
+                    Some(shell_event),
+                    0,
+                    0,
+                    WINEVENT_OUTOFCONTEXT,
+                );
+                let foreground = SetWinEventHook(
+                    EVENT_SYSTEM_FOREGROUND,
+                    EVENT_SYSTEM_FOREGROUND,
+                    None,
+                    Some(shell_event),
+                    0,
+                    0,
+                    WINEVENT_OUTOFCONTEXT,
+                );
+                shell = Some((minimize, foreground));
+            }
             if active && events.is_none() {
                 events = Some(SetWinEventHook(
                     EVENT_OBJECT_CREATE,
@@ -1585,6 +1731,10 @@ pub fn install(app: tauri::AppHandle) {
                 }
             }
             if !active {
+                if let Some((a, b)) = shell.take() {
+                    let _ = UnhookWinEvent(a);
+                    let _ = UnhookWinEvent(b);
+                }
                 if let Some(h) = events.take() {
                     let _ = UnhookWinEvent(h);
                 }
@@ -1616,6 +1766,7 @@ pub fn install(app: tauri::AppHandle) {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
+            restore_hosts();
             let _ = MsgWaitForMultipleObjectsEx(
                 None,
                 if active { 1000 } else { u32::MAX },
@@ -1631,6 +1782,10 @@ pub fn install(app: tauri::AppHandle) {
         }
         if let Some(h) = desktop {
             let _ = UnhookWinEvent(h);
+        }
+        if let Some((a, b)) = shell {
+            let _ = UnhookWinEvent(a);
+            let _ = UnhookWinEvent(b);
         }
     });
 }
