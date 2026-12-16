@@ -87,10 +87,10 @@ const mcpSection = (
 );
 
 const screenshots = [
- {src:'screenshots/home.webp',title:'设备首页',caption:'按家庭和房间管理设备，卡片上直接控制灯光、空调等常用设备。',wide:false},
- {src:'screenshots/monitor.webp',title:'多路监控墙',caption:'多路摄像机同屏查看，支持分屏、全屏、截图、录像和对讲。',wide:false},
- {src:'screenshots/dashboard.webp',title:'数据看板',caption:'在线设备、用电、用水、温湿度曲线汇聚一屏，点开即可查看分类清单。',wide:true},
- {src:'screenshots/dashboard-sheet.webp',title:'看板分类清单',caption:'逐台显示在线状态、所在房间和当前功率，可直接开关设备。',wide:true},
+ {src:'screenshots/home.jpg',width:1440,height:810,layout:'home',kicker:'01 · 设备首页',title:'设备首页',caption:'按家庭和房间管理设备，卡片上直接控制灯光、空调、窗帘等常用设备。'},
+ {src:'screenshots/monitor.jpg',width:1440,height:810,layout:'monitor',kicker:'02 · 实时监控',title:'多路监控墙',caption:'多路摄像机同屏查看，支持分屏、全屏、截图、录像和对讲。'},
+ {src:'screenshots/dashboard.jpg',width:2560,height:460,layout:'dashboard',kicker:'03 · 全屋数据',title:'数据看板',caption:'在线设备、用电、用水、温湿度曲线汇聚一屏，点开即可查看分类清单。'},
+ {src:'screenshots/dashboard-sheet.jpg',width:2560,height:988,layout:'sheet',kicker:'04 · 设备清单',title:'看板分类清单',caption:'逐台显示在线状态、所在房间和当前功率，可直接开关设备。'},
 ];
 
 const mirrors:{name:string;href:string;code?:string}[] = [
@@ -184,13 +184,13 @@ export default function Promo(){
    <section className="hero shell"><div className="hero-copy"><h1 className="hero-brand"><img src={siteAsset('app-icon-blue.svg')} width="52" height="52" alt=""/><span>MiHome-win</span></h1><p className="hero-tagline">在电脑上用米家，<br/>管理设备，查看多路监控。</p><div className="hero-actions"><a className="button primary" href={release?.portable??latestReleasePage}><Icon name="download"/>下载 Windows 版</a><a className="button secondary" href={docs} target="_blank" rel="noreferrer">使用指南<Icon name="arrow"/></a></div><div className="availability">Windows 10 / 11（x64）· 免费开源</div></div><div className="hero-product"><Preview instance="hero" mode="devices"/></div></section>
    <section className="features shell" id="features"><div className="section-heading" data-reveal="heading"><h2>功能亮点</h2><GithubStats/></div><div className="benefit-grid">{benefits.map(([icon,title,copy])=><article className="benefit-card" data-reveal="card" key={title}><span className="benefit-icon"><Icon name={icon}/></span><h3>{title}</h3><p>{copy}</p></article>)}</div></section>
    <section className="showcase-section shell" id="showcase"><div className="section-heading" data-reveal="heading"><h2>体验MiHome-win</h2></div><div className="mode-tabs" data-reveal="tabs" role="tablist" aria-label="交互演示模式">{([['devices','home','米家模式'],['monitor','grid','监控模式']] as const).map(([id,icon,label])=><button key={id} type="button" id={'tab-'+id} role="tab" aria-selected={mode===id} aria-controls="showcase-panel" tabIndex={mode===id?0:-1} onClick={()=>setMode(id)} onKeyDown={event=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(event.key)){event.preventDefault();const next=event.key==='Home'?'devices':event.key==='End'?'monitor':mode==='devices'?'monitor':'devices';setMode(next);document.getElementById('tab-'+next)?.focus();}}}><Icon name={icon}/>{label}</button>)}</div><div id="showcase-panel" data-reveal="preview" role="tabpanel" aria-labelledby={'tab-'+mode}><Preview instance="showcase" mode={mode} onMode={setMode}/></div></section>
-   <section className="screenshots-section shell" id="screenshots" aria-labelledby="screenshots-title"><div className="section-heading" data-reveal="heading"><h2 id="screenshots-title">界面截图</h2><p className="screenshots-note">截图使用模拟设备与合成监控画面。</p></div><div className="screenshots-grid">{screenshots.map(item=><figure className={'screenshot-card'+(item.wide?' is-wide':'')} data-reveal="card" key={item.src}><img src={siteAsset(item.src)} alt={item.title+'：'+item.caption} loading="lazy"/><figcaption><strong>{item.title}</strong><span>{item.caption}</span></figcaption></figure>)}</div></section>
+   <section className="screenshots-section" id="screenshots" aria-labelledby="screenshots-title"><div className="shell"><div className="section-heading" data-reveal="heading"><span className="eyebrow">界面预览</span><h2 id="screenshots-title">家里的状态，一眼就看懂</h2><p className="screenshots-note">真实界面截图，使用模拟设备与合成监控画面。</p></div><div className="screenshots-grid">{screenshots.map(item=><figure className={'screenshot-card shot-'+item.layout} data-reveal="card" key={item.src}><div className="screenshot-frame"><img src={siteAsset(item.src)} width={item.width} height={item.height} alt={item.title+'：'+item.caption} decoding="async"/></div><figcaption><span className="screenshot-kicker">{item.kicker}</span><strong>{item.title}</strong><p>{item.caption}</p></figcaption></figure>)}</div></div></section>
    {mcpSection}
    <Downloads release={release}/>
   </main><footer className="site-footer" inert={menu}><div className="shell footer-content">
    <div className="footer-main">
 
-    <nav className="footer-column" aria-labelledby="footer-product"><h3 id="footer-product">了解产品</h3><a href="#features">功能亮点</a><a href="#showcase">交互演示</a><a href="#download">免费下载</a></nav>
+    <nav className="footer-column" aria-labelledby="footer-product"><h3 id="footer-product">了解产品</h3><a href="#features">功能亮点</a><a href="#showcase">交互演示</a><a href="#screenshots">界面截图</a><a href="#download">免费下载</a></nav>
     <nav className="footer-column" aria-labelledby="footer-resources"><h3 id="footer-resources">使用帮助</h3><a href={docs} target="_blank" rel="noreferrer">使用指南</a><a href={repo+'/blob/main/docs/PLATFORMS.md'} target="_blank" rel="noreferrer">平台支持</a><a href={repo+'/blob/main/CHANGELOG.md'} target="_blank" rel="noreferrer">更新日志</a><a href={siteAsset('licenses/THIRD_PARTY_NOTICES.md')} target="_blank" rel="noreferrer">第三方说明</a></nav>
     <nav className="footer-column" aria-labelledby="footer-community"><h3 id="footer-community">开源社区</h3><a href={repo} target="_blank" rel="noreferrer">查看源码</a><a href={repo+'/pulls'} target="_blank" rel="noreferrer">参与贡献</a><a href={repo+'/issues'} target="_blank" rel="noreferrer">问题反馈</a></nav>
    </div>

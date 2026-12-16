@@ -71,6 +71,7 @@ for(const [category,entry] of Object.entries(cardStatus.entries))if(!entry.types
 const balcony=catalogDevices.filter(device=>device[3]==='balcony');if(balcony.length!==2||!balcony.some(device=>device[2]==='airer')||!balcony.some(device=>device[2]==='washer'))throw Error('Expected balcony airer and washer');
 for(const device of catalogDevices)if(!productImages.assets.some(asset=>asset.id===device[2]))throw Error('Missing catalog product art: '+device[1]);
 for(const entry of ['public/demo/index.html','out/index.html','out/demo/index.html','out/demo/fonts/MiSansVF.ttf'])if(!fs.existsSync(entry))throw Error('Missing build output: '+entry);
+for(const shot of ['home','monitor','dashboard','dashboard-sheet'])if(!fs.existsSync(`out/screenshots/${shot}.jpg`)||fs.statSync(`out/screenshots/${shot}.jpg`).size<10000)throw Error('Missing website screenshot: '+shot);
 for(const index of ['public/demo/index.html','out/demo/index.html']){
  const hrefs=[...fs.readFileSync(index,'utf8').matchAll(/(?:src|href)="(\.\/assets\/[^"?#]+)"/g)];
  if(!hrefs.length)throw Error('Missing relative demo bundles: '+index);
