@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {verifyUpdateSignature} from './updater-signatures.mjs';
 const version=JSON.parse(fs.readFileSync('package.json','utf8')).version;
 const platforms=['windows-x64'];
-const packages=['setup.exe','portable.zip'].map(suffix=>`mijia-desktop-v${version}-windows-x64-${suffix}`);
+const packages=['setup.exe','portable.zip'].map(suffix=>`MiHome-win-v${version}-windows-x64-${suffix}`);
 const expectedFiles=new Set(packages.flatMap(file=>[file,file+'.sig']));
 const output=path.resolve('release-assets');fs.mkdirSync(output,{recursive:true});
 const artifacts=[];

@@ -16,7 +16,7 @@ const requested = path.resolve('src-tauri', 'target', target, 'release');
 const fallback = target === 'x86_64-pc-windows-msvc' ? path.resolve('src-tauri', 'target', 'x86_64-pc-windows-gnu', 'release') : requested;
 const release = fs.existsSync(path.join(requested, 'mijia-desktop.exe')) || !fs.existsSync(path.join(fallback, 'mijia-desktop.exe')) ? requested : fallback, bundle = path.join(release, 'bundle');
 const output = path.resolve('artifacts', platform); fs.mkdirSync(output, {recursive:true});
-const prefix = `mijia-desktop-v${version}-${platform}`, files = [];
+const prefix = `MiHome-win-v${version}-${platform}`, files = [];
 function walk(directory) { return fs.readdirSync(directory, {withFileTypes:true}).flatMap(entry => entry.isDirectory() ? walk(path.join(directory, entry.name)) : [path.join(directory, entry.name)]); }
 function one(list, description) { if(list.length !== 1) throw Error(`Expected one ${description}, found ${list.length}.`); return list[0]; }
 function copy(source, suffix) { const name=prefix+suffix; fs.copyFileSync(source, path.join(output,name)); files.push(name); return name; }

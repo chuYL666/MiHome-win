@@ -21,8 +21,8 @@ fs.copyFileSync(sourceBinary,path.join(portable,'mijia-desktop.exe'));
 fs.writeFileSync(path.join(portable,'.mijia-desktop-portable'),'1\n');
 copyDistributionFiles(portable);
 copyMediaDecoder(portable);
-const setup='mijia-desktop-local-preview-windows-x64-setup.exe';
-const archive='mijia-desktop-local-preview-windows-x64-portable.zip';
+const setup='MiHome-win-local-preview-windows-x64-setup.exe';
+const archive='MiHome-win-local-preview-windows-x64-portable.zip';
 fs.copyFileSync(sourceInstaller,path.join(output,setup));
 const zip=`$ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem

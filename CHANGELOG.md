@@ -1,5 +1,9 @@
 # 更新日志
 
+## 1.3.63 — 2026-12-16
+
+- 安装包/便携包下载文件名统一为 MiHome-win：Windows 版发布为 `MiHome-win-v1.3.63-windows-x64-setup.exe` 与 `MiHome-win-v1.3.63-windows-x64-portable.zip`（原 `mijia-desktop-...` 命名停用）。
+
 ## 1.3.62 — 2026-12-16
 
 - 修复桌面监控卡片画面被裁切：卡片里的实时画面改为完整显示（不再裁边），小卡片、中卡片、大卡片都保证看到 100% 监控画面。

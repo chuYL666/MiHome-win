@@ -256,7 +256,7 @@ impl Updates {
     }
     fn package_name(&self, remote: &semver::Version) -> String {
         format!(
-            "mijia-desktop-v{remote}-windows-x64-{}",
+            "MiHome-win-v{remote}-windows-x64-{}",
             if self.status().package_kind == "portable" {
                 "portable.zip"
             } else {
