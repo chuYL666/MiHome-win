@@ -732,7 +732,8 @@ mod tests {
         g.size = crate::preferences::CardSize::Small;
         assert_eq!(g.height(), 114.);
         g.size = crate::preferences::CardSize::Large;
-        assert_eq!((g.actual_width(), g.height()), (612., 240.));
+        // 自由布局下宽度就是实际宽度，不再为 Large 额外拼接栅格间距。
+        assert_eq!((g.actual_width(), g.height()), (300., 240.));
         assert_eq!(g.fit(1000., 700.).width, 300.);
         g.validate().unwrap();
         let temporary = g.fit(500., 700.);

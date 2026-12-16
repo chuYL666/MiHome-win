@@ -2143,7 +2143,7 @@ mod display_tests {
             id: "resize".into(),
             start: g.start,
             at: Instant::now(),
-            pointer: crate::widget_pointer::PointerSequence::new((p.x, p.y), 1.25),
+            pointer: crate::widget_pointer::PointerSequence::new((g.start.x, g.start.y), 1.25),
         }));
         session.0.pointer.sample((p.x, p.y), 10);
         session.0.pointer.release((p.x, p.y));
@@ -2175,7 +2175,7 @@ mod display_tests {
             id: "resize-monitor".into(),
             start: monitor.start,
             at: Instant::now(),
-            pointer: crate::widget_pointer::PointerSequence::new((p.x, p.y), 1.25),
+            pointer: crate::widget_pointer::PointerSequence::new((monitor.start.x, monitor.start.y), 1.25),
         }));
         session.0.pointer.sample((p.x, p.y), 10);
         session.0.pointer.release((p.x, p.y));
