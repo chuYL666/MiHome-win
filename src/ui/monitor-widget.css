@@ -22,6 +22,13 @@
 .widget-monitor-card .monitor-tile>.device-stage{padding:0;background:transparent;display:block;}
 .widget-monitor-card .monitor-tile>.device-stage>.device-page{flex:none;width:100%;height:100%;max-width:none;max-height:none;aspect-ratio:auto;border-radius:0;box-shadow:none;}
 
+/* 桌面卡片要完整画面：九宫格瓦片默认 cover 会裁边，这里在所有镜头（含双镜头画中画）都改成 contain。 */
+.widget-monitor-card .monitor-tile video,
+.widget-monitor-card .monitor-tile>.device-stage video,
+.widget-monitor-card .monitor-tile .camera-video-viewport video,
+.widget-monitor-card .monitor-tile .camera-secondary-viewport video,
+.widget-monitor-card .monitor-tile .camera-lens-deck video{object-fit:contain;object-position:center;}
+
 /* 设备还没就绪（加载中/不可用）时的占位。 */
 .widget-monitor-placeholder{position:absolute;inset:0;z-index:5;border-radius:0;background:#0d0d0d;color:#98a2ab;padding:46px 18px 18px;text-align:center;}
 

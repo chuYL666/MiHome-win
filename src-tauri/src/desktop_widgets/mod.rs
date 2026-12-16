@@ -132,6 +132,12 @@ struct CachedDashboard {
     at: Instant,
     history: crate::dashboard::History,
 }
+/// 账号级监控目录：本家庭 + 共享家庭（含单台共享）的全部可监看摄像头。
+struct MonitorAccount {
+    catalog: Vec<serde_json::Value>,
+    devices: HashMap<String, Device>,
+    homes: std::collections::HashSet<String>,
+}
 /// 把看板历史转成组件快照，并标出这张卡片要展示的指标。
 fn data_snapshot(history: &crate::dashboard::History, kind: &str) -> serde_json::Value {
     let mut value = serde_json::to_value(history).unwrap_or_default();
@@ -628,7 +634,13 @@ impl Widgets {
         {
             Arc::new(root.card_context().await?)
         } else {
-            Arc::new(root.fork_home(home.into()).await?)
+            let generation = root.inner.lock().await.generation;
+            match root.fork_home(home.into()).await {
+                Ok(fork) if fork.context_identity().await.is_ok_and(|(h, _)| h == home) => {
+                    Arc::new(fork)
+                }
+                _ => Arc::new(root.widget_home_context(home, generation).await?),
+            }
         };
         self.check_scope(scope).await?;
         let inventory_at = state
@@ -700,10 +712,7 @@ impl Widgets {
             self.monitor_contexts.lock().unwrap().remove(&key);
         }
         let root = self.app.state::<AppState>();
-        if root.context_identity().await? != (home.to_owned(), generation) {
-            return Err(AppError::stale());
-        }
-        let mut fork = root.card_context().await?;
+        let mut fork = root.widget_home_context(home, generation).await?;
         fork.replace_monitors(self.monitor_registry(widget_id));
         let state = Arc::new(fork);
         self.monitor_contexts
@@ -1108,15 +1117,24 @@ impl Widgets {
             return Err(AppError::new("busy", "请先结束拖动。", true));
         }
         let root = self.app.state::<AppState>();
-        if root.context_identity().await?.0 != pin.home_id {
-            return Err(AppError::stale());
-        }
-        let device = root
-            .context_devices()
-            .await?
+        // 摄像头既可能在当前家庭，也可能在共享家庭里；按账号监控目录查找并切到它所在的家庭。
+        let view = root.monitor_catalog_view(false).await?;
+        let household = view
+            .homes
+            .into_iter()
+            .find(|h| {
+                h.error.is_none()
+                    && h.devices.iter().any(|d| {
+                        d.did == did && !h.excluded_device_ids.contains(&d.did)
+                    })
+            })
+            .ok_or_else(|| AppError::invalid("这台摄像头不在当前账号家庭里。"))?;
+        let target_home = household.home.id.clone();
+        let device = household
+            .devices
             .into_iter()
             .find(|d| d.did == did)
-            .ok_or_else(|| AppError::invalid("这台摄像头不在当前家庭。"))?;
+            .ok_or_else(AppError::stale)?;
         if !crate::monitor::eligible(&device) {
             return Err(AppError::invalid("此设备不是摄像头，不能切换。"));
         }
@@ -1127,13 +1145,14 @@ impl Widgets {
             if next.pins.values().any(|other| {
                 other.id != pin.id
                     && other.scope == pin.scope
-                    && other.home_id == pin.home_id
+                    && other.home_id == target_home
                     && other.kind == PinKind::Monitor
                     && other.did == did
             }) {
                 return Err(AppError::invalid("这台摄像头已经固定为监控卡片了。"));
             }
             let target = next.pins.get_mut(&pin.id).ok_or_else(AppError::stale)?;
+            target.home_id = target_home.clone();
             target.did = did.clone();
             target.fingerprint = fingerprint;
             target.name = device.name.clone();
@@ -1144,6 +1163,7 @@ impl Widgets {
         let updated = {
             let mut views = self.views.lock().unwrap();
             views.get_mut(&pin.id).map(|view| {
+                view.home_id = target_home.clone();
                 view.device = Some(device.clone());
                 view.error = None;
                 view.revision = self.next();
@@ -1156,7 +1176,7 @@ impl Widgets {
             // 视图已原地写回 views，notify 比较新旧视图相同会提前返回；显式同步宿主帧，桌面卡片立即切到新摄像头。
             self.schedule_hosts();
         }
-        self.schedule_refresh(&pin.scope, &pin.home_id);
+        self.schedule_refresh(&pin.scope, &target_home);
         Ok(())
     }
     /// 在桌面直接切换数据看板类型：保留卡片位置与尺寸，只换成本家庭的另一张看板。
@@ -1416,40 +1436,50 @@ impl Widgets {
                 } else {
                     None
                 };
-                // 监控卡片的切换菜单：本家庭所有可监看的摄像头，去掉用户明确排除的。
-                let monitor_catalog = if has_monitor {
-                    let excluded_scope = scope.to_string();
-                    let excluded_home = home.to_string();
-                    let excluded: std::collections::HashSet<String> =
-                        tokio::task::spawn_blocking(move || {
-                            crate::preferences::PreferenceStore::new()
-                                .and_then(|store| store.view(&excluded_scope, &excluded_home))
-                                .map(|view| view.monitor.excluded_device_ids.into_iter().collect())
-                                .unwrap_or_default()
-                        })
-                        .await
-                        .unwrap_or_default();
-                    Some(
-                        devices
-                            .iter()
-                            .filter(|d| crate::monitor::eligible(d) && !excluded.contains(&d.did))
-                            .map(|d| {
-                                serde_json::json!({
-                                    "did": d.did,
-                                    "name": d.name,
-                                    "model": d.model,
-                                    "roomName": d.room_name,
-                                    "online": d.online,
-                                    "sharedReadOnly": d.shared_read_only,
-                                })
-                            })
-                            .collect::<Vec<_>>(),
-                    )
+                // 监控卡片的切换菜单：账号下（本家庭 + 共享家庭）所有可监看的摄像头，
+                // 去掉各家庭在监控墙里明确排除的。
+                let monitor_account = if has_monitor {
+                    let account = self.app.state::<AppState>().monitor_catalog_view(false).await?;
+                    let mut catalog = Vec::new();
+                    let mut by_did: HashMap<String, Device> = HashMap::new();
+                    let mut homes = std::collections::HashSet::new();
+                    for household in account.homes {
+                        if household.error.is_some() {
+                            continue;
+                        }
+                        homes.insert(household.home.id.clone());
+                        let excluded: std::collections::HashSet<String> =
+                            household.excluded_device_ids.into_iter().collect();
+                        let home_id = household.home.id;
+                        for device in household.devices {
+                            if excluded.contains(&device.did)
+                                || !crate::monitor::eligible(&device)
+                                || by_did.contains_key(&device.did)
+                            {
+                                continue;
+                            }
+                            catalog.push(serde_json::json!({
+                                "did": device.did,
+                                "name": device.name,
+                                "model": device.model,
+                                "roomName": device.room_name,
+                                "online": device.online,
+                                "sharedReadOnly": device.shared_read_only,
+                                "homeId": home_id,
+                            }));
+                            by_did.insert(device.did.clone(), device);
+                        }
+                    }
+                    Some(MonitorAccount {
+                        catalog,
+                        devices: by_did,
+                        homes,
+                    })
                 } else {
                     None
                 };
                 self.check_scope(scope).await?;
-                Ok::<_, AppError>((devices, report, dashboard, generation, monitor_catalog))
+                Ok::<_, AppError>((devices, report, dashboard, generation, monitor_account))
             })
             .await;
         self.sample(trace.result("refresh", None));
@@ -1552,26 +1582,21 @@ impl Widgets {
             if pin.kind == PinKind::Monitor {
                 view.data = None;
                 match &result {
-                    Ok((devices, _, _, generation, catalog)) => {
+                    Ok((_, _, _, generation, Some(account))) => {
                         view.monitor = Some(monitor_snapshot(
                             *generation,
-                            catalog.clone().unwrap_or_default(),
+                            account.catalog.clone(),
                         ));
-                        let device = devices
-                            .iter()
-                            .find(|d| {
-                                d.did == pin.did
-                                    && crate::widget_layout::device_fingerprint(d) == pin.fingerprint
+                        view.home_id = pin.home_id.clone();
+                        let device = account
+                            .devices
+                            .get(&pin.did)
+                            .filter(|d| {
+                                crate::widget_layout::device_fingerprint(d) == pin.fingerprint
                             })
                             .cloned();
-                        // 监控卡片的视频会话跟着主窗口当前家庭走；家庭切走时停下画面并提示切回来。
-                        let current = self
-                            .app
-                            .state::<AppState>()
-                            .context_identity()
-                            .await
-                            .ok()
-                            .is_some_and(|(h, g)| h == pin.home_id && g == *generation);
+                        // 监控卡片可播放账号下任一家庭（含共享家庭）的摄像头。
+                        let current = account.homes.contains(&pin.home_id);
                         if device.is_some() && !current {
                             view.device = None;
                             view.error = Some(AppError::new(
@@ -1594,6 +1619,11 @@ impl Widgets {
                     }
                     Err(e) => {
                         view.error = Some(e.clone());
+                    }
+                    // 没有监控卡片时不会走到这里；保险起见给一个空目录，避免旧逻辑退化成无菜单。
+                    Ok((_, _, _, _, None)) => {
+                        view.monitor = Some(monitor_snapshot(0, vec![]));
+                        view.device = None;
                     }
                 }
                 view.card = None;

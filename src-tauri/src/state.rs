@@ -450,6 +450,40 @@ impl AppState {
         self.shared_context(false, Some((&home, generation))).await
     }
 
+    /// 桌面监控卡片可以固定/切换到账号目录里的任意摄像头（含单台共享的虚拟家庭）。
+    /// 当前选中的家庭沿用 card_context，其它家庭按账号监控目录构造只读上下文。
+    pub(crate) async fn widget_home_context(&self, home: &str, generation: u64) -> Result<Self> {
+        if self
+            .context_identity()
+            .await
+            .is_ok_and(|(h, g)| h == home && g == generation)
+        {
+            return self.card_context().await;
+        }
+        let view = self.monitor_catalog_view(false).await?;
+        let household = view
+            .homes
+            .into_iter()
+            .find(|h| h.home.id == home && h.error.is_none())
+            .ok_or_else(AppError::stale)?;
+        let fork = self.shared_context(false, None).await?;
+        {
+            let mut inner = fork.inner.lock().await;
+            // generation 是设备/家庭上下文代际；fork 继承当前上下文代际，
+            // 卡片请求必须和它一致，否则说明家庭或设备清单已刷新。
+            if inner.generation != generation {
+                return Err(AppError::stale());
+            }
+            inner.selected = Some(home.to_owned());
+            inner.homes = vec![household.home];
+            inner.devices = household.devices;
+            if !inner.shared_homes.iter().any(|id| id == home) {
+                inner.shared_homes.push(home.to_owned());
+            }
+        }
+        Ok(fork)
+    }
+
     /// MCP owns a separate family selection while account and write coordination are shared.
     pub(crate) async fn fork_home(&self, home_id: String) -> Result<Self> {
         let fork = self.shared_context(false, None).await?;
