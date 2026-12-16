@@ -642,7 +642,7 @@ fn trusted_update_url(url: &str) -> bool {
 /// 也不会被 api.github.com 每小时 60 次的匿名限额卡住。清单拉不到才退回 Release 接口。
 const MANIFEST_URLS: [&str; 2] = [
     "https://raw.githubusercontent.com/chuYL666/mijia-win/main/android-latest.json",
-    "https://gitee.com/CHUYONGLIN/mihome-wins/raw/main/android-latest.json",
+    "https://gitee.com/CHUYONGLIN/mihome-wins/raw/master/android-latest.json",
 ];
 
 /// 读清单判断有没有新版本。返回 None 表示所有清单源都不可用，交给 Release 接口兜底。

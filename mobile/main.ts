@@ -2129,6 +2129,7 @@ function fillHomes(homes) {
 
 let dashDevices = [];
 let dashMonitors = [];
+let dashStates = new Map();
 
 function chip(label, value, extra, devices, kind) {
   const node = document.createElement(devices.length ? 'button' : 'div');
@@ -2152,19 +2153,22 @@ function chip(label, value, extra, devices, kind) {
   return node;
 }
 
-function renderOverview(devices, monitors) {
+function renderOverview(devices, monitors, states = dashStates) {
   dashDevices = devices;
   dashMonitors = monitors;
+  dashStates = states;
   const counts = overviewCounts(devices, monitors.length);
   const lights = devices.filter(isLight);
   const airs = devices.filter(isAir);
   const plugs = devices.filter(isPlug);
+  // 分类卡片只统计“正在工作”的设备：在线但关着的不算。
+  const working = (device) => device.online && states.get(device.did)?.on === true;
   el('dash-overview').replaceChildren(
     chip('在线设备', String(counts.online), `/ ${counts.total} 台`, devices, 'online'),
-    chip('灯光', String(counts.lights), '台', lights, 'light'),
-    chip('空调', String(counts.airs), '台', airs, 'air'),
-    chip('插座', String(counts.plugs), '台', plugs, 'plug'),
-    chip('监控', String(counts.monitors), '台', monitors, 'monitor'),
+    chip('灯光', String(lights.filter(working).length), '台工作中', lights, 'light'),
+    chip('空调', String(airs.filter(working).length), '台工作中', airs, 'air'),
+    chip('插座', String(plugs.filter(working).length), '台工作中', plugs, 'plug'),
+    chip('监控', String(monitors.filter((device) => device.online).length), '台工作中', monitors, 'monitor'),
   );
 }
 
@@ -2176,12 +2180,25 @@ async function loadDashboard(homeId) {
       invoke('mobile_devices', { homeId }),
       invoke('mobile_cameras', { homeId }),
     ]);
-    renderOverview(devices, monitors);
+    const targets = devices.filter((device) => device.online && (isLight(device) || isAir(device) || isPlug(device)));
+    let states = new Map();
+    if (targets.length) {
+      try {
+        const shortcuts = await invoke('mobile_shortcuts', {
+          homeId,
+          dids: targets.map((device) => device.did),
+        });
+        states = new Map(shortcuts.map((item) => [item.did, item]));
+      } catch {
+        /* 读不到开关状态时分类统计按 0 台工作中显示，不影响设备清单。 */
+      }
+    }
+    renderOverview(devices, monitors, states);
     notice.classList.add('hidden');
   } catch (error) {
     notice.textContent = `看板加载失败：${error?.message || error}`;
     notice.classList.remove('hidden');
-    renderOverview([], []);
+    renderOverview([], [], new Map());
   }
 }
 
@@ -2218,6 +2235,10 @@ function makeShortcutToggle(device, shortcut) {
       shortcut.on = next;
       sync();
       toggle.setAttribute('aria-checked', String(next));
+      if (dashStates.has(device.did)) {
+        dashStates.set(device.did, shortcut);
+        renderOverview(dashDevices, dashMonitors, dashStates);
+      }
     } catch (error) {
       panelStatus(`操作失败：${error?.message || error}`);
     } finally {

@@ -28,6 +28,7 @@
   --md-inverse-on-surface: #F2F2F7;
   --md-scrim: rgba(0, 0, 0, .4);
   --md-shadow: rgba(0, 0, 0, .16);
+  --tabs-h: 52px;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -978,25 +979,25 @@ body.theater-on { overflow: hidden; }
   bottom: 0;
   z-index: 30;
   display: flex;
-  gap: 6px;
-  padding: 6px 12px calc(var(--inset-bottom, env(safe-area-inset-bottom, 0px)) + 8px);
-  background: var(--md-surface);
+  gap: 0;
+  padding: 0 0 var(--inset-bottom, env(safe-area-inset-bottom, 0px));
+  background: var(--md-surface-container);
   border-top: 1px solid var(--md-outline-variant);
 }
 .tab {
   flex: 1;
-  height: 44px;
+  height: 52px;
   border: none;
-  border-radius: 12px;
-  background: transparent;
+  border-radius: 0;
+  background: var(--md-surface-container);
   color: var(--md-on-surface-variant);
   font: inherit;
   font-size: 15px;
   font-weight: 600;
   cursor: pointer;
 }
-.tab.is-active { background: var(--md-primary-container); color: var(--md-on-primary-container); }
-.tab:active { opacity: .75; }
+.tab.is-active { background: var(--md-primary); color: var(--md-on-primary); }
+.tab:active { opacity: .85; }
 
 /* 有底部导航的屏要留出导航高度，避免最后一格画面被盖住。 */
 #wall, #dash { padding-bottom: calc(var(--tabs-h, 58px) + var(--inset-bottom, env(safe-area-inset-bottom, 0px))); }
