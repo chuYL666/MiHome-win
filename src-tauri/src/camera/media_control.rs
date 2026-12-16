@@ -335,6 +335,9 @@ impl Control {
     pub fn is_talking(&self) -> bool {
         self.talking
     }
+    pub fn talk_settled(&self) -> bool {
+        !self.talking && self.pending.is_none()
+    }
     pub(super) fn talk_revision(&self) -> u64 {
         self.talk_revision
     }

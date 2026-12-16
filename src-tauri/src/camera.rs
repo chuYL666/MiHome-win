@@ -115,6 +115,23 @@ impl Config {
     pub fn transport_summary(&self) -> serde_json::Value {
         json!({"localAddress":self.host.is_some(),"uidPresent":self.uid.is_some(),"uidParts":self.uid.as_ref().map(|s|s.split('-').map(|p|p.len()).collect::<Vec<_>>())})
     }
+    /// 对讲单独建一条会话连接：部分摄像机固件在同一会话收到 speakerStart 后
+    /// 会停止给该会话下发视频，导致通话十几秒后画面卡死。对讲连接只发音频。
+    fn for_talk(&self, quality: u8) -> Self {
+        Self {
+            model: self.model.clone(),
+            firmware: self.firmware.clone(),
+            quality,
+            host: self.host,
+            uid: self.uid.clone(),
+            servers: self.servers.clone(),
+            key: self.key.clone(),
+            public: self.public.clone(),
+            sign: self.sign.clone(),
+            startup: None,
+            tutk: None,
+        }
+    }
 }
 pub async fn negotiate(cloud: &Cloud, home: &Home, device: &Device) -> Result<Config> {
     if !category_supported(device) {
@@ -557,6 +574,7 @@ struct Session {
     started: Instant,
     rx: queue::Receiver,
     commands: std::sync::mpsc::SyncSender<media_control::Request>,
+    talk_commands: Option<std::sync::mpsc::SyncSender<media_control::Request>>,
     terminal: Arc<Mutex<Option<Event>>>,
     terminal_delivered: AtomicBool,
 }
@@ -602,6 +620,130 @@ fn media_stall(elapsed_ms: u64, authenticated_ms: u64, last_frame_ms: u64) -> Op
     (elapsed_ms.saturating_sub(authenticated_ms) > FIRST_FRAME_MS).then(|| {
         AppError::new("videoStalled", "画面一直没有数据，正在重新连接。", true)
     })
+}
+fn talk_session_worker(
+    config: Config,
+    requests: std::sync::mpsc::Receiver<media_control::Request>,
+    stop: Arc<AtomicBool>,
+) {
+    use media_control::Operation;
+    use std::sync::mpsc::{RecvTimeoutError, TrySendError};
+    while !stop.load(Ordering::Acquire) {
+        let first = match requests.recv_timeout(Duration::from_millis(250)) {
+            Ok(request) => request,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        if !matches!(first.operation, Operation::Talk { enabled: true }) {
+            let result = if matches!(first.operation, Operation::Talk { enabled: false }) {
+                Ok(media_control::Reply {
+                    state: "talk-stopped",
+                    ..Default::default()
+                })
+            } else {
+                Err(err("cameraTalkInactive", "通话尚未建立，音频未发送。"))
+            };
+            let _ = first.reply.send(result);
+            continue;
+        }
+        let connected = connect::authenticated(
+            || connect::race(&config, &stop, None, false),
+            || connect::race_remote(&config, &stop),
+            |connection, _route| authenticate(connection, &config, &stop),
+            config.uid.is_some(),
+            &stop,
+        );
+        let mut connection = match connected {
+            Ok((connection, _route)) => connection,
+            Err(error) => {
+                let _ = first.reply.send(Err(error));
+                while let Ok(request) = requests.try_recv() {
+                    let _ = request
+                        .reply
+                        .send(Err(err("cameraTalkInactive", "通话连接失败，请重试。")));
+                }
+                continue;
+            }
+        };
+        let _ = connection.set_talk_active(true);
+        let mut start_body = profiles::quality_body(&config.model, config.quality);
+        start_body["enableaudio"] = json!(1);
+        let started = encoded(0x102, &start_body.to_string(), &config.key)
+            .and_then(|command| connection.command(&command));
+        if let Err(error) = started {
+            let _ = first.reply.send(Err(error));
+            continue;
+        }
+        let (inner_tx, inner_rx) = sync_channel::<media_control::Request>(64);
+        let mut controls = media_control::Control::with_firmware(
+            inner_rx,
+            config.model.clone(),
+            config.firmware.clone(),
+        );
+        controls.configure_quality(config.quality, None);
+        let _ = inner_tx.try_send(first);
+        let mut closing = false;
+        while !stop.load(Ordering::Acquire) {
+            loop {
+                match requests.try_recv() {
+                    Ok(request) => {
+                        if matches!(request.operation, Operation::Talk { enabled: false }) {
+                            closing = true;
+                        }
+                        match inner_tx.try_send(request) {
+                            Ok(()) => {}
+                            Err(TrySendError::Full(request)) => {
+                                let _ = request
+                                    .reply
+                                    .send(Err(err("cameraBusy", "摄像机会话正在处理其他请求。")));
+                            }
+                            Err(TrySendError::Disconnected(request)) => {
+                                let _ = request
+                                    .reply
+                                    .send(Err(err("cameraTalkInactive", "通话已结束。")));
+                            }
+                        }
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        closing = true;
+                        break;
+                    }
+                }
+            }
+            if controls.tick(&mut connection, &config.key).is_err() {
+                break;
+            }
+            match connection.next() {
+                Ok(Some((0, data))) => {
+                    if controls.command_reply(&data, &config.key).is_err() {
+                        break;
+                    }
+                }
+                Ok(Some((1, data))) => {
+                    if controls.rdt_reply(&data, &config.key).is_err() {
+                        break;
+                    }
+                }
+                Ok(Some(_)) => {}
+                Ok(None) => {}
+                Err(_) => break,
+            }
+            if closing && controls.talk_settled() {
+                break;
+            }
+        }
+        controls.close(&mut connection, &config.key);
+        if let Ok(command) = encoded(0x103, "", &config.key) {
+            let _ = connection.command(&command);
+        }
+        connection.finish_stop();
+        while let Ok(request) = requests.try_recv() {
+            let _ = request
+                .reply
+                .send(Err(err("cameraTalkInactive", "通话已结束，请重新开启。")));
+        }
+    }
 }
 impl Sessions {
     fn retiring(&self, done: Arc<AtomicBool>) {
@@ -650,6 +792,7 @@ impl Sessions {
             started: Instant::now(),
             rx,
             commands: sync_channel(1).0,
+            talk_commands: None,
             terminal: Arc::new(Mutex::new(None)),
             terminal_delivered: AtomicBool::new(false),
         });
@@ -677,7 +820,17 @@ impl Sessions {
                     && !s.stop.load(Ordering::Acquire)
                     && !s.done.load(Ordering::Acquire)
             })
-            .map(|s| s.commands.clone())
+            .map(|s| {
+                if matches!(
+                    operation,
+                    media_control::Operation::Talk { .. }
+                        | media_control::Operation::Microphone { .. }
+                ) {
+                    s.talk_commands.as_ref().unwrap_or(&s.commands).clone()
+                } else {
+                    s.commands.clone()
+                }
+            })
             .ok_or_else(AppError::stale)?;
         let (reply, result) = tokio::sync::oneshot::channel();
         sender
@@ -776,6 +929,8 @@ impl Sessions {
         let terminal = Arc::new(Mutex::new(None));
         let worker_terminal = terminal.clone();
         let (commands, requests) = sync_channel(16);
+        let (talk_commands, talk_requests) = sync_channel::<media_control::Request>(64);
+        let talk_commands = config.tutk.is_none().then_some(talk_commands);
         let started = Instant::now();
         let worker_stop = stop.clone();
         let done = Arc::new(AtomicBool::new(false));
@@ -863,6 +1018,16 @@ impl Sessions {
                 // does not receive audio events until it explicitly listens.
                 start_body["enableaudio"] = json!(1);
                 connection.command(&encoded(0x102, &start_body.to_string(), &config.key)?)?;
+                let talk_quality = config
+                    .startup
+                    .as_ref()
+                    .map(|m| m.lowest_quality)
+                    .unwrap_or(config.quality);
+                let talk_config = config.for_talk(talk_quality);
+                let talk_stop = worker_stop.clone();
+                std::thread::spawn(move || {
+                    talk_session_worker(talk_config, talk_requests, talk_stop);
+                });
                 let mut controls = media_control::Control::with_firmware(requests, config.model.clone(), config.firmware.clone());
                 controls.configure_quality(config.quality, config.startup.as_ref().map(|m| m.preferred_quality.clone()));
                 let streaming_result = (|| -> Result<()> {
@@ -1195,6 +1360,7 @@ impl Sessions {
             started,
             rx,
             commands,
+            talk_commands,
             terminal,
             terminal_delivered: AtomicBool::new(false),
         });
@@ -1468,6 +1634,7 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         *sessions.0.lock().unwrap() = Some(Session {
             commands: sync_channel(1).0,
+            talk_commands: None,
             terminal: Arc::new(Mutex::new(None)),
             terminal_delivered: AtomicBool::new(false),
             id: "opaque".into(),

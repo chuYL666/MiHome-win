@@ -34,7 +34,7 @@ export class MonitorWall {
  /** 在线/离线筛选：与首页设备图标卡片共用同一份偏好。 */
  private statusFilter:DeviceStatusFilter=readDeviceStatusFilter();
  private deferredRoster=false;
- private fullscreenTile?:{tile:Tile;events:AbortController};
+ private fullscreenTile?:{tile:Tile;events:AbortController;native:boolean};
  private splitMenu?:{node:HTMLElement;host:HTMLElement;returnTo:HTMLElement;x:number;y:number;cleanup:()=>void};
  private pager=monitorPager(delta=>this.showPage(this.page+delta));
  constructor(private exit:()=>void,private error:(error:unknown)=>void,transport:MonitorTransport={create:api.createMonitor,read:api.readMonitor,retry:api.retryMonitor,stop:api.stopMonitor,command:api.monitorCommand,screenshot:api.monitorScreenshot,detailOpen:api.monitorDetailOpen,detailCommand:api.monitorDetailCommand,microphone:api.monitorMicrophone,detailClose:api.monitorDetailClose}){
@@ -353,21 +353,26 @@ export class MonitorWall {
  }
  private toggleFullscreenInWall(tile:Tile):boolean{
   if(this.fullscreenTile?.tile===tile)return this.leaveTileFullscreen();
-  // Keep the existing outer fullscreen owner when inspecting a single tile.
-  if(!nativeFullscreen()&&!document.fullscreenElement?.contains(this.root))return false;
+  // 别的窗口自己的 HTML 全屏不要被监控墙接管；监控墙本身单格全屏则始终接管。
+  if(document.fullscreenElement&&!document.fullscreenElement.contains(this.root))return false;
+  const alreadyFullscreen=nativeFullscreen()||!!document.fullscreenElement?.contains(this.root);
   const events=new AbortController();
   const checkOuter=()=>{if(!nativeFullscreen()&&!document.fullscreenElement?.contains(this.root))this.leaveTileFullscreen();};
   window.addEventListener('desktop-fullscreen-state',checkOuter,{signal:events.signal});
   document.addEventListener('fullscreenchange',checkOuter,{signal:events.signal});
-  this.closeSplitMenu();this.fullscreenTile={tile,events};this.root.classList.add('monitor-single-fullscreen');
+  this.closeSplitMenu();this.fullscreenTile={tile,events,native:!alreadyFullscreen};this.root.classList.add('monitor-single-fullscreen');
   for(const other of this.tiles.values())other.root.inert=other!==tile;
-  tile.setWallFullscreen(true);this.updatePagination();return true;
+  tile.setWallFullscreen(true);this.updatePagination();
+  if(!alreadyFullscreen)void setNativeFullscreen(true).catch(error=>{if(this.fullscreenTile?.tile===tile){this.leaveTileFullscreen();this.error(error);}});
+  return true;
  }
  leaveTileFullscreen():boolean{
   const fullscreen=this.fullscreenTile;if(!fullscreen)return false;
   this.fullscreenTile=undefined;fullscreen.events.abort();this.root.classList.remove('monitor-single-fullscreen');
   for(const other of this.tiles.values())other.root.inert=false;
-  fullscreen.tile.setWallFullscreen(false);this.updatePagination();return true;
+  fullscreen.tile.setWallFullscreen(false);this.updatePagination();
+  if(fullscreen.native)void setNativeFullscreen(false).catch(error=>this.error(error));
+  return true;
  }
  private addTile(device:Device):void {
   const tile=this.createTile(device);this.tiles.set(device.did,tile);this.grid.append(tile.root);

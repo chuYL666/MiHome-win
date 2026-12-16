@@ -348,8 +348,14 @@ class MonitorCard {
   const head=element('div','widget-monitor-head',title);
   card.append(head);this.card=card;this.titleText=text;
   // 工具栏默认隐藏，悬停显示、移走收起；class 变化会被 MutationObserver 捕获并重算可点区域。
+  const settleHover=()=>{if(!card.matches(':hover'))card.classList.remove('is-hovering');};
   card.addEventListener('pointerenter',()=>card.classList.add('is-hovering'));
   card.addEventListener('pointerleave',()=>card.classList.remove('is-hovering'));
+  card.addEventListener('pointercancel',()=>card.classList.remove('is-hovering'));
+  document.addEventListener('pointerdown',event=>{if(!card.contains(event.target as Node))card.classList.remove('is-hovering');},true);
+  window.addEventListener('blur',()=>card.classList.remove('is-hovering'));
+  document.addEventListener('mouseleave',()=>card.classList.remove('is-hovering'));
+  window.setInterval(settleHover,500);
   this.drag.bind(card,report);this.surface.replaceChildren(card);this.root.replaceChildren(this.surface);
  }
  private teardownStream(){

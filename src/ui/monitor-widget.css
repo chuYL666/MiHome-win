@@ -14,8 +14,7 @@
 
 /* 桌面卡片工具栏默认隐藏，鼠标悬停时显示、移走自动收起；全屏按钮和诊断测试按钮在桌面卡片里不适用。 */
 .widget-monitor-card .monitor-tile-tools{transform:none;overflow:visible;}
-.widget-monitor-card.is-hovering .monitor-tile-tools,
-.widget-monitor-card:focus-within .monitor-tile-tools{opacity:1;visibility:visible;pointer-events:auto;transform:none;}
+.widget-monitor-card.is-hovering .monitor-tile-tools{opacity:1;visibility:visible;pointer-events:auto;transform:none;}
 .widget-monitor-card .monitor-tile-footer{left:8px;right:8px;bottom:7px;}
 .widget-monitor-card .monitor-name{display:none;}
 .widget-monitor-card .monitor-tile-button[aria-label$="画面全屏"]{display:none;}
