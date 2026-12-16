@@ -83,11 +83,12 @@ assert.ok(downloadSection.includes(`href="${releasesPage}"`), 'Download section 
 assert.ok(downloadSection.includes(`href="${repository}"`), 'Download section keeps the source link');
 assert.ok(page.includes(`href="${repository}/stargazers"`), 'Star count links to GitHub');
 const beforeDownloads = page.slice(0, page.indexOf(downloadSection));
-for (const provider of ['https://pan.baidu.com/s/', 'https://pan.quark.cn/s/', 'https://1813366365.share.123pan.cn/123pan/']) {
- assert.ok(downloadSection.includes(`href="${provider}`), 'Missing download mirror ' + provider);
- assert.ok(!beforeDownloads.includes(`href="${provider}`), 'Mirror link outside download section ' + provider);
+const lanzou = 'https://wwarc.lanzouv.com/iU86J4jyjs2h';
+assert.ok(downloadSection.includes(`href="${lanzou}"`), 'Missing Lanzou download mirror');
+assert.ok(!beforeDownloads.includes(`href="${lanzou}"`), 'Lanzou link outside download section');
+for (const oldProvider of ['pan.baidu.com/s/', 'pan.quark.cn/s/', '123pan.cn/123pan/']) {
+ assert.ok(!downloadSection.includes(oldProvider), 'Old download mirror still present: ' + oldProvider);
 }
-assert.ok(downloadSection.includes('提取码') && downloadSection.includes('4w96'), 'Baidu extraction code is visible');
 
 const snapshot = JSON.parse(fs.readFileSync('data/github-stats.json', 'utf8')).latestRelease;
 const releasePage = snapshot ? `${releasesPage}/tag/${snapshot.tag}` : latestReleasePage;
