@@ -275,16 +275,27 @@ fn lower_raised_hosts() {
 }
 fn restore_hosts() {
     let force = RAISE_HOSTS.swap(false, Ordering::AcqRel);
-    raised_hosts().lock().unwrap().clear();
+    if force {
+        raised_hosts().lock().unwrap().clear();
+    }
     let list = visible_hosts().lock().unwrap().clone();
     for value in list {
         unsafe {
             let hwnd = handle(value);
-            if force
+            // 点击提起到最上层的宿主在用户切到别的应用前保持 topmost；
+            // 布局刷新/定时扫描不能把它放回桌面层，否则点击后立刻又被前面的窗口挡住。
+            let raised = is_raised_host(hwnd);
+            let needs_restore = force
                 || IsIconic(hwnd).as_bool()
                 || !IsWindowVisible(hwnd).as_bool()
-                || !above_desktop_order(hwnd)
-            {
+                || (!raised && !above_desktop_order(hwnd));
+            if needs_restore {
+                if raised && !force {
+                    raised_hosts()
+                        .lock()
+                        .unwrap()
+                        .retain(|h| *h != value);
+                }
                 restore_host(hwnd, force);
             }
         }
@@ -1516,7 +1527,9 @@ unsafe extern "system" fn shell_event(
             );
             if desktop {
                 RAISE_HOSTS.store(true, Ordering::Release);
-            } else {
+            } else if !is_visible_host(hwnd) {
+                // 点击卡片时宿主自身可能收到前台事件；这不是切到了别的程序，
+                // 不能把刚提到最上层的卡片立刻放回桌面层。
                 lower_raised_hosts();
             }
             desktop

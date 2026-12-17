@@ -4,7 +4,7 @@
 .widget-monitor-card .monitor-tile:focus-visible{outline:none;}
 
 /* 标题条：摄像头名称（点击可切换摄像头和卡片选项），始终可见，也是桌面卡片仅有的可点区域之一。 */
-.widget-monitor-head{position:absolute;z-index:30;left:8px;right:8px;top:8px;display:flex;align-items:center;justify-content:space-between;gap:6px;pointer-events:none;}
+.widget-monitor-head{position:absolute;z-index:30;left:8px;right:8px;top:30px;display:flex;align-items:center;justify-content:space-between;gap:6px;pointer-events:none;}
 .widget-monitor-title{pointer-events:auto;display:inline-flex;align-items:center;justify-content:center;height:28px;border:0;border-radius:8px;padding:0 9px;background:#151515cc;color:#fff;font-size:12px;line-height:1;cursor:pointer;backdrop-filter:blur(6px);}
 .widget-monitor-title{min-width:0;max-width:100%;gap:4px;justify-content:flex-start;}
 .widget-monitor-title-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;}
@@ -40,7 +40,7 @@
 .widget-monitor-empty-hint{padding:6px 10px;color:var(--text-secondary,#8c959c);font-size:11px;line-height:1.4;}
 
 @container monitorcard (max-height: 120px){
- .widget-monitor-head{left:6px;right:6px;top:5px;}
+ .widget-monitor-head{left:6px;right:6px;top:24px;}
  .widget-monitor-title{height:24px;font-size:11px;border-radius:7px;}
  .widget-monitor-card .monitor-tile-footer{left:6px;right:6px;bottom:4px;}
  .widget-monitor-card .monitor-tile-tools{padding:2px;gap:1px;}
