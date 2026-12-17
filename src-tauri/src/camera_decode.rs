@@ -64,7 +64,20 @@ type Registry=Mutex<HashMap<String,Arc<Lease>>>;
 fn registry()->&'static Registry{static MAP:OnceLock<Registry>=OnceLock::new();MAP.get_or_init(Default::default)}
 fn error(kind:&str)->AppError{AppError::new(kind,"视频兼容播放器暂不可用，请重试。",true)}
 fn lease(window:&tauri::WebviewWindow,id:&str)->Result<Arc<Lease>>{registry().lock().unwrap().get(id).filter(|l|l.owner==window.label()&&!l.stop.load(Ordering::Acquire)).cloned().ok_or_else(AppError::stale)}
-async fn valid(state:&AppState,l:&Lease)->Result<()>{if l.stop.load(Ordering::Acquire)||state.validate_camera_decoder(&l.context.home_id,l.context.generation,&l.context.did).await?!=l.identity{return Err(AppError::stale());}Ok(())}
+async fn context_identity(app:&tauri::AppHandle,state:&AppState,owner:&str,context:&Context)->Result<usize>{
+ if owner.starts_with("widget-"){
+  let widgets=app.try_state::<std::sync::Arc<crate::desktop_widgets::Widgets>>().ok_or_else(AppError::stale)?;
+  widgets.validate_monitor_decoder(owner,&context.home_id,context.generation,&context.did).await?;
+  Ok(0)
+ }else{
+  state.validate_camera_decoder(&context.home_id,context.generation,&context.did).await
+ }
+}
+async fn valid(state:&AppState,l:&Lease)->Result<()>{
+ if l.stop.load(Ordering::Acquire){return Err(AppError::stale());}
+ if context_identity(&l.app,state,&l.owner,&l.context).await?!=l.identity{return Err(AppError::stale());}
+ Ok(())
+}
 fn remove(id:&str,l:&Arc<Lease>){
  // The Job Object releases the process slot only after the worker exits.
  if !l.close(){return;}
@@ -220,9 +233,10 @@ pub async fn camera_decode_open(window:tauri::WebviewWindow,state:tauri::State<'
  if uuid::Uuid::parse_str(&id).is_err()||!matches!(format.as_str(),"mpegts"|"mp4")||!offset.is_finite()||!(0.0..=600.0).contains(&offset)||size>48*1024*1024||transport&&size!=0||!transport&&(size==0||preserve_source||low_power||replay)||preserve_source&&(low_power||replay){return Err(AppError::invalid("视频解码参数无效。"));}
  let realtime=transport&&!replay;
  let viewport=Viewport::checked(width.unwrap_or(1280),height.unwrap_or(1080))?;
- let identity=state.validate_camera_decoder(&context.home_id,context.generation,&context.did).await?;
+ let app=window.app_handle();
+ let identity=context_identity(app,state.inner(),window.label(),&context).await?;
  check_shared_buffers(&window).await?;
- if state.validate_camera_decoder(&context.home_id,context.generation,&context.did).await?!=identity{return Err(AppError::stale());}
+ if context_identity(app,state.inner(),window.label(),&context).await?!=identity{return Err(AppError::stale());}
  let directory=window.app_handle().path().resource_dir().map_err(|_|error("decodeMissing"))?.join("media-decoder");
  let executable=directory.join("mijia-media-decoder.exe");
  let worker_mode=if low_power{"mpegts-low-power"}else if preserve_source{"mpegts-source"}else if transport{"mpegts-dynamic"}else{"mp4"};

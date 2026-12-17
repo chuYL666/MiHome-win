@@ -18,51 +18,60 @@ pub fn wallpaper_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     }
 }
 /// Local widget webviews cannot call the main application's broad command set.
+fn widget_command_allowed(command: &str) -> bool {
+    matches!(
+        command,
+        "desktop_widget_snapshot"
+            | "desktop_widget_control"
+            | "desktop_widget_card_control"
+            | "desktop_widget_switch_group"
+            | "desktop_widget_unpin"
+            | "desktop_widget_open"
+            | "desktop_widget_gesture"
+            | "desktop_widget_geometry"
+            | "desktop_widget_large_available"
+            | "desktop_widget_viewport"
+            | "desktop_widget_menu"
+            | "desktop_widget_regions"
+            | "desktop_widget_switch_data"
+            | "desktop_widget_data_refresh"
+            | "desktop_widget_switch_monitor"
+            | "desktop_widget_monitor_create"
+            | "desktop_widget_monitor_read"
+            | "desktop_widget_monitor_retry"
+            | "desktop_widget_monitor_stop"
+            | "desktop_widget_monitor_command"
+            | "desktop_widget_monitor_screenshot"
+            | "desktop_widget_monitor_detail_open"
+            | "desktop_widget_monitor_detail_command"
+            | "desktop_widget_monitor_detail_microphone"
+            | "desktop_widget_monitor_detail_close"
+            | "camera_decode_open"
+            | "camera_decode_viewport"
+            | "camera_decode_feed"
+            | "camera_decode_finish"
+            | "camera_decode_ack"
+            | "camera_decode_close"
+            | "camera_power"
+            | "change_camera_power"
+            | "camera_auxiliary"
+            | "change_camera_auxiliary"
+            | "camera_features"
+            | "camera_care"
+            | "camera_care_thumbnail"
+            | "camera_care_video"
+            | "camera_care_video_part"
+            | "camera_care_video_close"
+            | "camera_cloud_save"
+            | "desktop_resource_snapshot"
+    )
+}
 pub fn guard(
     handler: impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static,
 ) -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     move |invoke| {
         if invoke.message.webview_ref().label().starts_with("widget-")
-            && !matches!(
-                invoke.message.command(),
-                "desktop_widget_snapshot"
-                    | "desktop_widget_control"
-                    | "desktop_widget_card_control"
-                    | "desktop_widget_switch_group"
-                    | "desktop_widget_unpin"
-                    | "desktop_widget_open"
-                    | "desktop_widget_gesture"
-                    | "desktop_widget_geometry"
-                    | "desktop_widget_large_available"
-                    | "desktop_widget_viewport"
-                    | "desktop_widget_menu"
-                    | "desktop_widget_regions"
-                    | "desktop_widget_switch_data"
-                    | "desktop_widget_data_refresh"
-                    | "desktop_widget_switch_monitor"
-                    | "desktop_widget_monitor_create"
-                    | "desktop_widget_monitor_read"
-                    | "desktop_widget_monitor_retry"
-                    | "desktop_widget_monitor_stop"
-                    | "desktop_widget_monitor_command"
-                    | "desktop_widget_monitor_screenshot"
-                    | "desktop_widget_monitor_detail_open"
-                    | "desktop_widget_monitor_detail_command"
-                    | "desktop_widget_monitor_detail_microphone"
-                    | "desktop_widget_monitor_detail_close"
-                    | "camera_power"
-                    | "change_camera_power"
-                    | "camera_auxiliary"
-                    | "change_camera_auxiliary"
-                    | "camera_features"
-                    | "camera_care"
-                    | "camera_care_thumbnail"
-                    | "camera_care_video"
-                    | "camera_care_video_part"
-                    | "camera_care_video_close"
-                    | "camera_cloud_save"
-                    | "desktop_resource_snapshot"
-            )
+            && !widget_command_allowed(invoke.message.command())
         {
             invoke
                 .resolver
@@ -482,6 +491,40 @@ impl Widgets {
             return Err(AppError::stale());
         }
         Ok(())
+    }
+    /// 桌面监控卡片的软件解码器只允许解码该卡片当前绑定并正在展示的摄像头；
+    /// 主窗口/详情页的全局设备校验不适用于卡片独立维护的监控上下文。
+    pub(crate) async fn validate_monitor_decoder(
+        &self,
+        window_label: &str,
+        home_id: &str,
+        generation: u64,
+        did: &str,
+    ) -> Result<()> {
+        let scope = self.current_scope()?;
+        self.check_scope(&scope).await?;
+        let hosts = self.hosts.lock().unwrap();
+        let host = hosts.get(window_label).ok_or_else(AppError::stale)?;
+        let pins = self.store.lock().unwrap();
+        let allowed = host.cards.iter().any(|card| {
+            pins.layout.pins.get(&card.view.id).is_some_and(|pin| {
+                pin.kind == PinKind::Monitor
+                    && pin.scope == scope
+                    && pin.home_id == home_id
+                    && pin.did == did
+            }) && card
+                .view
+                .monitor
+                .as_ref()
+                .and_then(|monitor| monitor.get("generation"))
+                .and_then(|value| value.as_u64())
+                == Some(generation)
+        });
+        if allowed {
+            Ok(())
+        } else {
+            Err(AppError::stale())
+        }
     }
     fn pin_for_window(&self, window: &WebviewWindow, id: Option<&str>) -> Result<Pin> {
         let scope = self.current_scope()?;
@@ -2850,4 +2893,25 @@ pub async fn desktop_widget_regions(
         None
     };
     platform::set_regions(window.label(), &widget_id, normalized, physical)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::widget_command_allowed;
+
+    #[test]
+    fn widget_guard_allows_its_software_decoder_commands() {
+        for command in [
+            "camera_decode_open",
+            "camera_decode_viewport",
+            "camera_decode_feed",
+            "camera_decode_finish",
+            "camera_decode_ack",
+            "camera_decode_close",
+        ] {
+            assert!(widget_command_allowed(command), "{command} should be callable by desktop monitor cards");
+        }
+        assert!(!widget_command_allowed("camera_command"));
+        assert!(!widget_command_allowed("logout"));
+    }
 }
