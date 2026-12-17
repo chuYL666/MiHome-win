@@ -16,6 +16,9 @@ mod fallback {
         Err(unavailable())
     }
     pub fn hide(_: &WebviewWindow) {}
+    pub fn raise_window(_: &WebviewWindow) -> Result<()> {
+        Ok(())
+    }
     pub fn set_host_topmost(_: &WebviewWindow, _: bool) -> Result<()> {
         Err(unavailable())
     }

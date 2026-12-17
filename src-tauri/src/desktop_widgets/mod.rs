@@ -566,6 +566,23 @@ impl Widgets {
             .cloned()
             .ok_or_else(AppError::stale)
     }
+    fn pin_for_monitor_stop(&self, window: &WebviewWindow, id: Option<&str>) -> Result<Pin> {
+        let label = window.label();
+        if label != "main" && !label.starts_with("widget-host-") {
+            return Err(AppError::stale());
+        }
+        let scope = self.current_scope()?;
+        let id = id.ok_or_else(|| AppError::invalid("请指定 widgetId。"))?;
+        self.store
+            .lock()
+            .unwrap()
+            .layout
+            .pins
+            .get(id)
+            .filter(|pin| pin.scope == scope && pin.kind == PinKind::Monitor)
+            .cloned()
+            .ok_or_else(AppError::stale)
+    }
     fn notify(&self, mut view: View) {
         let mut views = self.views.lock().unwrap();
         if let Some(old) = views.get(&view.id) {
@@ -1195,6 +1212,7 @@ impl Widgets {
         if pin.did == did {
             return Ok(());
         }
+        let _lifecycle = self.lifecycle.lock().await;
         self.check_scope(&pin.scope).await?;
         if self.gestures.lock().unwrap().contains_key(&pin.id) {
             return Err(AppError::new("busy", "请先结束拖动。", true));
@@ -1222,27 +1240,89 @@ impl Widgets {
             return Err(AppError::invalid("此设备不是摄像头，不能切换。"));
         }
         let fingerprint = crate::widget_layout::device_fingerprint(&device);
+        let old_home = pin.home_id.clone();
+        let old_did = pin.did.clone();
+        let old_fingerprint = pin.fingerprint.clone();
+        let old_name = pin.name.clone();
+        let mut swapped: Option<(String, Device, String)> = None;
         {
             let mut store = self.store.lock().unwrap();
             let mut next = store.layout.clone();
-            if next.pins.values().any(|other| {
-                other.id != pin.id
-                    && other.scope == pin.scope
-                    && other.home_id == target_home
-                    && other.kind == PinKind::Monitor
-                    && other.did == did
-            }) {
-                return Err(AppError::invalid("这台摄像头已经固定为监控卡片了。"));
+            let duplicate = next
+                .pins
+                .values()
+                .find(|other| {
+                    other.id != pin.id
+                        && other.scope == pin.scope
+                        && other.home_id == target_home
+                        && other.kind == PinKind::Monitor
+                        && other.did == did
+                })
+                .cloned();
+            if let Some(other) = duplicate {
+                // 目标摄像头已经固定在另一张卡片上：两张卡片互换摄像头，
+                // 既保留两张固定卡片，也不会再抛出「已经固定」的死路错误。
+                let old_device = self
+                    .views
+                    .lock()
+                    .unwrap()
+                    .get(&pin.id)
+                    .and_then(|view| view.device.clone())
+                    .ok_or_else(|| AppError::invalid("这台摄像头已经固定为监控卡片了。"))?;
+                let target = next.pins.get_mut(&pin.id).ok_or_else(AppError::stale)?;
+                target.home_id = target_home.clone();
+                target.did = did.clone();
+                target.fingerprint = fingerprint;
+                target.name = device.name.clone();
+                let other_target = next.pins.get_mut(&other.id).ok_or_else(AppError::stale)?;
+                other_target.home_id = old_home.clone();
+                other_target.did = old_did.clone();
+                other_target.fingerprint = old_fingerprint;
+                other_target.name = old_name;
+                store.save(next)?;
+                swapped = Some((other.id, old_device, old_home));
+            } else {
+                let target = next.pins.get_mut(&pin.id).ok_or_else(AppError::stale)?;
+                target.home_id = target_home.clone();
+                target.did = did.clone();
+                target.fingerprint = fingerprint;
+                target.name = device.name.clone();
+                store.save(next)?;
             }
-            let target = next.pins.get_mut(&pin.id).ok_or_else(AppError::stale)?;
-            target.home_id = target_home.clone();
-            target.did = did.clone();
-            target.fingerprint = fingerprint;
-            target.name = device.name.clone();
-            store.save(next)?;
         }
         // 旧摄像头的视频会话立即停掉，前端看到新的 device.did 会重建自己的连接。
         self.stop_monitor_session(&pin.id);
+        if let Some((other_id, old_device, old_home)) = swapped {
+            self.stop_monitor_session(&other_id);
+            let updated: Vec<View> = {
+                let mut views = self.views.lock().unwrap();
+                let mut rows = Vec::new();
+                if let Some(view) = views.get_mut(&pin.id) {
+                    view.home_id = target_home.clone();
+                    view.device = Some(device.clone());
+                    view.error = None;
+                    view.revision = self.next();
+                    rows.push(view.clone());
+                }
+                if let Some(view) = views.get_mut(&other_id) {
+                    view.home_id = old_home.clone();
+                    view.device = Some(old_device);
+                    view.error = None;
+                    view.revision = self.next();
+                    rows.push(view.clone());
+                }
+                rows
+            };
+            let _ = self.app.emit_to("main", "desktop-widgets-changed", ());
+            for view in updated {
+                self.notify(view);
+            }
+            self.schedule_hosts();
+            self.schedule_raise_pin(pin.id.clone());
+            self.schedule_refresh(&pin.scope, &target_home);
+            self.schedule_refresh(&pin.scope, &old_home);
+            return Ok(());
+        }
         let updated = {
             let mut views = self.views.lock().unwrap();
             views.get_mut(&pin.id).map(|view| {
@@ -1259,6 +1339,7 @@ impl Widgets {
             // 视图已原地写回 views，notify 比较新旧视图相同会提前返回；显式同步宿主帧，桌面卡片立即切到新摄像头。
             self.schedule_hosts();
         }
+        self.schedule_raise_pin(pin.id.clone());
         self.schedule_refresh(&pin.scope, &target_home);
         Ok(())
     }
@@ -1273,6 +1354,7 @@ impl Widgets {
         if self.gestures.lock().unwrap().contains_key(&pin.id) {
             return Err(AppError::new("busy", "请先结束拖动。", true));
         }
+        let _lifecycle = self.lifecycle.lock().await;
         {
             let mut store = self.store.lock().unwrap();
             let mut next = store.layout.clone();
@@ -1292,6 +1374,9 @@ impl Widgets {
         if let Some(view) = updated {
             self.notify(view);
             self.schedule_hosts();
+            // 取消常显或开启常显会切换宿主窗口；同步后把这张卡片临时提到最前面，
+            // 避免在重叠位置或其它窗口后面“像消失了一样”。
+            self.schedule_raise_pin(pin.id.clone());
         }
         Ok(enabled)
     }
@@ -1416,6 +1501,32 @@ impl Widgets {
         let _ = self.app.emit_to("main", "desktop-widgets-changed", ());
         self.schedule_hosts();
         Ok(())
+    }
+    fn schedule_raise_pin(&self, id: String) {
+        let app = self.app.clone();
+        tauri::async_runtime::spawn(async move {
+            for _ in 0..10 {
+                tokio::time::sleep(Duration::from_millis(40)).await;
+                let Some(w) = app.try_state::<Arc<Widgets>>() else { return };
+                let label = w
+                    .hosts
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|(_, host)| {
+                        host.cards
+                            .iter()
+                            .any(|card| card.view.id == id && card.interactive)
+                    })
+                    .map(|(label, _)| label.clone());
+                if let Some(label) = label {
+                    if let Some(window) = app.get_webview_window(&label) {
+                        let _ = platform::raise_window(&window);
+                    }
+                    return;
+                }
+            }
+        });
     }
     fn schedule_refresh(&self, scope: &str, home: &str) {
         let w = self.app.state::<Arc<Widgets>>().inner().clone();
@@ -2413,10 +2524,9 @@ pub async fn desktop_widget_monitor_stop(
     viewer_id: String,
 ) -> Result<()> {
     let w = app.state::<Arc<Widgets>>();
-    let pin = w.pin_for_window(&window, widget_id.as_deref())?;
-    if pin.kind != PinKind::Monitor || pin.home_id != home_id {
-        return Err(AppError::stale());
-    }
+    // 卡片在普通宿主与常显宿主之间迁移时，旧宿主销毁卡片发出的停止命令
+    // 必须仍然被允许；绝不能因为旧宿主已不再持有该卡片而拒绝，否则旧视频会泄漏。
+    let pin = w.pin_for_monitor_stop(&window, widget_id.as_deref())?;
     let state = w
         .monitor_state(&pin.scope, &pin.home_id, &pin.id, generation)
         .await?;

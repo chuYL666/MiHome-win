@@ -601,7 +601,7 @@ function apply(next:HostFrame){
  if(next.reset){const keep=new Set(next.cards.map(c=>c.view.id));for(const[id,card]of cards)if(!keep.has(id)){card.dispose();cards.delete(id);}}
  for(const id of next.removed){cards.get(id)?.dispose();cards.delete(id);}
  if(next.reset&&!next.cards.length)closeMenu();
- for(const card of next.cards){let live=cards.get(card.view.id);if(!live){live=card.view.monitor!==undefined&&card.view.monitor!==null?new MonitorCard(card.view.id):card.view.data!==undefined&&card.view.data!==null?new DataCard(card.view.id):new LiveCard(card.view.id);cards.set(card.view.id,live);}live.setShown(!!card.gesture||!!card.preview||(resource.visible&&(resource.visibleCards?.includes(card.view.id)??true)));live.update(card);if(next.reset)live.invalidateRegions();}
+ for(const card of next.cards){let live=cards.get(card.view.id);const created=!live;if(!live){live=card.view.monitor!==undefined&&card.view.monitor!==null?new MonitorCard(card.view.id):card.view.data!==undefined&&card.view.data!==null?new DataCard(card.view.id):new LiveCard(card.view.id);cards.set(card.view.id,live);}live.setShown(!!card.gesture||!!card.preview||(resource.visible&&(created||(resource.visibleCards?.includes(card.view.id)??true))));live.update(card);if(next.reset)live.invalidateRegions();}
 }
 function accept(next:HostFrame){if(!queue.push(next)||frame)return;frame=requestAnimationFrame(()=>{frame=0;const pending=queue.drain();if(pending)apply(pending);});}
 function acceptResources(state:ResourceState){if(!resourceRevisions.accept(state))return;resource=state;backgroundWork.setPaused(!state.visible);const visible=state.visibleCards&&new Set(state.visibleCards);for(const[id,card]of cards)card.setShown(card.gesturing||(state.visible&&(!visible||visible.has(id))));}
