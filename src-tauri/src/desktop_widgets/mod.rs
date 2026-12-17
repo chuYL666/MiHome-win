@@ -28,6 +28,7 @@ fn widget_command_allowed(command: &str) -> bool {
             | "desktop_widget_unpin"
             | "desktop_widget_open"
             | "desktop_widget_gesture"
+            | "desktop_widget_raise"
             | "desktop_widget_geometry"
             | "desktop_widget_large_available"
             | "desktop_widget_viewport"
@@ -2824,6 +2825,20 @@ pub async fn desktop_widget_gesture(
         return Err(AppError::invalid("桌面拖动由原生输入接管。"));
     }
     Ok(pin.geometry)
+}
+/// 卡片页面按下时把宿主窗口临时提到最上层：系统鼠标钩子之外的第二条路径，
+/// 保证点到卡片时不会被其他应用窗口（包括置顶窗口）挡住。
+#[tauri::command]
+pub fn desktop_widget_raise(window: WebviewWindow) -> Result<()> {
+    if !window.label().starts_with("widget-") {
+        return Ok(());
+    }
+    #[cfg(windows)]
+    {
+        platform::raise_window(&window)?;
+    }
+    let _ = &window;
+    Ok(())
 }
 /// 单张监控卡片的可点控件（标题、工具栏、弹出菜单）比普通卡片多，输入区域上限留足余量。
 const MAX_INPUT_REGIONS: usize = 64;

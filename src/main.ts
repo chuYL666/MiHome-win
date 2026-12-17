@@ -39,8 +39,8 @@ import {deviceSurfaces} from './ui/device-surfaces';
 import type {CameraPlayer} from './camera-page';
 import {cameraPageEligible} from './camera-eligibility';
 import {cameraCareSupported} from './camera-profiles';
-import {CameraAlertCenter,cameraAlertSeenKey,cameraAlertsKey,readCameraAlertDuration,writeCameraAlertDuration,readCameraAlertSwitches,writeCameraAlertSeen,writeCameraAlertSwitches,type CameraAlertDuration,type CameraAlertSeen,type CameraAlertSwitches,type CameraAlertTarget} from './camera-alerts';
-import {listenCameraAlertClicks,notifyCameraAlert} from './camera-notify';
+import {CameraAlertCenter,cameraAlertSeenKey,cameraAlertsKey,cameraAlertSwitchOn,readCameraAlertDuration,writeCameraAlertDuration,readCameraAlertSwitches,writeCameraAlertSeen,writeCameraAlertSwitches,type CameraAlertDuration,type CameraAlertSeen,type CameraAlertSwitches,type CameraAlertTarget} from './camera-alerts';
+import {clearCameraAlertWatcher,configureCameraAlertWatcher,listenCameraAlertClicks,notifyCameraAlert} from './camera-notify';
 import {ApplianceAlertCenter,applianceAlertsKey,applianceAlertSupported,readApplianceAlertSwitches,writeApplianceAlertSwitches,type ApplianceAlertSwitches,type ApplianceAlertTarget} from './appliance-alerts';
 import {listenApplianceAlertClicks,notifyApplianceAlert} from './appliance-notify';
 import {loginPage} from './ui/login-page';
@@ -1790,17 +1790,37 @@ export class App {
    this.loadCameraAlertScope();
    this.cameraAlertSwitches={...this.cameraAlertSwitches,[did]:on};
    writeCameraAlertSwitches(cameraAlertsKey(this.session?.userId,this.snapshot?.homeId),this.cameraAlertSwitches);
+   this.syncCameraAlertWatcher();
   }
   /** 切换气泡停留时长（7/25 秒）：全局偏好，存本地并重画看板让开关状态同步。 */
   private setCameraAlertDuration(duration:CameraAlertDuration):void{
    this.cameraAlertDuration=duration;
    writeCameraAlertDuration(duration);
+   this.syncCameraAlertWatcher();
    this.render();
+  }
+  /** 把当前家庭开着气泡的摄像头和停留时长同步给 Rust 后台轮询。 */
+  private syncCameraAlertWatcher():void{
+   if(!isTauri())return;
+   const snapshot=this.snapshot;
+   if(!snapshot||!this.session?.loggedIn){void clearCameraAlertWatcher();return;}
+   const scope=cameraAlertsKey(this.session.userId,snapshot.homeId)??'';
+   const targets=this.cameraAlertTargets()
+    .filter(target=>cameraAlertSwitchOn(this.cameraAlertSwitches,target.did))
+    .map(target=>({did:target.did,name:target.name,homeId:target.context.homeId,generation:target.context.generation}));
+   void configureCameraAlertWatcher(scope,this.cameraAlertDuration,targets);
   }
   /** 登录并选中家庭后开始盯看家助手事件；退出登录就停。 */
   private startCameraAlerts():void{
    this.loadCameraAlertScope();
-   this.cameraAlerts.start();
+   if(isTauri()){
+    // 主窗口隐藏后 WebView 会被内存策略挂起，轮询必须放在 Rust 后台；
+    // 这样通知照常弹，点通知时 Rust 会先恢复主窗口再投递点击事件。
+    this.cameraAlerts.stop();
+    this.syncCameraAlertWatcher();
+   }else{
+    this.cameraAlerts.start();
+   }
    if(!this.cameraAlertClicks){
     // 点击监听要一直挂着：系统只在气泡还挂在屏幕上的那几秒里回报点击。
     this.cameraAlertClicks=listenCameraAlertClicks((did,date,eventId)=>{void this.openCameraAlarm(did,date,eventId);}).catch(()=>undefined);
@@ -1808,6 +1828,7 @@ export class App {
   }
   private stopCameraAlerts():void{
    this.cameraAlerts.stop();
+   if(isTauri())void clearCameraAlertWatcher();
   }
   /** 家电完成提醒：只看本家庭里洗衣机/电饭锅这类设备。 */
   private applianceAlertTargets():ApplianceAlertTarget[]{

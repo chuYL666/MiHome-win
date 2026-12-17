@@ -2,6 +2,18 @@ import {invoke} from '@tauri-apps/api/core';
 import {listen} from '@tauri-apps/api/event';
 import type {CameraAlert,CameraAlertDuration} from './camera-alerts';
 
+export interface CameraAlertWatcherTarget{did:string;name:string;homeId:string;generation:number}
+
+/** 把当前家庭的报警开关同步给 Rust 后台轮询：主窗口隐藏/关闭到托盘后仍能弹通知。 */
+export async function configureCameraAlertWatcher(scope:string,duration:CameraAlertDuration,targets:CameraAlertWatcherTarget[]):Promise<void>{
+ try{await invoke('camera_alert_configure',{scope,duration,targets});}catch{/* 后台通知不可用时不影响界面。 */}
+}
+
+/** 退出登录或离开家庭：停止后台轮询。 */
+export async function clearCameraAlertWatcher():Promise<void>{
+ try{await invoke('camera_alert_configure',{scope:'',duration:7,targets:[]});}catch{/* 同上。 */}
+}
+
 /**
  * 摄像头报警气泡走 Windows 系统通知：右下角弹出，几秒后自动收进通知中心。
  *

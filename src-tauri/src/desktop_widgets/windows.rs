@@ -119,6 +119,21 @@ unsafe fn restore_host(hwnd: HWND, force_top: bool) {
     if IsIconic(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() {
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     }
+    // A card clicked above other windows was put in the topmost band. Clear that
+    // first, otherwise inserting it relative to Progman leaves it stuck above
+    // every application window even after the user switches away.
+    let was_topmost = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as isize != 0;
+    if was_topmost {
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_NOTOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
+    }
     let after = if force_top {
         HWND_TOP
     } else {
@@ -126,10 +141,10 @@ unsafe fn restore_host(hwnd: HWND, force_top: bool) {
             return;
         };
         let above = GetWindow(progman, GW_HWNDPREV).unwrap_or_default();
-        if above == hwnd {
+        if above == hwnd && !was_topmost {
             return;
         }
-        if above.0.is_null() {
+        if above.0.is_null() || above == hwnd {
             HWND_TOP
         } else {
             above
@@ -145,7 +160,15 @@ unsafe fn restore_host(hwnd: HWND, force_top: bool) {
         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
     );
 }
-/// 点击卡片时临时把宿主提到普通窗口最上面，但不抢焦点；否则卡片会被前面的窗口挡住。
+fn is_raised_host(hwnd: HWND) -> bool {
+    raised_hosts()
+        .lock()
+        .unwrap()
+        .contains(&(hwnd.0 as isize))
+}
+/// 点击卡片时临时把宿主提到所有窗口最上面（包括恰好置顶的应用窗口），但不抢焦点。
+/// 用 WS_EX_TOPMOST 这一档而不是 HWND_TOP：HWND_TOP 只能压过普通窗口，豆包等
+/// 设为置顶的窗口仍然会挡住卡片。用户点到别的程序时再由 lower_raised_hosts 放回桌面层。
 fn raise_host(hwnd: HWND) {
     if !is_visible_host(hwnd) {
         return;
@@ -153,7 +176,7 @@ fn raise_host(hwnd: HWND) {
     unsafe {
         let _ = SetWindowPos(
             hwnd,
-            Some(HWND_TOP),
+            Some(HWND_TOPMOST),
             0,
             0,
             0,
@@ -178,6 +201,7 @@ fn lower_raised_hosts() {
 }
 fn restore_hosts() {
     let force = RAISE_HOSTS.swap(false, Ordering::AcqRel);
+    raised_hosts().lock().unwrap().clear();
     let list = visible_hosts().lock().unwrap().clone();
     for value in list {
         unsafe {
@@ -394,6 +418,12 @@ pub fn show(window: &WebviewWindow) -> Result<()> {
         unsafe {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
+        if is_raised_host(hwnd) {
+            // 布局刷新不能把用户刚点起的卡片压回桌面层（那样会立刻又被前面的窗口挡住）。
+            remember_host(hwnd);
+            raise_host(hwnd);
+            return Ok(());
+        }
         above_desktop(window)?;
         unsafe {
             SetWindowPos(
@@ -415,6 +445,15 @@ pub fn show(window: &WebviewWindow) -> Result<()> {
         let _ = ShowWindow(window.hwnd().map_err(error)?, SW_SHOWNOACTIVATE);
     }
     child_style(window)
+}
+/// 前端按下卡片时兜底提起来：低层鼠标钩子没命中（例如点在页面控件上）也能置顶。
+pub fn raise_window(window: &WebviewWindow) -> Result<()> {
+    let hwnd = window.hwnd().map_err(error)?;
+    if !is_visible_host(hwnd) {
+        remember_host(hwnd);
+    }
+    raise_host(hwnd);
+    Ok(())
 }
 pub fn hide(window: &WebviewWindow) {
     if let Ok(hwnd) = window.hwnd() {
@@ -1696,9 +1735,20 @@ unsafe extern "system" fn mouse(code: i32, msg: WPARAM, data: LPARAM) -> LRESULT
     let hit = WindowFromPoint(event.pt);
     let root = GetAncestor(hit, GA_ROOT);
     if !matches!(class(root).as_str(), "Progman" | "WorkerW") {
+        let root_hwnd = handle(root.0 as isize);
+        if !is_visible_host(root_hwnd) {
+            // 点到的是普通应用窗口（包括本来就处于前台的窗口）：把临时提起来的卡片放回桌面层。
+            if matches!(message, WM_LBUTTONDOWN | WM_RBUTTONDOWN) {
+                lower_raised_hosts();
+            }
+            reject(state, 0);
+            return CallNextHookEx(None, code, msg, data);
+        }
         // 宿主窗口位于桌面之上，点在自己的卡片上时窗口会直接收到原生点击：
-        // 菜单项、按钮等交给窗口处理，这里只补上原生拖动的起点接管。
+        // 菜单项、按钮等交给窗口处理，这里只补上置顶和原生拖动的起点接管。
+        // 只要点在这个宿主窗口上就先把它提起来，不依赖 targets 锁有没有抢到或命中区域。
         if matches!(message, WM_LBUTTONDOWN | WM_RBUTTONDOWN) {
+            raise_host(root_hwnd);
             let mut target = None;
             if let Ok(targets) = state.targets.try_lock() {
                 if targets.values().any(|t| t.host == root.0 as isize) {
@@ -1710,7 +1760,6 @@ unsafe extern "system" fn mouse(code: i32, msg: WPARAM, data: LPARAM) -> LRESULT
                 }
             }
             if let Some(target) = target {
-                raise_host(handle(target.host));
                 if message == WM_LBUTTONDOWN {
                     if let Some(current) = request_native(state, &target, event.pt) {
                         CAPTURE.with(|c| *c.borrow_mut() = Some((target, message, Some(current), true)));

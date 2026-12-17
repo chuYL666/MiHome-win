@@ -125,7 +125,8 @@ export class CameraAlertCenter{
   // 重新打开时重新取基线：关着的那段时间里攒下的旧报警，不该在打开的一瞬间全弹一遍。
   const seen=this.options.seen();
   if(did in seen){delete seen[did];this.options.saveSeen(seen);}
-  void this.poll();
+  // 桌面端由 Rust 后台轮询（主窗口隐藏后前端定时器会被挂起）；浏览器预览才在这里立刻查。
+  if(this.started)void this.poll();
  }
  start():void{
   if(this.started)return;

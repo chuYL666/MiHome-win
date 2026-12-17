@@ -620,6 +620,8 @@ document.addEventListener('click',event=>{
  if(!live?.suppressClick)return;
  event.preventDefault();event.stopImmediatePropagation();
 },true);
+// 低层鼠标钩子有时会漏掉（例如点在页面控件或视频区域上）：页面自己按下时再托底提一次。
+document.addEventListener('pointerdown',()=>{void invoke('desktop_widget_raise').catch(()=>{});},true);
 document.addEventListener('pointerdown',e=>{
  if(!menu||menu.contains(e.target as Node))return;
  // 数据看板/监控卡片的标题按钮自己负责开合菜单，按下时不能先把菜单关掉，否则点击会变成「关了又开」。

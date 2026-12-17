@@ -1478,6 +1478,7 @@ mod desktop {
                 app.state::<AppState>().install_ui_events(app.handle().clone());
                 crate::app_runtime::Runtime::install(app.handle())
                     .map_err(|e| std::io::Error::other(e.message))?;
+                crate::camera_alert::install(app.handle());
                 crate::desktop_widgets::Widgets::install(app.handle())
                     .map_err(|e| std::io::Error::other(e.message))?;
                 crate::app_update::Updates::install(app.handle())
@@ -1542,6 +1543,7 @@ mod desktop {
                 crate::desktop_widgets::desktop_widget_switch_group,
                 crate::desktop_widgets::desktop_widget_open,
                 crate::desktop_widgets::desktop_widget_gesture,
+                crate::desktop_widgets::desktop_widget_raise,
                 crate::desktop_widgets::desktop_widget_geometry,
                 crate::desktop_widgets::desktop_widget_large_available,
                 crate::desktop_widgets::desktop_widget_viewport,
@@ -1604,6 +1606,7 @@ mod desktop {
                 camera_care_video_close,
                 camera_cloud_save,
                 crate::camera_alert::camera_alert_notify,
+                crate::camera_alert::camera_alert_configure,
                 crate::appliance_alert::appliance_alert_notify,
                 vacuum,
                 vacuum_map,
