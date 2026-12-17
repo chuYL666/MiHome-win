@@ -453,13 +453,16 @@ button.small { height: 36px; padding: 0 12px; font-size: 14px; }
   object-position: top center;
 }
 .tile.theater video {
+  flex: 1 1 auto;
   width: 100%;
   height: 100%;
   max-width: 100%;
   max-height: 100%;
-  object-fit: cover;
+  /* 全屏默认完整显示整幅画面，不再裁掉上下/左右；点顶栏「完整/铺满」可切换。 */
+  object-fit: contain;
   object-position: center;
 }
+.tile.theater.fill-cover video { object-fit: cover; }
 
 /* 52×52 触控区，图标与旁边回放/全屏按钮对齐 */
 .tile .tool {
@@ -565,6 +568,9 @@ button.small { height: 36px; padding: 0 12px; font-size: 14px; }
   padding-bottom: calc(var(--tabs-h, 58px) + var(--inset-bottom, env(safe-area-inset-bottom, 0px)));
   box-sizing: border-box;
 }
+/* 全屏：整块纵向排「顶部栏 / 画面 / 方向盘 / 底部功能条」。
+   原生 HEVC 层是盖在 WebView 之上的 TextureView，控件只要压在画面矩形里
+   就会被它吞掉，所以控制区一律排在画面矩形之外。 */
 .tile.theater {
   position: fixed;
   top: 0;
@@ -572,18 +578,28 @@ button.small { height: 36px; padding: 0 12px; font-size: 14px; }
   bottom: 0;
   left: 0;
   inset: 0;
-  z-index: 120;
+  z-index: 3000;
   aspect-ratio: auto;
+  display: flex;
+  flex-direction: column;
   width: 100%;
   height: 100% !important;
+  padding: 0;
   border: 0;
   border-radius: 0;
   box-shadow: none;
   background: #000;
 }
 body.theater-on { overflow: hidden; }
-.tile.theater .acts,
-.tile.theater .pad { bottom: calc(16px + var(--inset-bottom, env(safe-area-inset-bottom, 0px))); }
+/* 全屏时把页面自己的顶栏、底栏和状态提示全部让开，避免压在画面上。 */
+body.theater-on #tabs,
+body.theater-on #wall > .top-bar,
+body.theater-on #wall > .foot,
+body.theater-on #notice,
+body.theater-on #diag { display: none !important; }
+body.theater-on #wall { padding-bottom: 0; }
+/* 全屏在最上层，但更新弹窗要永远压得住它，别让提示被全屏画面吞掉。 */
+body.theater-on .update-mask { z-index: 4000; }
 
 /* 云台方向盘：52dp 圆形，触控更稳 */
 .tile .pad {
@@ -664,37 +680,114 @@ body.theater-on { overflow: hidden; }
   grid-template-rows: repeat(3, 40px);
   gap: 5px;
 }
+/* 全屏顶栏：常驻，左边退出、中间名称、右边完整/铺满切换，整条避开状态栏和挖孔。 */
 .tile.theater .bar {
-  display: none;
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 0;
+  display: flex;
+  position: relative;
+  flex: none;
+  left: auto;
+  right: auto;
+  top: auto;
+  height: calc(52px + var(--inset-top, env(safe-area-inset-top, 0px)));
+  padding: var(--inset-top, env(safe-area-inset-top, 0px)) calc(8px + var(--inset-right, env(safe-area-inset-right, 0px))) 0 calc(8px + var(--inset-left, env(safe-area-inset-left, 0px)));
   z-index: 5;
-  background: rgba(0, 0, 0, 0.35);
+  background: #000;
   border-bottom: 0;
+  gap: 8px;
 }
+.tile .theater-exit,
+.tile .theater-fill { display: none; }
+.tile.theater .theater-exit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 44px;
+  height: 40px;
+  padding: 0;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, .16);
+  color: #FFFFFF;
+}
+.tile.theater .theater-exit svg {
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.tile.theater .theater-fill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 64px;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, .16);
+  color: #FFFFFF;
+  font-size: 13px;
+  font-weight: 600;
+}
+.tile.theater .theater-exit:active,
+.tile.theater .theater-fill:active { background: rgba(255, 255, 255, .3); transform: scale(.96); }
+.tile.theater .label { color: #FFFFFF; font-size: 13px; }
+/* 底部功能条：整行通屏，独占一行，不会被画面或系统手势条压住。 */
 .tile.theater .acts {
-  position: absolute;
-  left: 12px;
-  bottom: 12px;
+  position: static;
+  flex: none;
+  width: 100%;
   margin: 0;
-  padding: 8px 10px;
-  border-radius: 16px;
-  background: var(--md-surface-container-high);
+  padding: 8px calc(10px + var(--inset-right, env(safe-area-inset-right, 0px))) calc(8px + var(--inset-bottom, env(safe-area-inset-bottom, 0px))) calc(10px + var(--inset-left, env(safe-area-inset-left, 0px)));
+  border-radius: 0;
+  background: #000;
   box-shadow: none;
 }
+.tile.theater .acts .tool-row {
+  width: 100%;
+  justify-content: space-between;
+  gap: 8px;
+}
+.tile.theater .acts .tool,
+.tile.theater .acts .act {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: none;
+}
+/* 方向盘排在画面下、功能条上，单独占一行，点画面不会误触到它。 */
 .tile.theater .pad {
-  position: absolute;
-  right: 12px;
+  position: static;
+  flex: none;
+  align-self: center;
+  right: auto;
   top: auto;
-  bottom: 12px;
-  margin: 0;
+  bottom: auto;
+  margin: 6px 0;
   transform: none;
   grid-template-columns: repeat(3, 40px);
   grid-template-rows: repeat(3, 40px);
   gap: 5px;
+  background: transparent;
 }
+/* 横屏高度紧张：方向盘压成一排，把高度让给画面。 */
+@media (orientation: landscape) {
+  .tile.theater .pad {
+    grid-template-columns: repeat(4, 44px);
+    grid-template-rows: 44px;
+    margin: 4px 0;
+  }
+  .tile.theater .pad .left { grid-area: 1 / 1; }
+  .tile.theater .pad .up { grid-area: 1 / 2; }
+  .tile.theater .pad .right { grid-area: 1 / 3; }
+  .tile.theater .pad .down { grid-area: 1 / 4; }
+}
+/* 点画面收起控制层，再点一下恢复；画面本身仍然铺满（或按完整比例居中）。 */
+.tile.theater.chrome-hidden .bar,
+.tile.theater.chrome-hidden .acts,
+.tile.theater.chrome-hidden .pad { display: none; }
 .tile.expanded .pad .key,
 .tile.theater .pad .key {
   width: 40px;

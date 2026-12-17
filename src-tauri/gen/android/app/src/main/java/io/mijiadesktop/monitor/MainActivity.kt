@@ -13,6 +13,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -26,6 +27,19 @@ class MainActivity : TauriActivity() {
   private var injected = false
   private var injectedTop = 0
   private var injectedBottom = 0
+  private var injectedLeft = 0
+  private var injectedRight = 0
+  /// 全屏时系统返回键先退全屏，不要直接退出应用；只在全屏期间启用。
+  private val theaterBack = object : OnBackPressedCallback(false) {
+    override fun handleOnBackPressed() {
+      val web = findWebView(window.decorView) ?: return
+      web.evaluateJavascript("window.__miHomeExitTheater&&window.__miHomeExitTheater()", null)
+    }
+  }
+
+  private fun setTheaterBack(enabled: Boolean) {
+    theaterBack.isEnabled = enabled
+  }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     installCrashLogger()
@@ -36,6 +50,8 @@ class MainActivity : TauriActivity() {
     current = this
     nativeVideo = NativeVideoOverlay(this).also { it.attach() }
     installInsetsBridge()
+    // 后注册的回调优先级更高，全屏时先被系统返回键命中。
+    onBackPressedDispatcher.addCallback(this, theaterBack)
     bootLog("KT 原生视频层就绪")
     // WebView 的 getUserMedia 只有在应用本身已拿到 RECORD_AUDIO 时才能被授予。
     // 缺少运行时权限时，WebView 的权限授予会抛异常直接把进程带崩（表现为闪退），
@@ -54,26 +70,33 @@ class MainActivity : TauriActivity() {
 
   /// targetSdk 35 起系统强制 edge-to-edge，WebView 会一直画到状态栏与导航栏下面，
   /// 而 WebView 里 env(safe-area-inset-*) 恒为 0。这里把系统栏真实高度换算成 dp
-  /// 注入成 CSS 变量（--inset-top / --inset-bottom），前端据此留出安全区。
+  /// 注入成 CSS 变量（--inset-top / --inset-bottom / --inset-left / --inset-right），
+  /// 前端据此留出安全区；横屏时刘海在左右，左右两条同样要留。
   private fun installInsetsBridge() {
     val decor = window.decorView
     ViewCompat.setOnApplyWindowInsetsListener(decor) { view, insets ->
       val bars = insets.getInsets(
         WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
       )
-      pushInsets(bars.top, bars.bottom)
+      pushInsets(bars.top, bars.bottom, bars.left, bars.right)
       ViewCompat.onApplyWindowInsets(view, insets)
     }
     ViewCompat.requestApplyInsets(decor)
   }
 
-  private fun pushInsets(topPx: Int, bottomPx: Int) {
+  private fun pushInsets(topPx: Int, bottomPx: Int, leftPx: Int, rightPx: Int) {
     val density = resources.displayMetrics.density.coerceAtLeast(0.75f)
     val top = (topPx / density).toInt()
     val bottom = (bottomPx / density).toInt()
-    if (injected && top == injectedTop && bottom == injectedBottom) return
+    val left = (leftPx / density).toInt()
+    val right = (rightPx / density).toInt()
+    if (injected && top == injectedTop && bottom == injectedBottom &&
+      left == injectedLeft && right == injectedRight
+    ) return
     injectedTop = top
     injectedBottom = bottom
+    injectedLeft = left
+    injectedRight = right
     injected = true
     applyInsetsScript()
   }
@@ -86,7 +109,9 @@ class MainActivity : TauriActivity() {
       (function(){var d=document.documentElement;if(!d)return;
       d.style.setProperty('--inset-top','${injectedTop}px');
       d.style.setProperty('--inset-bottom','${injectedBottom}px');
-      window.__miHomeInsets={top:${injectedTop},bottom:${injectedBottom}};})()
+      d.style.setProperty('--inset-left','${injectedLeft}px');
+      d.style.setProperty('--inset-right','${injectedRight}px');
+      window.__miHomeInsets={top:${injectedTop},bottom:${injectedBottom},left:${injectedLeft},right:${injectedRight}};})()
     """.trimIndent().replace("\n", "")
     web.evaluateJavascript(script, null)
   }
@@ -149,10 +174,13 @@ class MainActivity : TauriActivity() {
     /// 由 Rust 通过 JNI 调用，必须在主线程执行。
     @JvmStatic
     fun setLandscape(landscape: Boolean) {
-      current?.requestedOrientation = if (landscape) {
-        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-      } else {
-        ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+      current?.let { activity ->
+        activity.requestedOrientation = if (landscape) {
+          ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+          ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+        activity.setTheaterBack(landscape)
       }
     }
 

@@ -185,9 +185,17 @@ function decodeAudio(codec, bytes) {
   return undefined;
 }
 
+// 当前处于全屏的格子；系统全屏被外部关掉（返回手势、系统 UI）时用它同步退出。
+let theaterExitHook;
+
+document.addEventListener('fullscreenchange', () => {
+  if (document.fullscreenElement) return;
+  // 系统全屏被外部关掉时，别把全屏布局留在屏幕上。
+  theaterExitHook?.();
+});
+
 class Tile {
-  constructor(device, lens) {
-    this.device = device;
+  constructor(device, lens) {    this.device = device;
     this.lens = lens || 0;
     this.nativeId = `${device.did}:${this.lens}`;
     this.queue = [];
@@ -239,6 +247,11 @@ class Tile {
     // 不再把宽屏视频塞进偏高的均分格里，上下就不会出现黑边，也不用裁掉画面。
     this.aspect = 16 / 9;
     this.onAspectChange = undefined;
+    // 全屏默认「完整」：整幅画面等比显示、不裁切；需要时可以切到「铺满」。
+    // 全屏下的顶栏和底部控制区都排在视频矩形之外，因为原生 HEVC 层是
+    // 盖在 WebView 之上的 TextureView，压在上面的 HTML 按钮会被它吞掉。
+    this.theaterFill = 'contain';
+    this.theaterHidden = false;
 
     const root = document.createElement('div');
     root.className = 'tile';
@@ -300,8 +313,28 @@ class Tile {
       event.stopPropagation();
       this.toggleTalk();
     });
-    // 顶部栏只留摄像头名称；画质、声音、对讲下移到底部操作区，避免顶部拥挤和误触。
-    bar.append(label);
+    // 顶部栏：墙模式只留名称；全屏时左侧常驻「退出」，右侧是「完整/铺满」切换。
+    const exit = document.createElement('button');
+    exit.type = 'button';
+    exit.className = 'theater-exit';
+    exit.setAttribute('aria-label', '退出全屏');
+    exit.innerHTML =
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4.5L7.5 12 15 19.5"/></svg>';
+    exit.addEventListener('click', (event) => {
+      event.stopPropagation();
+      void this.exitTheater();
+    });
+    const fillToggle = document.createElement('button');
+    fillToggle.type = 'button';
+    fillToggle.className = 'theater-fill';
+    fillToggle.textContent = '完整';
+    fillToggle.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.toggleTheaterFill();
+    });
+    bar.append(exit, label, fillToggle);
+    this.exitNode = exit;
+    this.fillNode = fillToggle;
     this.vuNode = vu;
     this.vuText = vuText;
     this.vuBar = vuBar;
@@ -362,6 +395,14 @@ class Tile {
     this.hdNode = hd;
     this.micNode = mic;
     root.addEventListener('click', () => {
+      // 全屏时点画面只收起/展开控制层，不改变放大状态，否则会退出放大却仍留在全屏里。
+      if (root.classList.contains('theater')) {
+        this.theaterHidden = !this.theaterHidden;
+        root.classList.toggle('chrome-hidden', this.theaterHidden);
+        // 收起控制层后画面区变高，原生层要重新贴一次。
+        this.reflowTheater();
+        return;
+      }
       root.classList.toggle('expanded');
       this.paintPad();
       if (nativeHevc) {
@@ -376,6 +417,9 @@ class Tile {
     this.stateTextNode = stateText;
     this.retryNode = retry;
     this.attachVideoEvents();
+    // 横竖屏切换、系统 UI 变化后画面区尺寸会变，全屏时原生层要跟着重贴。
+    window.addEventListener('resize', () => this.reflowTheater());
+    window.addEventListener('orientationchange', () => this.reflowTheater());
   }
 
   /// 记录摄像头真实画面比例，例如 1920×1080 → 16:9、2560×1440 → 16:9、4:3 机型 → 1.333。
@@ -458,7 +502,10 @@ class Tile {
       width: rect.width,
       height: rect.height,
       visible: Boolean(visible),
-      cover: wallFill === 'cover',
+      // 全屏用自己的填充方式（默认完整、不裁切），墙模式仍跟随「铺满/完整」开关。
+      cover: this.root.classList.contains('theater')
+        ? this.theaterFill === 'cover'
+        : wallFill === 'cover',
     }).catch(() => {});
   }
 
@@ -1004,47 +1051,95 @@ class Tile {
   /// 全屏：优先用系统全屏 API；WebView 不支持时用 CSS 剧场模式兜底，
   /// 保证按一下一定铺满，再按一下退出。
   async toggleFullscreen() {
-    const on = !this.root.classList.contains('theater');
-    this.root.classList.toggle('theater', on);
-    document.body.classList.toggle('theater-on', on);
-    if (this.fullNode) {
-      this.fullNode.textContent = on ? '退出全屏' : '全屏';
+    if (this.root.classList.contains('theater')) {
+      await this.exitTheater();
+      return;
     }
-    if (on) {
-      void invoke('mobile_set_orientation', { landscape: true }).catch((error) => {
-        flash(`横屏切换失败：${error?.message || error}`);
-      });
-      try {
-        if (!document.fullscreenElement && this.root.requestFullscreen) {
-          await this.root.requestFullscreen();
-        }
-      } catch {
-        /* WebView 不支持元素全屏，CSS 已经铺满 */
+    await this.enterTheater();
+  }
+
+  /// 进入全屏：画面默认完整显示，顶栏常驻退出键，底部控制区独占一行，
+  /// 所有控件都在视频矩形之外，避免被原生 HEVC 层挡住或被系统栏吃掉。
+  async enterTheater() {
+    const root = this.root;
+    this.theaterHidden = false;
+    root.classList.remove('chrome-hidden');
+    root.classList.add('theater');
+    root.classList.toggle('fill-cover', this.theaterFill === 'cover');
+    document.body.classList.add('theater-on');
+    // 让原生返回键优先退出全屏，而不是直接退出应用。
+    window.__miHomeTheater = true;
+    window.__miHomeExitTheater = () => {
+      void this.exitTheater();
+    };
+    theaterExitHook = () => {
+      void this.exitTheater();
+    };
+    if (this.fullNode) this.fullNode.textContent = '退出全屏';
+    if (this.fillNode) this.fillNode.textContent = this.theaterFill === 'cover' ? '铺满' : '完整';
+    void invoke('mobile_set_orientation', { landscape: true }).catch((error) => {
+      flash(`横屏切换失败：${error?.message || error}`);
+    });
+    try {
+      if (!document.fullscreenElement && root.requestFullscreen) {
+        await root.requestFullscreen();
       }
-      try {
-        if (screen.orientation && screen.orientation.lock) {
-          await screen.orientation.lock('landscape');
-        }
-      } catch {
-        /* 不支持横屏锁定时保持竖屏铺满 */
-      }
-    } else {
-      void invoke('mobile_set_orientation', { landscape: false }).catch(() => {});
-      try {
-        if (document.fullscreenElement) await document.exitFullscreen();
-      } catch {
-        /* 已经退出 */
-      }
-      try {
-        if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock();
-      } catch {
-        /* 忽略 */
-      }
+    } catch {
+      /* WebView 不支持元素全屏，CSS 已经铺满 */
     }
-    // 横屏/竖屏切换后 CSS 布局要等一帧才稳定，原生视频层晚一点再对齐。
-    window.setTimeout(() => {
-      if (this.nativeVisible) this.updateNativeBounds(true);
-    }, 350);
+    try {
+      if (screen.orientation && screen.orientation.lock) {
+        await screen.orientation.lock('landscape');
+      }
+    } catch {
+      /* 不支持横屏锁定时保持竖屏铺满 */
+    }
+    // 放大页一直是 WebView 解码（原生层已藏起来），全屏沿用同一条渲染路径，
+    // 不再把原生层叫回来，免得原生画面和 MSE 画面叠在一起重影。
+    this.reflowTheater();
+  }
+
+  async exitTheater() {
+    const root = this.root;
+    if (!root.classList.contains('theater')) return;
+    this.theaterHidden = false;
+    root.classList.remove('theater', 'chrome-hidden', 'fill-cover');
+    document.body.classList.remove('theater-on');
+    window.__miHomeTheater = false;
+    window.__miHomeExitTheater = undefined;
+    theaterExitHook = undefined;
+    if (this.fullNode) this.fullNode.textContent = '全屏';
+    void invoke('mobile_set_orientation', { landscape: false }).catch(() => {});
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+    } catch {
+      /* 已经退出 */
+    }
+    try {
+      if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock();
+    } catch {
+      /* 忽略 */
+    }
+    // 回到放大页：原生层保持放大页原有的隐藏策略，这里只重新贴一次尺寸。
+    this.reflowTheater();
+  }
+
+  toggleTheaterFill() {
+    this.theaterFill = this.theaterFill === 'cover' ? 'contain' : 'cover';
+    this.root.classList.toggle('fill-cover', this.theaterFill === 'cover');
+    if (this.fillNode) this.fillNode.textContent = this.theaterFill === 'cover' ? '铺满' : '完整';
+    if (nativeHevc && this.nativeVisible) this.updateNativeBounds(true);
+  }
+
+  /// 横竖屏切换、控制层显隐后，视频区尺寸会变，原生层要跟着重贴一次。
+  reflowTheater() {
+    const apply = () => {
+      if (this.destroyed || !this.root.classList.contains('theater')) return;
+      if (nativeHevc && this.nativeVisible) this.updateNativeBounds(true);
+    };
+    apply();
+    window.setTimeout(apply, 120);
+    window.setTimeout(apply, 380);
   }
 
   cycleQuality() {
@@ -1257,6 +1352,14 @@ class Tile {
 
   destroy() {
     this.destroyed = true;
+    // 格子被移除时（切家庭、换分屏档位、断线重建）一定要把全屏状态一起收掉，
+    // 否则页面会留在 theater-on 里，顶栏和底栏都看不见。
+    if (this.root?.classList.contains('theater')) {
+      this.root.classList.remove('theater', 'chrome-hidden', 'fill-cover');
+      document.body.classList.remove('theater-on');
+      window.__miHomeTheater = false;
+      theaterExitHook = undefined;
+    }
     if (nativeHevc) {
       void invoke('mobile_native_close', { id: this.nativeId }).catch(() => {});
     }

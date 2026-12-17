@@ -1,10 +1,10 @@
 {
-  "version": "1.3.33",
-  "notes": "云台方向键上移并修复单次点击几乎不动（自动补停止命令）；看板空调/插座显示实时功率，设备清单显示单台瓦数；九宫格监控名称移到左下角，不再挡时间水印。",
-  "assetName": "mijia-android-1.3.33-arm64.apk",
-  "mirrorUrl": "https://fcbox-apk-center.app.workbuddy.host/gh/mijia-android-1.3.33-arm64.apk?sharecode=53XWPMSNJ2",
-  "mirrorPagesUrl": "https://chuyl666.github.io/fcbox-download/gh/mijia-android-1.3.33-arm64.apk",
-  "githubUrl": "https://github.com/chuYL666/miHome-win/releases/download/android-v1.3.33/mijia-android-1.3.33-arm64.apk",
-  "size": 13066900,
-  "sha256": "e1cc36f3925a70e4b191088f86363fae31ca3db0c706250ae871fd047f939624"
+  "version": "1.3.34",
+  "notes": "单路全屏重做：画面默认完整显示不再裁切，顶栏常驻退出键、可切铺满；功能条与云台方向盘各占一行不再被画面遮挡，全屏自动隐藏页面顶栏与底部导航，支持系统返回键退全屏，横屏刘海左右安全区补齐。",
+  "assetName": "mijia-android-1.3.34-arm64.apk",
+  "mirrorUrl": "https://fcbox-apk-center.app.workbuddy.host/gh/mijia-android-1.3.34-arm64.apk?sharecode=53XWPMSNJ2",
+  "mirrorPagesUrl": "https://chuyl666.github.io/fcbox-download/gh/mijia-android-1.3.34-arm64.apk",
+  "githubUrl": "https://github.com/chuYL666/miHome-win/releases/download/android-v1.3.34/mijia-android-1.3.34-arm64.apk",
+  "size": 13067644,
+  "sha256": "3ad7374d050e09b901b16dffa676fa98837a2e37e281f3171bb06ba53a554cfe"
 }
