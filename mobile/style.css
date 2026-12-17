@@ -375,16 +375,17 @@ button.small { height: 36px; padding: 0 12px; font-size: 14px; }
   background: var(--md-surface-container);
   border-bottom: 1px solid var(--md-outline-variant);
 }
-/* 墙模式下标题不占高度：叠在画面顶部，避免每格头顶一条灰条割裂画面。 */
+/* 墙模式下标题不占高度：叠在画面左下角，避开摄像头左上角的时间水印。 */
 .tile:not(.expanded):not(.theater) .bar {
   position: absolute;
-  top: 0;
+  top: auto;
+  bottom: 0;
   left: 0;
   right: 0;
   z-index: 3;
   height: auto;
-  padding: 3px 8px 10px;
-  background: linear-gradient(rgba(0, 0, 0, .62), rgba(0, 0, 0, 0));
+  padding: 14px 8px 4px;
+  background: linear-gradient(to top, rgba(0, 0, 0, .62), rgba(0, 0, 0, 0));
   border-bottom: none;
   pointer-events: none;
 }
@@ -656,7 +657,8 @@ body.theater-on { overflow: hidden; }
   right: auto;
   top: auto;
   bottom: auto;
-  margin: 8px 12px 0;
+  /* 方向键离底部操作条再高一点，单手不容易误触到工具栏。 */
+  margin: 8px 12px 48px;
   transform: none;
   grid-template-columns: repeat(3, 40px);
   grid-template-rows: repeat(3, 40px);
@@ -1079,6 +1081,13 @@ body.theater-on { overflow: hidden; }
 .dash-chip-label { font-size: 13px; color: var(--md-on-surface-variant); }
 .dash-chip strong { font-size: 26px; font-weight: 700; line-height: 1.15; }
 .dash-chip-extra { font-size: 12px; color: var(--md-on-surface-variant); }
+.dash-chip-power {
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-primary);
+}
 
 /* ---------- 设备清单弹层 ---------- */
 .sheet { position: fixed; inset: 0; z-index: 40; display: flex; align-items: flex-end; background: var(--md-scrim); }
@@ -1137,6 +1146,13 @@ body.theater-on { overflow: hidden; }
 .sheet-name { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sheet-meta { font-size: 12px; color: var(--md-on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sheet-state { flex: none; font-size: 12px; color: var(--md-on-surface-variant); }
+.sheet-power {
+  flex: none;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-primary);
+}
 .sheet-row[data-online="false"] .sheet-state { color: var(--md-error); }
 .sheet-empty { padding: 24px 16px; text-align: center; font-size: 13px; color: var(--md-on-surface-variant); }
 

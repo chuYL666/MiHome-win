@@ -258,6 +258,8 @@ struct PendingListen {
 }
 const INDEX: u32 = 0x60000000;
 const LIVE_FRAME: u32 = 0xffffffff;
+/// 云台按一下的持续运动时间：0x112 只负责启动，必须再发 -1001 才会停稳。
+const PTZ_PULSE: Duration = Duration::from_millis(700);
 /// Dual cameras publish their fixed picture on the second lens service channel.
 pub const SECOND_LENS: u8 = 10;
 pub struct Control {
@@ -296,6 +298,8 @@ pub struct Control {
     last_audio_seen: Option<Instant>,
     previous_playback: Option<(Option<u8>, bool)>,
     record_cache: super::record_cache::Cache,
+    /// 云台启动命令后到这里的时间发停止，避免只启动不停止。
+    ptz_stop_at: Option<Instant>,
 }
 impl Control {
     pub fn take_media_reset(&mut self) -> bool {
@@ -421,6 +425,7 @@ impl Control {
             last_audio_seen: None,
             previous_playback: None,
             record_cache: Default::default(),
+            ptz_stop_at: None,
         }
     }
     fn wait(
@@ -446,6 +451,12 @@ impl Control {
         Ok(())
     }
     pub fn tick(&mut self, c: &mut transport::Connection, key: &[u8; 32]) -> Result<()> {
+        if let Some(deadline) = self.ptz_stop_at {
+            if Instant::now() >= deadline {
+                self.ptz_stop_at = None;
+                c.control_command(&encoded(0x112, "{\"operation\":-1001}", key)?)?;
+            }
+        }
         if self.index_next && self.pending.as_ref().is_some_and(|p| p.expected == INDEX) {
             self.index_next = false;
             self.rdt.reset();
@@ -682,6 +693,9 @@ impl Control {
                         &serde_json::json!({"operation":operation}).to_string(),
                         key,
                     )?)?;
+                    // 只发启动时镜头几乎不动（或一直不按预期停）。按协议定时发送
+                    // -1001 停止，单次点击约走 0.7 秒；连点会重新计时，保持连续。
+                    self.ptz_stop_at = Some(Instant::now() + PTZ_PULSE);
                     // The camera only acknowledges a pan with 0x113 after the
                     // motor has stopped. Waiting for that held the direction
                     // buttons busy for up to eight seconds and made every
@@ -1715,6 +1729,35 @@ mod tests {
         assert!(response.try_recv().unwrap().is_err());
         assert!(peer.recv(&mut [0; 2048]).is_err());
     }
+    #[test]
+    fn ptz_command_starts_movement_and_tick_sends_stop() {
+        let (tx, rx) = std::sync::mpsc::sync_channel(4);
+        let mut controls = Control::new(rx, "chuangmi.camera.81ac1".into());
+        let (mut connection, peer) = local();
+        let (reply, mut response) = tokio::sync::oneshot::channel();
+        tx.send(Request {
+            operation: Operation::Ptz {
+                direction: "left".into(),
+            },
+            recording: None,
+            reply,
+        })
+        .unwrap();
+        controls.tick(&mut connection, &[0; 32]).unwrap();
+        assert_eq!(
+            response.try_recv().unwrap().unwrap().state,
+            "moved"
+        );
+        assert!(controls.ptz_stop_at.is_some());
+        let mut buf = [0u8; 2048];
+        assert!(peer.recv(&mut buf).is_ok());
+        // 把停止时间拨到过去，tick 应立即补发 -1001 停止命令。
+        controls.ptz_stop_at = Some(Instant::now());
+        controls.tick(&mut connection, &[0; 32]).unwrap();
+        assert!(controls.ptz_stop_at.is_none());
+        assert!(peer.recv(&mut buf).is_ok());
+    }
+
     #[test]
     fn speaker_packets_require_a_live_talk_lease_and_use_channel_three() {
         let (_, rx) = std::sync::mpsc::sync_channel(4);

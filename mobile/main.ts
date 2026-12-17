@@ -2233,8 +2233,26 @@ function fillHomes(homes) {
 let dashDevices = [];
 let dashMonitors = [];
 let dashStates = new Map();
+let sheetRefreshShortcuts = null;
 
-function chip(label, value, extra, devices, kind) {
+function formatPower(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return '--';
+  if (value >= 1000) return `${(value / 1000).toFixed(2)} kW`;
+  if (value >= 100) return `${Math.round(value)} W`;
+  return `${value.toFixed(1)} W`;
+}
+
+/// 当前开机的设备功率合计（W）。全关时为 0，开机但读不到瓦特数时为 null。
+function activePower(devices, states) {
+  const working = devices.filter((device) => device.online && states.get(device.did)?.on === true);
+  if (!working.length) return devices.some((device) => device.online) ? 0 : null;
+  const readings = working
+    .map((device) => states.get(device.did)?.power)
+    .filter((value) => typeof value === 'number' && Number.isFinite(value));
+  return readings.length ? readings.reduce((sum, value) => sum + value, 0) : null;
+}
+
+function chip(label, value, extra, devices, kind, power) {
   const node = document.createElement(devices.length ? 'button' : 'div');
   node.className = 'dash-chip';
   if (devices.length) {
@@ -2253,6 +2271,12 @@ function chip(label, value, extra, devices, kind) {
     tail.textContent = extra;
     node.append(tail);
   }
+  if (power !== undefined) {
+    const watts = document.createElement('span');
+    watts.className = 'dash-chip-power';
+    watts.textContent = power === null ? '实时功率 --' : `实时功率 ${formatPower(power)}`;
+    node.append(watts);
+  }
   return node;
 }
 
@@ -2269,8 +2293,8 @@ function renderOverview(devices, monitors, states = dashStates) {
   el('dash-overview').replaceChildren(
     chip('在线设备', String(counts.online), `/ ${counts.total} 台`, devices, 'online'),
     chip('灯光', String(lights.filter(working).length), '台工作中', lights, 'light'),
-    chip('空调', String(airs.filter(working).length), '台工作中', airs, 'air'),
-    chip('插座', String(plugs.filter(working).length), '台工作中', plugs, 'plug'),
+    chip('空调', String(airs.filter(working).length), '台工作中', airs, 'air', airs.length ? activePower(airs, states) : undefined),
+    chip('插座', String(plugs.filter(working).length), '台工作中', plugs, 'plug', plugs.length ? activePower(plugs, states) : undefined),
     chip('监控', String(monitors.filter((device) => device.online).length), '台工作中', monitors, 'monitor'),
   );
 }
@@ -2336,12 +2360,15 @@ function makeShortcutToggle(device, shortcut) {
         value: next,
       });
       shortcut.on = next;
+      shortcut.power = undefined;
       sync();
       toggle.setAttribute('aria-checked', String(next));
       if (dashStates.has(device.did)) {
         dashStates.set(device.did, shortcut);
         renderOverview(dashDevices, dashMonitors, dashStates);
       }
+      sheetRefreshShortcuts?.(new Map([[device.did, shortcut]]));
+      if (next) scheduleShortcutRefresh(device);
     } catch (error) {
       panelStatus(`操作失败：${error?.message || error}`);
     } finally {
@@ -2349,6 +2376,28 @@ function makeShortcutToggle(device, shortcut) {
     }
   });
   return toggle;
+}
+
+/// 开机后等设备上报再补一次实时功率，避免刚切换时一直显示“--”。
+function scheduleShortcutRefresh(device) {
+  const homeId = currentHomeId;
+  setTimeout(() => {
+    if (currentHomeId !== homeId) return;
+    void invoke('mobile_shortcuts', { homeId, dids: [device.did] })
+      .then((list) => {
+        if (currentHomeId !== homeId || !list.length) return;
+        const updated = list[0];
+        const local = dashStates.get(device.did);
+        if (local && updated.on !== local.on) return;
+        const merged = {...updated, on: local?.on ?? updated.on};
+        if (dashStates.has(device.did)) {
+          dashStates.set(device.did, merged);
+          renderOverview(dashDevices, dashMonitors, dashStates);
+        }
+        sheetRefreshShortcuts?.(new Map([[device.did, merged]]));
+      })
+      .catch(() => {});
+  }, 1600);
 }
 
 function sheetRow(device, kind, shortcutMap) {
@@ -2371,12 +2420,24 @@ function sheetRow(device, kind, shortcutMap) {
   state.textContent = device.online ? '在线' : '离线';
 
   const shortcut = shortcutMap?.get(device.did);
+  const power = shortcut?.on === true && typeof shortcut.power === 'number' && Number.isFinite(shortcut.power)
+    ? shortcut.power
+    : null;
+  const watts = power === null ? null : document.createElement('span');
+  if (watts) {
+    watts.className = 'sheet-power';
+    watts.textContent = formatPower(power);
+  }
   if (shortcut && shortcut.writable && shortcut.on !== null && shortcut.on !== undefined) {
-    row.append(dot, main, makeShortcutToggle(device, shortcut));
+    row.append(dot, main);
+    if (watts) row.append(watts);
+    row.append(makeShortcutToggle(device, shortcut));
   } else if (shortcut) {
     // 读不到当前值就只显示状态文字，不要把“未知”画成一个关着的开关。
     state.textContent = shortcut.on === true ? '开' : shortcut.on === false ? '关' : '状态未知';
-    row.append(dot, main, state);
+    row.append(dot, main);
+    if (watts) row.append(watts);
+    row.append(state);
   } else {
     row.append(dot, main, state);
   }
@@ -2471,6 +2532,10 @@ function openSheet(title, devices, kind) {
   }
 
   draw(devices);
+  sheetRefreshShortcuts = (updates) => {
+    for (const [did, item] of updates) shortcutMap.set(did, item);
+    if (!el('sheet').classList.contains('hidden')) draw(visible);
+  };
   el('sheet').classList.remove('hidden');
   // 开关状态异步补，回来后再按当前筛选重画一次。
   void loadShortcutMap(devices).then((map) => {
@@ -2483,6 +2548,7 @@ function openSheet(title, devices, kind) {
 
 function closeSheet() {
   el('sheet').classList.add('hidden');
+  sheetRefreshShortcuts = null;
 }
 
 let panelDevice = null;

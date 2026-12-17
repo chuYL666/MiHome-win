@@ -1329,6 +1329,9 @@ pub struct ShortcutState {
     /// 读不到就是 `None`，前端显示“未知”，绝不能当成“关”画出来。
     pub on: Option<bool>,
     pub writable: bool,
+    /// 当前实时功率（W）；设备关闭或面板没有瓦特读数时为 `None`。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub power: Option<f64>,
 }
 
 /// 主电源开关：只认名字明确是开关、且可写的布尔属性。
@@ -1389,13 +1392,46 @@ async fn read_shortcut(
     // 读不到真实状态就不给行尾开关：与其画一个假的“关”，不如退回“在线”文字，
     // 用户点进详情仍然能控制。
     let on = on?;
+    // 设备开着时顺带读取实时功率（插座、开关、空调或空调伴侣）。单独发一条
+    // 单属性请求，不把功率和开关打包，避免属性多的插座一次答不完连带把开关读丢。
+    let power = if on {
+        read_live_power(cloud, &panel, &device.model).await
+    } else {
+        None
+    };
     Some(ShortcutState {
         did: device.did.clone(),
         siid,
         piid,
         on: Some(on),
         writable: writable && !device.shared_read_only,
+        power,
     })
+}
+
+/// 读取面板上唯一的实时瓦特读数并换算成 W。读不到就返回 `None`，不要猜。
+async fn read_live_power(
+    cloud: &Arc<Cloud>,
+    panel: &DevicePanel,
+    model: &str,
+) -> Option<f64> {
+    let property = crate::energy::live_power_property(panel)?;
+    let params = vec![serde_json::json!({
+        "did": panel.control_did(),
+        "siid": property.siid,
+        "piid": property.piid,
+    })];
+    let rows = cloud.read(params).await.ok()?;
+    let raw = rows
+        .iter()
+        .find(|row| {
+            row["siid"] == property.siid
+                && row["piid"] == property.piid
+                && row["code"] == 0
+        })
+        .and_then(|row| row["value"].as_f64())?;
+    let watts = raw / crate::energy::power_divisor(model);
+    (watts.is_finite() && watts >= 0.0).then(|| (watts * 10.0).round() / 10.0)
 }
 
 #[tauri::command]
