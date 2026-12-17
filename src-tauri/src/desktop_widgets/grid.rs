@@ -479,6 +479,7 @@ mod tests {
             fingerprint: "fixture".into(),
             geometry: g,
             layouts: Default::default(),
+            always_on_top: false,
         }
     }
     fn put(l: &mut Layout, id: &str, scope: &str, home: &str, g: Geometry) {

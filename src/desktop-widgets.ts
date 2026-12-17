@@ -10,7 +10,7 @@ export interface MonitorWidgetData{kind:'monitor';generation?:number;catalog?:Mo
 export interface MonitorTarget{homeId:string;generation:number;viewerId:string;did:string;revision:number}
 export type DesktopGridPreset='6x4'|'8x6';
 export interface WidgetGeometry{size?:import('./card-size').CardSize;monitor:string;x:number;y:number;width:number;height?:number;span?:number;aspect?:number;grid?:{preset:DesktopGridPreset;column:number;halfRow:number;step:number}}
-export interface WidgetView{id:string;homeId:string;revision:number;device:Device|null;card:HomeCardEntry|null;status:HomeCardStatus|null;presentation?:import('./types').HomeCardPresentation|null;presentationStale?:boolean;groupIntent?:import('./types').SwitchGroupResult|null;controlIntent?:import('./types').CardControlResult|null;pending:HomeCardIntent|null;origin?:string|null;error:AppError|null;data?:DataWidgetData|null;monitor?:MonitorWidgetData|null;geometry:WidgetGeometry}
+export interface WidgetView{id:string;homeId:string;revision:number;device:Device|null;card:HomeCardEntry|null;status:HomeCardStatus|null;presentation?:import('./types').HomeCardPresentation|null;presentationStale?:boolean;groupIntent?:import('./types').SwitchGroupResult|null;controlIntent?:import('./types').CardControlResult|null;pending:HomeCardIntent|null;origin?:string|null;error:AppError|null;data?:DataWidgetData|null;monitor?:MonitorWidgetData|null;geometry:WidgetGeometry;alwaysOnTop?:boolean}
 export interface HostViewport{clip?:{x:number;y:number;width:number;height:number};monitor:string;width:number;height:number;scale:number}
 export interface WidgetGesture{sequence:number;kind:'move'|'resize'}
 export interface HostCard{baseWidth?:number;preview?:boolean;gesture?:WidgetGesture|null;contentScale?:number;view:WidgetView;x:number;y:number;width:number;height:number;z:number;interactive:boolean}
@@ -40,6 +40,7 @@ export const desktopWidgets={
  refreshData:(widgetId:string)=>invoke<void>('desktop_widget_data_refresh',{widgetId}),
  pinMonitor:(homeId:string,generation:number,did:string)=>invoke<WidgetSupport>('desktop_widget_pin_monitor',{homeId,generation,did}),
  switchMonitor:(widgetId:string,did:string)=>invoke<void>('desktop_widget_switch_monitor',{widgetId,did}),
+ monitorAlwaysOnTop:(widgetId:string,enabled:boolean)=>invoke<boolean>('desktop_widget_monitor_always_on_top',{widgetId,enabled}),
  monitorCreate:(widgetId:string,homeId:string,generation:number,dids:string[])=>invoke<string>('desktop_widget_monitor_create',{widgetId,homeId,generation,dids}),
  monitorRead:(widgetId:string,homeId:string,generation:number,viewerId:string)=>invoke<MonitorRow[]>('desktop_widget_monitor_read',{widgetId,homeId,generation,viewerId}),
  monitorRetry:(widgetId:string,homeId:string,generation:number,viewerId:string,did:string)=>invoke<void>('desktop_widget_monitor_retry',{widgetId,homeId,generation,viewerId,did}),

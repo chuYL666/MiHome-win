@@ -84,6 +84,7 @@ fn forget_host(hwnd: HWND) {
     let value = hwnd.0 as isize;
     visible_hosts().lock().unwrap().retain(|h| *h != value);
     raised_hosts().lock().unwrap().retain(|h| *h != value);
+    locked_hosts().lock().unwrap().retain(|h| *h != value);
 }
 fn is_visible_host(hwnd: HWND) -> bool {
     visible_hosts()
@@ -118,6 +119,18 @@ static RAISE_HOSTS: AtomicBool = AtomicBool::new(false);
 unsafe fn restore_host(hwnd: HWND, force_top: bool) {
     if IsIconic(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() {
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    }
+    if is_locked_host(hwnd) {
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+        return;
     }
     // A card clicked above other windows was put in the topmost band. Clear that
     // first, otherwise inserting it relative to Progman leaves it stuck above
@@ -169,6 +182,67 @@ fn is_raised_host(hwnd: HWND) -> bool {
 /// 点击卡片时临时把宿主提到所有窗口最上面（包括恰好置顶的应用窗口），但不抢焦点。
 /// 用 WS_EX_TOPMOST 这一档而不是 HWND_TOP：HWND_TOP 只能压过普通窗口，豆包等
 /// 设为置顶的窗口仍然会挡住卡片。用户点到别的程序时再由 lower_raised_hosts 放回桌面层。
+/// 开启「常显锁定」的宿主窗口句柄。它们始终留在 WS_EX_TOPMOST，不随焦点切换、
+/// 点击其它程序或「显示桌面」恢复回桌面层。
+static LOCKED_HOSTS: OnceLock<Mutex<Vec<isize>>> = OnceLock::new();
+fn locked_hosts() -> &'static Mutex<Vec<isize>> {
+    LOCKED_HOSTS.get_or_init(|| Mutex::new(Vec::new()))
+}
+fn is_locked_host(hwnd: HWND) -> bool {
+    locked_hosts().lock().unwrap().contains(&(hwnd.0 as isize))
+}
+fn set_locked_flag(hwnd: HWND, locked: bool) {
+    let value = hwnd.0 as isize;
+    let mut list = locked_hosts().lock().unwrap();
+    if locked {
+        if !list.contains(&value) {
+            list.push(value);
+        }
+    } else {
+        list.retain(|h| *h != value);
+    }
+}
+/// 设置宿主窗口是否常显置顶。true 时进入最上层（连其它置顶应用也压住），
+/// false 时回到桌面层，之后仍和其它桌面卡片一样可被普通窗口覆盖。
+pub fn set_host_topmost(window: &WebviewWindow, topmost: bool) -> Result<()> {
+    let hwnd = window.hwnd().map_err(error)?;
+    unsafe {
+        let is_topmost = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as isize != 0;
+        if topmost {
+            set_locked_flag(hwnd, true);
+            if !is_topmost {
+                SetWindowPos(
+                    hwnd,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                )
+                .map_err(error)?;
+            }
+        } else {
+            let was_locked = locked_hosts().lock().unwrap().contains(&(hwnd.0 as isize));
+            set_locked_flag(hwnd, false);
+            if was_locked && is_visible_host(hwnd) {
+                raised_hosts().lock().unwrap().retain(|h| *h != hwnd.0 as isize);
+                restore_host(hwnd, false);
+            } else if was_locked && is_topmost {
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(HWND_NOTOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
+    Ok(())
+}
 fn raise_host(hwnd: HWND) {
     if !is_visible_host(hwnd) {
         return;
@@ -417,6 +491,22 @@ pub fn show(window: &WebviewWindow) -> Result<()> {
         let hwnd = window.hwnd().map_err(error)?;
         unsafe {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
+        if is_locked_host(hwnd) {
+            remember_host(hwnd);
+            unsafe {
+                SetWindowPos(
+                    hwnd,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                )
+                .map_err(error)?;
+            }
+            return Ok(());
         }
         if is_raised_host(hwnd) {
             // 布局刷新不能把用户刚点起的卡片压回桌面层（那样会立刻又被前面的窗口挡住）。

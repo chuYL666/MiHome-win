@@ -285,6 +285,7 @@ class MonitorCard {
  private drag:WidgetDrag;private kindValue?:'move'|'resize';private sequence=-1;private preview=false;
  private tile?:Tile;private connection?:MonitorConnection;private observer?:MutationObserver;
  private catalog:MonitorCatalogDevice[]=[];private generation?:number;private quality?:string;private openKey='';private pendingOpen=false;
+ alwaysOnTop=false;private lockBusy=false;
  constructor(readonly id:string){this.root.dataset.widgetId=id;this.drag=new WidgetDrag(id);this.root.append(this.surface);root.append(this.root);}
  get gesturing(){return this.kindValue!==undefined||this.preview;}
  get suppressClick(){return this.gesturing||this.drag.suppressOpen;}
@@ -337,6 +338,7 @@ class MonitorCard {
   if(interactiveChanged){this.interactive=next.interactive;this.root.classList.toggle('widget-mirror',!next.interactive);this.root.inert=!next.interactive;}
   this.view=next.view;this.catalog=next.view.monitor?.catalog??[];
   if(!this.card)this.buildShell();
+  this.syncLockUi(!!next.view.alwaysOnTop);
   this.card!.dataset.cardSize=size;
   const name=next.view.device?.name??'监控画面';
   if(this.titleText&&this.titleText.textContent!==name)this.titleText.textContent=name;
@@ -350,6 +352,7 @@ class MonitorCard {
   title.append(text,caret);title.addEventListener('click',()=>{const box=title.getBoundingClientRect();openMonitorMenu(this,box.x,box.bottom+6);});
   const head=element('div','widget-monitor-head',title);
   card.append(head);this.card=card;this.titleText=text;
+  this.syncLockUi(this.alwaysOnTop);
   // 工具栏默认隐藏，悬停显示、移走收起；class 变化会被 MutationObserver 捕获并重算可点区域。
   const settleHover=()=>{if(!card.matches(':hover'))card.classList.remove('is-hovering');};
   card.addEventListener('pointerenter',()=>card.classList.add('is-hovering'));
@@ -435,6 +438,18 @@ class MonitorCard {
   this.observer=observer;
   if(this.shown)connection.open(context,[device.did]);
   else{this.pendingOpen=true;tile.setResourcePaused(true);connection.setPollingPaused(true);}
+ }
+ /** 常显锁定：通过右键菜单开启/关闭；开启后监控卡片始终置顶，可同时锁定多张。 */
+ async toggleAlwaysOnTop(){
+  if(this.lockBusy||this.dead)return;
+  this.lockBusy=true;const wanted=!this.alwaysOnTop;
+  try{const enabled=await desktopWidgets.monitorAlwaysOnTop(this.id,wanted);this.syncLockUi(!!enabled);}
+  catch(error){report(error);}
+  finally{this.lockBusy=false;}
+ }
+ private syncLockUi(on:boolean){
+  this.alwaysOnTop=on;
+  this.card?.classList.toggle('is-locked',on);
  }
  /** 菜单里的「重新连接」：强制这台摄像头重新起流。 */
  reconnectNow(){
@@ -557,10 +572,12 @@ function openMonitorMenu(live:MonitorCard,x:number,y:number){
   });
  },()=>true,true);
  const reconnect=button('重新连接','account-menu-item widget-refresh-menu-item',()=>{closeMenu();live.reconnectNow();});reconnect.setAttribute('role','menuitem');
+ const lock=button(live.alwaysOnTop?'常显锁定（已开启）':'常显锁定','account-menu-item widget-monitor-lock-menu-item',()=>{closeMenu();void live.toggleAlwaysOnTop();});
+ lock.setAttribute('role','menuitemcheckbox');lock.setAttribute('aria-checked',String(live.alwaysOnTop));lock.prepend(element('span','widget-data-menu-tick',live.alwaysOnTop?'✓':''));
  const open=button('打开设备详情','account-menu-item',()=>{closeMenu();void desktopWidgets.open(live.id).catch(report);});open.setAttribute('role','menuitem');
  const separator=element('div','widget-menu-separator');separator.setAttribute('role','separator');
  const remove=button('取消固定','account-menu-item widget-unpin-menu-item',()=>{closeMenu();void desktopWidgets.unpin(live.id).catch(report);});remove.setAttribute('role','menuitem');
- menu=element('div','widget-menu widget-monitor-menu-popup device-context-menu',heading,group,separator,choices,reconnect,open,remove);
+ menu=element('div','widget-menu widget-monitor-menu-popup device-context-menu',heading,group,separator,choices,reconnect,lock,open,remove);
  menu.setAttribute('role','menu');menu.setAttribute('aria-label','监控画面选项');menu.dataset.widgetId=live.id;
  menu.addEventListener('pointerdown',event=>event.stopPropagation());menu.addEventListener('click',event=>event.stopPropagation());
  cardMenuKeys(menu,closeMenu);root.append(menu);placeMenu(x,y);

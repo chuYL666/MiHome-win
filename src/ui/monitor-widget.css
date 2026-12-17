@@ -10,6 +10,7 @@
 .widget-monitor-title-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;}
 .widget-monitor-caret{flex:none;font-size:10px;opacity:.82;}
 .widget-monitor-title:hover{background:#2c2c2ce6;}
+.widget-menu .widget-monitor-lock-menu-item{justify-content:flex-start;gap:6px;}
 .widget-monitor-title:focus-visible{outline:2px solid #50c0df;outline-offset:1px;}
 
 /* 桌面卡片工具栏默认隐藏，鼠标悬停时显示、移走自动收起；全屏按钮和诊断测试按钮在桌面卡片里不适用。 */

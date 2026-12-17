@@ -54,6 +54,10 @@ pub struct HostFrame {
 }
 #[derive(Clone)]
 pub struct Host {
+    /// 宿主分组键：普通卡片按显示器分组；常显锁定的监控卡片单独成组，互不影响。
+    pub key: String,
+    /// 该宿主窗口是否常显置顶（由组内监控卡片的常显锁定决定）。
+    pub always_on_top: bool,
     pub bounds: PixelRect,
     pub viewport: Viewport,
     pub cards: Vec<CardPlacement>,
@@ -328,6 +332,8 @@ impl Widgets {
                 .resolve(baseline, &desired, &dragged, Instant::now())
         };
         let mut groups: BTreeMap<String, Vec<(View, motion::Presentation, bool, usize)>> = BTreeMap::new();
+        let mut group_displays: BTreeMap<String, String> = BTreeMap::new();
+        let mut group_topmost: BTreeMap<String, bool> = BTreeMap::new();
         for (z, pin) in pins.iter().enumerate() {
             let Some(mut view) = views.get(&pin.id).cloned() else {
                 continue;
@@ -356,7 +362,17 @@ impl Widgets {
                 // originating WebView. Keep a current hit target for the next
                 // press even before the previous worker consumes its release.
                 let owner = owner_screen == display.id;
-                groups.entry(display.id.clone()).or_default().push((
+                let locked = pin.kind == PinKind::Monitor && pin.always_on_top;
+                let key = if locked {
+                    // 同一显示器上所有常显锁定的监控卡片共用同一个置顶宿主，
+                    // 这样可同时锁定多张卡片，而不会互相替换窗口。
+                    format!("{}#lock", display.id)
+                } else {
+                    display.id.clone()
+                };
+                group_displays.insert(key.clone(), display.id.clone());
+                group_topmost.insert(key.clone(), locked);
+                groups.entry(key).or_default().push((
                     view.clone(),
                     p.clone(),
                     owner,
@@ -370,6 +386,8 @@ impl Widgets {
         }
         for drag in drags.values().filter(|drag| !drag.hints.is_empty()) {
             groups.entry(drag.candidate_monitor.clone()).or_default();
+            group_displays.insert(drag.candidate_monitor.clone(), drag.candidate_monitor.clone());
+            group_topmost.entry(drag.candidate_monitor.clone()).or_insert(false);
         }
         let current_displays: HashSet<_> = current_screens.iter().map(|s| s.id.as_str()).collect();
         let now = Instant::now();
@@ -377,16 +395,19 @@ impl Widgets {
         let mut release = Vec::new();
         for (name, host) in self.hosts.lock().unwrap().iter() {
             let monitor = &host.viewport.monitor;
+            let key = host.key.clone();
             let enabled = current_displays.contains(monitor.as_str()) && self.app.get_webview_window(name).is_some();
-            let wanted = groups.contains_key(monitor);
+            let wanted = groups.contains_key(&key);
             let interacting = !wanted && (drags.values().any(|drag| drag.owner == *name) || platform::candidate(name));
             match host_retention(enabled, wanted, interacting, host.idle_until, now) {
-                HostRetention::Active => { retained.insert(monitor.clone(), (name.clone(), None)); }
+                HostRetention::Active => { retained.insert(key, (name.clone(), None)); }
                 HostRetention::Retain(deadline) => {
                     // Keep the transparent window visible during the grace
                     // period so its renderer can apply the empty frame before reuse.
-                    groups.entry(monitor.clone()).or_default();
-                    retained.insert(monitor.clone(), (name.clone(), deadline));
+                    groups.entry(key.clone()).or_default();
+                    group_displays.entry(key.clone()).or_insert_with(|| monitor.clone());
+                    group_topmost.entry(key.clone()).or_insert(host.always_on_top);
+                    retained.insert(key, (name.clone(), deadline));
                 }
                 HostRetention::Release => release.push(name.clone()),
             }
@@ -394,17 +415,19 @@ impl Widgets {
         for name in release {
             self.release_host(&name);
         }
-        for (monitor, rows) in groups {
+        for (key, rows) in groups {
+            let Some(monitor) = group_displays.get(&key).cloned() else { continue; };
             if !current_displays.contains(monitor.as_str()) { continue; }
             let Some(screen) = screens.iter().find(|s| s.id == monitor) else {
                 continue;
             };
+            let always_on_top = group_topmost.get(&key).copied().unwrap_or(false);
             // Destruction is asynchronous. A replacement must never inherit
             // a dying window's input registrations or delayed callbacks.
-            let (name, idle_until) = retained.remove(&monitor).unwrap_or_else(|| (label(&monitor, self.next()), None));
+            let (name, idle_until) = retained.remove(&key).unwrap_or_else(|| (label(&key, self.next()), None));
             let previous = self.hosts.lock().unwrap().get(&name).cloned();
             let bounds = host_bounds(screen.rect(), screen.scale);
-            let raw_hints = drags.values().find(|drag| drag.candidate_monitor == monitor)
+            let raw_hints = drags.values().find(|drag| drag.candidate_monitor == monitor && key == monitor)
                 .map(|drag| drag.hints.as_slice()).unwrap_or_default();
             let viewport = Viewport {
                 monitor: monitor.clone(),
@@ -492,6 +515,8 @@ impl Widgets {
                 previous.as_ref().unwrap().revision
             };
             let host = Host {
+                key: key.clone(),
+                always_on_top,
                 hints: hints.clone(),
                 bounds,
                 viewport: viewport.clone(),
@@ -551,6 +576,11 @@ impl Widgets {
                     "positioned {name} ready={} content={} bounds={},{},{}x{}",
                     host.ready, has_content, bounds.x, bounds.y, bounds.width, bounds.height
                 ));
+            }
+            if is_new || force || previous.as_ref().is_none_or(|h| h.always_on_top != host.always_on_top) {
+                if let Err(e) = platform::set_host_topmost(&window, host.always_on_top) {
+                    diag::write(format!("topmost_failed {name} {e:?}"));
+                }
             }
             // Readiness comes from the page acknowledging the frame it painted.
             // A page that never answers (renderer suspended, script error, host

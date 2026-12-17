@@ -37,6 +37,7 @@ fn widget_command_allowed(command: &str) -> bool {
             | "desktop_widget_switch_data"
             | "desktop_widget_data_refresh"
             | "desktop_widget_switch_monitor"
+            | "desktop_widget_monitor_always_on_top"
             | "desktop_widget_monitor_create"
             | "desktop_widget_monitor_read"
             | "desktop_widget_monitor_retry"
@@ -121,6 +122,8 @@ pub struct View {
     /// 监控画面卡片（摄像头实时画面）的目录与代次快照，含 `kind:"monitor"`；其它卡片为 None。
     pub monitor: Option<serde_json::Value>,
     pub geometry: Geometry,
+    /// 监控卡片是否开启常显锁定（始终置顶）。
+    pub always_on_top: bool,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -909,6 +912,7 @@ impl Widgets {
                 monitor: (pin.kind == PinKind::Monitor)
                     .then(|| serde_json::json!({"kind": "monitor", "catalog": []})),
                 geometry: pin.geometry.clone(),
+                always_on_top: pin.kind == PinKind::Monitor && pin.always_on_top,
             });
         self.schedule_refresh(&pin.scope, &pin.home_id);
         Ok(())
@@ -1030,6 +1034,7 @@ impl Widgets {
             fingerprint: crate::widget_layout::device_fingerprint(&device),
             name: device.name.clone(),
             geometry: Geometry::default(),
+            always_on_top: false,
         };
         self.place_new_pin(&scope, &mut pin)?;
         self.create(&pin).await?;
@@ -1089,6 +1094,7 @@ impl Widgets {
             fingerprint: did,
             name: data_pin_name(&kind).into(),
             geometry: Geometry::default(),
+            always_on_top: false,
         };
         self.place_new_pin(&scope, &mut pin)?;
         self.create(&pin).await?;
@@ -1154,6 +1160,7 @@ impl Widgets {
             fingerprint: crate::widget_layout::device_fingerprint(&device),
             name: device.name.clone(),
             geometry: Geometry::default(),
+            always_on_top: false,
         };
         self.place_new_pin(&scope, &mut pin)?;
         self.create(&pin).await?;
@@ -1254,6 +1261,39 @@ impl Widgets {
         }
         self.schedule_refresh(&pin.scope, &target_home);
         Ok(())
+    }
+    /// 监控卡片「常显锁定」：开启后只把这张卡片所在的宿主窗口提到最上层并持续置顶，
+    /// 关闭后回到普通桌面层。状态随卡片配置持久化。
+    pub async fn set_monitor_always_on_top(&self, window: &WebviewWindow, id: Option<&str>, enabled: bool) -> Result<bool> {
+        let pin = self.pin_for_window(window, id)?;
+        if pin.kind != PinKind::Monitor {
+            return Err(AppError::invalid("只有监控卡片可以开启常显锁定。"));
+        }
+        self.check_scope(&pin.scope).await?;
+        if self.gestures.lock().unwrap().contains_key(&pin.id) {
+            return Err(AppError::new("busy", "请先结束拖动。", true));
+        }
+        {
+            let mut store = self.store.lock().unwrap();
+            let mut next = store.layout.clone();
+            let target = next.pins.get_mut(&pin.id).ok_or_else(AppError::stale)?;
+            target.always_on_top = enabled;
+            store.save(next)?;
+        }
+        let updated = {
+            let mut views = self.views.lock().unwrap();
+            views.get_mut(&pin.id).map(|view| {
+                view.always_on_top = enabled;
+                view.revision = self.next();
+                view.clone()
+            })
+        };
+        let _ = self.app.emit_to("main", "desktop-widgets-changed", ());
+        if let Some(view) = updated {
+            self.notify(view);
+            self.schedule_hosts();
+        }
+        Ok(enabled)
     }
     /// 在桌面直接切换数据看板类型：保留卡片位置与尺寸，只换成本家庭的另一张看板。
     pub async fn switch_data(&self, window: &WebviewWindow, id: Option<&str>, kind: String) -> Result<()> {
@@ -1620,6 +1660,7 @@ impl Widgets {
                 monitor: (pin.kind == PinKind::Monitor)
                     .then(|| serde_json::json!({"kind": "monitor", "catalog": []})),
                 geometry: pin.geometry.clone(),
+                always_on_top: pin.kind == PinKind::Monitor && pin.always_on_top,
             });
             view.revision = self.next();
             if pin.kind == PinKind::Data {
@@ -2264,6 +2305,16 @@ pub async fn desktop_widget_switch_monitor(
 ) -> Result<()> {
     let w = app.state::<Arc<Widgets>>();
     w.switch_monitor(&window, widget_id.as_deref(), did).await
+}
+#[tauri::command]
+pub async fn desktop_widget_monitor_always_on_top(
+    window: WebviewWindow,
+    app: tauri::AppHandle,
+    widget_id: Option<String>,
+    enabled: bool,
+) -> Result<bool> {
+    let w = app.state::<Arc<Widgets>>();
+    w.set_monitor_always_on_top(&window, widget_id.as_deref(), enabled).await
 }
 /// 监控卡片的视频会话：只能是该卡片固定着的那台摄像头，并且落在卡片自己的注册表里。
 async fn widget_monitor_state(

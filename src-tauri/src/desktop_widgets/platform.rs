@@ -16,6 +16,9 @@ mod fallback {
         Err(unavailable())
     }
     pub fn hide(_: &WebviewWindow) {}
+    pub fn set_host_topmost(_: &WebviewWindow, _: bool) -> Result<()> {
+        Err(unavailable())
+    }
     pub fn monitors() -> serde_json::Value {
         serde_json::json!([])
     }

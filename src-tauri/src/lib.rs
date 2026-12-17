@@ -1526,6 +1526,7 @@ mod desktop {
                 crate::desktop_widgets::desktop_widget_data_refresh,
                 crate::desktop_widgets::desktop_widget_pin_monitor,
                 crate::desktop_widgets::desktop_widget_switch_monitor,
+                crate::desktop_widgets::desktop_widget_monitor_always_on_top,
                 crate::desktop_widgets::desktop_widget_monitor_create,
                 crate::desktop_widgets::desktop_widget_monitor_read,
                 crate::desktop_widgets::desktop_widget_monitor_retry,

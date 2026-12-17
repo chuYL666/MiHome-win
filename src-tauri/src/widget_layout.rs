@@ -233,6 +233,7 @@ pub enum PinKind {
     Data,
     Monitor,
 }
+fn is_false(v: &bool) -> bool { !*v }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Pin {
@@ -247,6 +248,9 @@ pub struct Pin {
     pub fingerprint: String,
     pub name: String,
     pub geometry: Geometry,
+    /// 监控卡片常显锁定：为 true 时卡片所在宿主窗口始终置顶，不被其它应用遮挡。
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub always_on_top: bool,
 }
 /// 四张可固定到桌面的首页数据看板。
 pub const DATA_PIN_KINDS: [(&str, &str); 4] = [
@@ -606,6 +610,7 @@ mod tests {
             fingerprint: "route".into(),
             name: "灯".into(),
             geometry: Geometry::default(),
+            always_on_top: false,
         }
     }
     #[test]
@@ -900,6 +905,7 @@ mod data_pin_tests {
             fingerprint: did,
             name: data_pin_name(kind).into(),
             geometry: Geometry::default(),
+            always_on_top: false,
         }
     }
 
@@ -966,7 +972,26 @@ mod monitor_pin_tests {
             fingerprint: "model:route".into(),
             name: "客厅摄像头".into(),
             geometry: Geometry::default(),
+            always_on_top: false,
         }
+    }
+
+    #[test]
+    fn monitor_always_on_top_defaults_off_and_round_trips() {
+        let mut pin = monitor_pin("cam-1");
+        assert!(!pin.always_on_top);
+        let mut layout = Layout::default();
+        layout.pins.insert(pin.id.clone(), pin.clone());
+        let json = serde_json::to_string(&layout).unwrap();
+        let parsed: Layout = serde_json::from_str(&json).unwrap();
+        assert!(!parsed.pins[&pin.id].always_on_top);
+
+        pin.always_on_top = true;
+        layout.pins.insert(pin.id.clone(), pin.clone());
+        let json = serde_json::to_string(&layout).unwrap();
+        assert!(json.contains("\"alwaysOnTop\":true"));
+        let parsed: Layout = serde_json::from_str(&json).unwrap();
+        assert!(parsed.pins[&pin.id].always_on_top);
     }
 
     #[test]
@@ -982,6 +1007,7 @@ mod monitor_pin_tests {
             fingerprint: "model:route".into(),
             name: "客厅摄像头".into(),
             geometry: Geometry::default(),
+            always_on_top: false,
         };
         let monitor = monitor_pin("cam-1");
         let monitor_id = monitor.id.clone();
