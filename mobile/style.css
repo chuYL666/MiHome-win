@@ -152,7 +152,8 @@ button.small { height: 36px; padding: 0 12px; font-size: 14px; }
 /* 分屏档位按钮：显示当前路数，点开选 4 / 9 / 16 / 25 / 36 */
 .preset-btn {
   height: 36px;
-  padding: 0 12px;
+  min-width: 48px;
+  padding: 0 10px;
   border: 0;
   border-radius: 12px;
   background: var(--md-primary-container);
@@ -160,8 +161,29 @@ button.small { height: 36px; padding: 0 12px; font-size: 14px; }
   font: inherit;
   font-size: 13px;
   font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
 }
+
+/* 顶部工具栏：五个按钮统一 40px 高、12px 圆角、同一套浅蓝底色，
+   和页面底色拉开层次；文字按钮与图标按钮尺寸/间距一致，视线更整齐。 */
+.bar-actions { align-items: center; gap: 4px; }
+.bar-actions .preset-btn,
+.bar-actions .icon-button {
+  height: 40px;
+  border-radius: 12px;
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+  border: 0;
+}
+.bar-actions .icon-button {
+  width: 40px;
+}
+.bar-actions .icon-button svg { width: 20px; height: 20px; }
+.bar-actions .preset-btn:active,
+.bar-actions .icon-button:active { opacity: .82; }
 .preset-btn:active { opacity: .75; }
 .preset-list { display: flex; flex-direction: column; gap: 8px; padding: 12px; }
 .preset-option {
@@ -261,12 +283,12 @@ button.small { height: 36px; padding: 0 12px; font-size: 14px; }
   /* 安卓 targetSdk 35+ 强制 edge-to-edge，WebView 会画到状态栏下面；
      env(safe-area-inset-top) 在 WebView 里通常为 0，所以由原生层把真实
      inset 注入成 --inset-top 变量，这里优先用它。 */
-  padding: calc(var(--inset-top, env(safe-area-inset-top, 0px)) + 6px) 12px 6px;
+  padding: calc(var(--inset-top, env(safe-area-inset-top, 0px)) + 6px) 10px 6px;
   background: var(--md-surface);
 }
-.top-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 56px; }
+.top-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 56px; }
 .top-row h1 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bar-actions { display: flex; gap: 2px; flex: none; }
+.bar-actions { display: flex; flex: none; }
 
 .home-select {
   width: 100%;
@@ -302,6 +324,28 @@ button.small { height: 36px; padding: 0 12px; font-size: 14px; }
   overflow: hidden;
   overscroll-behavior: contain;
   background: #292929;
+}
+
+/* 完整模式：格子由 JS 按视频真实宽高比算好像素尺寸，用居中换行排布。
+   宽屏摄像头在竖屏手机上会自动多排几行，整幅画面完整显示，不再出现格子内黑边。 */
+.grid.fill-contain {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: center;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  background: var(--md-surface);
+}
+.grid.fill-contain .tile:not(.expanded):not(.theater) {
+  flex: none;
+  width: var(--tile-w, 100%);
+  height: var(--tile-h, auto);
+}
+/* 格子与画面同比例，contain 保留完整画面也不会在上下留黑边；圆角保持为 0。 */
+#grid.fill-contain .tile:not(.expanded):not(.theater) video {
+  object-fit: contain;
+  background: #000;
 }
 
 .tile {
@@ -387,7 +431,7 @@ button.small { height: 36px; padding: 0 12px; font-size: 14px; }
 }
 .tile.expanded video,
 .tile.theater video { object-fit: contain; }
-/* 墙模式“完整”：等比缩放看到全部画面，格子内空出黑边是可接受的代价。 */
+/* 墙模式“完整”：格子已按视频比例定尺寸，这里只兜底等比显示。 */
 #grid.fill-contain .tile:not(.expanded):not(.theater) video { object-fit: contain; }
 .tile.expanded video {
   width: 100%;

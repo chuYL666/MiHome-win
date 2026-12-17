@@ -1644,6 +1644,7 @@ fn native_bounds(
     width: f32,
     height: f32,
     visible: bool,
+    cover: bool,
 ) -> Result<()> {
     use jni::objects::{JObject, JValue};
     native_call("布局原生视频", |env, class| {
@@ -1653,7 +1654,7 @@ fn native_bounds(
         env.call_static_method(
             class,
             "nativeBounds",
-            "(Ljava/lang/String;FFFFZ)V",
+            "(Ljava/lang/String;FFFFZZ)V",
             &[
                 JValue::Object(&JObject::from(id)),
                 JValue::Float(left),
@@ -1661,6 +1662,7 @@ fn native_bounds(
                 JValue::Float(width),
                 JValue::Float(height),
                 JValue::Bool(u8::from(visible)),
+                JValue::Bool(u8::from(cover)),
             ],
         )
         .map(|_| ())
@@ -1714,7 +1716,9 @@ fn mobile_native_bounds(
     width: f64,
     height: f64,
     visible: bool,
+    cover: Option<bool>,
 ) -> Result<()> {
+    let cover = cover.unwrap_or(false);
     #[cfg(target_os = "android")]
     {
         native_bounds(
@@ -1724,11 +1728,12 @@ fn mobile_native_bounds(
             width as f32,
             height as f32,
             visible,
+            cover,
         )?;
     }
     #[cfg(not(target_os = "android"))]
     {
-        let _ = (id, left, top, width, height, visible);
+        let _ = (id, left, top, width, height, visible, cover);
     }
     Ok(())
 }

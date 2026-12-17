@@ -235,6 +235,10 @@ class Tile {
     this.playPending = false;
     this.suspendedByError = false;
     this.nativeVisible = false;
+    // 完整模式按摄像头真实宽高比给格子定尺寸：画面等宽等比铺满格子，
+    // 不再把宽屏视频塞进偏高的均分格里，上下就不会出现黑边，也不用裁掉画面。
+    this.aspect = 16 / 9;
+    this.onAspectChange = undefined;
 
     const root = document.createElement('div');
     root.className = 'tile';
@@ -374,10 +378,42 @@ class Tile {
     this.attachVideoEvents();
   }
 
+  /// 记录摄像头真实画面比例，例如 1920×1080 → 16:9、2560×1440 → 16:9、4:3 机型 → 1.333。
+  /// 只有比例真的变了才触发布局，避免播放器每秒发 resize 事件时反复重排。
+  setAspect(width, height) {
+    if (this.destroyed) return;
+    const w = Number(width);
+    const h = Number(height);
+    if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return;
+    const next = w / h;
+    if (!Number.isFinite(next) || next < 0.2 || next > 5) return;
+    if (Math.abs(next - this.aspect) < 0.005) return;
+    this.aspect = next;
+    if (this.root) {
+      this.root.style.setProperty('--tile-aspect', `${w} / ${h}`);
+    }
+    this.onAspectChange?.();
+  }
+
+  syncAspect() {
+    const video = this.video;
+    if (!video || this.destroyed) return;
+    if (video.videoWidth > 0 && video.videoHeight > 0) {
+      this.setAspect(video.videoWidth, video.videoHeight);
+    }
+  }
+
   attachVideoEvents() {
     const video = this.video;
-    video.addEventListener('loadedmetadata', () => this.resume());
-    video.addEventListener('canplay', () => this.resume());
+    video.addEventListener('loadedmetadata', () => {
+      this.syncAspect();
+      this.resume();
+    });
+    video.addEventListener('resize', () => this.syncAspect());
+    video.addEventListener('canplay', () => {
+      this.syncAspect();
+      this.resume();
+    });
     video.addEventListener('playing', () => {
       this.playError = '';
     });
@@ -422,6 +458,7 @@ class Tile {
       width: rect.width,
       height: rect.height,
       visible: Boolean(visible),
+      cover: wallFill === 'cover',
     }).catch(() => {});
   }
 
@@ -1299,8 +1336,7 @@ class Wall {
     // 当前正在对讲的摄像头。对讲是整机半双工：任何一路开麦时，所有格子的
     // 现场声音都要静音，否则其他格子的喇叭声会被手机麦克风收进去形成回音。
     this.talkDid = undefined;
-    // 安卓 11 的系统 WebView 可能还不支持 CSS aspect-ratio；这里用宽度算一次
-    // 16:9 高度，保证老设备上格子不会塌成一条黑边。
+    // 横竖屏旋转或分屏区域变化时，按当前宽高重新计算完整模式的格子尺寸。
     window.addEventListener('resize', () => this.layoutTiles());
     this.diagNode = document.getElementById('diag');
     this.diagVisible = false;
@@ -1343,17 +1379,82 @@ class Wall {
   }
 
   layoutTiles() {
-    // 墙模式下格子高度由 grid 行高（1fr 均分）控制，不再写死 16:9，
-    // 否则内联高度会把格子压在上半格，下方露出黑色空带。
-    for (const tile of this.tiles.values()) {
-      tile.root.style.height = '';
+    const grid = this.hooks.grid;
+    const tiles = [...this.tiles.values()];
+    if (!grid) return;
+    if (wallFill === 'contain') {
+      this.layoutFitTiles(grid, tiles);
+    } else {
+      this.layoutCoverTiles(grid, tiles);
     }
     if (nativeHevc) {
       requestAnimationFrame(() => {
-        for (const tile of this.tiles.values()) {
+        for (const tile of tiles) {
           if (tile.nativeVisible) tile.updateNativeBounds(true);
         }
       });
+    }
+  }
+
+  /// 铺满模式：保留分屏档位的固定行列，画面 cover 裁边填满每格。
+  layoutCoverTiles(grid, tiles) {
+    const { columns, rows } = monitorPresetGrid(wallPreset);
+    grid.style.gridTemplateColumns = `repeat(${columns}, minmax(0, 1fr))`;
+    grid.style.gridTemplateRows = `repeat(${rows}, minmax(0, 1fr))`;
+    for (const tile of tiles) {
+      tile.root.style.removeProperty('--tile-w');
+      tile.root.style.removeProperty('--tile-h');
+      tile.root.style.height = '';
+    }
+  }
+
+  /// 完整模式：格子宽度/高度按摄像头画面真实比例算出来，整幅画面完整显示。
+  /// 同时根据可用区域试算列数，让画面尽可能大（竖屏手机看少量宽屏摄像头时
+  /// 自动排成 2 列，而不是死守 3 列把每路挤成一小条）。格子不再是固定均分
+  /// 高度，所以视频上下不会再有黑边；剩余空间由整个网格居中留白。
+  layoutFitTiles(grid, tiles) {
+    grid.style.gridTemplateColumns = '';
+    grid.style.gridTemplateRows = '';
+    if (!tiles.length) return;
+    const width = Math.floor(grid.clientWidth);
+    const height = Math.floor(grid.clientHeight);
+    if (width <= 0 || height <= 0) {
+      // 还没完成布局时先给个默认宽度，拿到真实尺寸后会再排一次。
+      for (const tile of tiles) {
+        tile.root.style.setProperty('--tile-w', `${Math.max(1, Math.floor((width || 360) / 3))}px`);
+        tile.root.style.setProperty('--tile-h', `${Math.max(1, Math.floor((width || 360) / 3 / tile.aspect))}px`);
+      }
+      return;
+    }
+    const gap = 2;
+    const count = tiles.length;
+    // 以最高（最窄比例）的一路估算每行高度，保证整组格子能完整放进容器。
+    const minAspect = Math.min(...tiles.map((tile) => tile.aspect || 16 / 9));
+    let best = null;
+    for (let cols = 1; cols <= count; cols += 1) {
+      const rows = Math.ceil(count / cols);
+      const cellWidth = Math.floor((width - (cols - 1) * gap) / cols);
+      const cellHeight = Math.floor((height - (rows - 1) * gap) / rows);
+      if (cellWidth <= 0 || cellHeight <= 0) continue;
+      const byWidth = cellWidth;
+      const byHeight = Math.floor(cellHeight * minAspect);
+      const tileWidth = Math.max(1, Math.min(byWidth, byHeight));
+      const tileHeight = Math.max(1, Math.floor(tileWidth / minAspect));
+      const area = tileWidth * tileHeight;
+      // 近似面积时偏向更能铺满宽度的排法，避免 4 路选成 1×4 细长一列。
+      const coverage = Math.min(1, (tileWidth * cols) / width);
+      const score = area * (0.85 + 0.15 * coverage);
+      if (!best || score > best.score + 0.5) {
+        best = { tileWidth, tileHeight, score };
+      }
+    }
+    if (!best) return;
+    for (const tile of tiles) {
+      const aspect = tile.aspect || 16 / 9;
+      const tileWidth = best.tileWidth;
+      const tileHeight = Math.max(1, Math.floor(tileWidth / aspect));
+      tile.root.style.setProperty('--tile-w', `${tileWidth}px`);
+      tile.root.style.setProperty('--tile-h', `${tileHeight}px`);
     }
   }
 
@@ -1447,6 +1548,7 @@ class Wall {
         : Promise.resolve();
     tile.retryHook = () => this.retryDevice(did, true);
     tile.manualRetryHook = () => this.manualRetry(did);
+    tile.onAspectChange = () => this.layoutTiles();
     this.tiles.set(key, tile);
     this.hooks.grid.append(tile.root);
     // 必须先把 video 挂进文档，再创建 MSE 播放器：Android 11 的 WebView 92
@@ -2098,12 +2200,13 @@ async function loadHome(homeId) {
     return;
   }
   wall.prepare(chosen);
-  const grid = el('grid');
-  grid.style.gridTemplateColumns = `repeat(${columns}, minmax(0, 1fr))`;
-  grid.style.gridTemplateRows = `repeat(${rows}, minmax(0, 1fr))`;
+  // 具体排布交给 wall.layoutTiles()：完整模式按画面比例自适应大小，铺满模式按分屏档位均分。
+  void columns;
+  void rows;
   for (const device of chosen) {
     wall.ensureTile(device.did, 0);
   }
+  wall.layoutTiles();
   await wall.open(homeId, chosen);
 }
 
@@ -2705,16 +2808,25 @@ updatePresetBtn();
 
 /* ---------- 画面填充：铺满（裁边、格子间无缝）/ 完整（等比缩放、看全画面） ---------- */
 const FILL_KEY = 'mijia.wall-fill.mobile';
-let wallFill = localStorage.getItem(FILL_KEY) === 'contain' ? 'contain' : 'cover';
+// 默认用「完整」：格子贴合视频真实比例，既没有上下黑边也不裁切画面。
+// 老用户之前手动选过的偏好（铺满/完整）继续保留。
+let wallFill = localStorage.getItem(FILL_KEY) === 'cover' ? 'cover' : 'contain';
 function applyFill() {
   el('grid').classList.toggle('fill-contain', wallFill === 'contain');
   el('fill-btn').textContent = wallFill === 'cover' ? '铺满' : '完整';
   try { localStorage.setItem(FILL_KEY, wallFill); } catch { /* 存储不可用时仅当次生效 */ }
+  wall.layoutTiles();
 }
 el('fill-btn').addEventListener('click', () => {
   wallFill = wallFill === 'cover' ? 'contain' : 'cover';
   applyFill();
 });
+// 原生 HEVC 层拿到真实视频尺寸后回传，让对应格子和原生画面一起按比例贴合。
+window.__mijiaNativeSize = (nativeId, width, height) => {
+  for (const tile of wall.tiles.values()) {
+    if (tile.nativeId === nativeId) tile.setAspect(width, height);
+  }
+};
 applyFill();
 
 let loginTimer;

@@ -1,10 +1,10 @@
 {
-  "version": "1.3.31",
-  "notes": "看板分类统计改为只报正在工作的台数（灯光/空调/插座只算在线且开着，监控算在线）；底栏改纯色无缝、去掉圆角；修复检查更新清单读错分支导致无法发现新版本。",
-  "assetName": "mijia-android-1.3.31-arm64.apk",
-  "mirrorUrl": "https://fcbox-apk-center.app.workbuddy.host/gh/mijia-android-1.3.31-arm64.apk?sharecode=53XWPMSNJ2",
-  "mirrorPagesUrl": "https://chuyl666.github.io/fcbox-download/gh/mijia-android-1.3.31-arm64.apk",
-  "githubUrl": "https://github.com/chuYL666/mijia-win/releases/download/android-v1.3.31/mijia-android-1.3.31-arm64.apk",
-  "size": 12948852,
-  "sha256": "4ca78d6026d06acb2cc520c5e0a3dec4d6db3bdeea936750efb4c7000982b449"
+  "version": "1.3.32",
+  "notes": "完整模式去掉每路画面上下黑边，按摄像头真实比例自动定尺寸并选择合适列数，画面完整不裁切；完整模式改为默认（可切换回铺满）。顶部五个功能按钮统一高度、圆角、浅蓝底色和间距。",
+  "assetName": "mijia-android-1.3.32-arm64.apk",
+  "mirrorUrl": "https://fcbox-apk-center.app.workbuddy.host/gh/mijia-android-1.3.32-arm64.apk?sharecode=53XWPMSNJ2",
+  "mirrorPagesUrl": "https://chuyl666.github.io/fcbox-download/gh/mijia-android-1.3.32-arm64.apk",
+  "githubUrl": "https://github.com/chuYL666/miHome-win/releases/download/android-v1.3.32/mijia-android-1.3.32-arm64.apk",
+  "size": 12953232,
+  "sha256": "f14f1175d1c49e18c2266dcc25cc20473736d537bb430b8e3fd581677cc12c97"
 }

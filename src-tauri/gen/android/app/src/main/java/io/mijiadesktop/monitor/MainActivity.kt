@@ -91,6 +91,16 @@ class MainActivity : TauriActivity() {
     web.evaluateJavascript(script, null)
   }
 
+  /// 原生 HEVC 播放器解出视频尺寸后回传 WebView，让对应格子按真实比例贴合，
+  /// 避免宽屏摄像头被放进偏高格子时原生画面上下留黑边。
+  fun pushNativeVideoSize(id: String, width: Int, height: Int) {
+    if (width <= 0 || height <= 0) return
+    val web = findWebView(window.decorView) ?: return
+    val safeId = org.json.JSONObject.quote(id)
+    val script = "window.__mijiaNativeSize&&window.__mijiaNativeSize($safeId,$width,$height)"
+    web.evaluateJavascript(script, null)
+  }
+
   private fun findWebView(root: View): WebView? {
     if (root is WebView) return root
     if (root is ViewGroup) {
@@ -161,8 +171,9 @@ class MainActivity : TauriActivity() {
       width: Float,
       height: Float,
       visible: Boolean,
+      cover: Boolean,
     ) {
-      current?.nativeVideo?.bounds(id, left, top, width, height, visible)
+      current?.nativeVideo?.bounds(id, left, top, width, height, visible, cover)
     }
 
     @JvmStatic

@@ -13,6 +13,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
@@ -20,6 +21,7 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.LinkedBlockingQueue
@@ -54,7 +56,15 @@ class NativeVideoOverlay(private val activity: MainActivity) {
   }
 
   /** left/top/width/height 使用 WebView 的 CSS 像素。 */
-  fun bounds(id: String, left: Float, top: Float, width: Float, height: Float, visible: Boolean) {
+  fun bounds(
+    id: String,
+    left: Float,
+    top: Float,
+    width: Float,
+    height: Float,
+    visible: Boolean,
+    cover: Boolean,
+  ) {
     if (id.isEmpty()) return
     main.post {
       if (!visible) {
@@ -62,6 +72,7 @@ class NativeVideoOverlay(private val activity: MainActivity) {
         return@post
       }
       val tile = players.getOrPut(id) { TilePlayer(id) }
+      tile.setCover(cover)
       tile.view.visibility = View.VISIBLE
       container.bringToFront()
       tile.view.bringToFront()
@@ -118,6 +129,11 @@ class NativeVideoOverlay(private val activity: MainActivity) {
       }
     }
 
+    fun setCover(cover: Boolean) {
+      val mode = if (cover) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
+      if (playerView.resizeMode != mode) playerView.resizeMode = mode
+    }
+
     init {
       view.visibility = View.GONE
       playerView.isClickable = false
@@ -166,6 +182,14 @@ class NativeVideoOverlay(private val activity: MainActivity) {
       main.removeCallbacks(watchdog)
       main.postDelayed(watchdog, 8000)
       instance.addListener(object : Player.Listener {
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+          val width = videoSize.width
+          val height = videoSize.height
+          if (width > 0 && height > 0) {
+            activity.runOnUiThread { activity.pushNativeVideoSize(id, width, height) }
+          }
+        }
+
         override fun onRenderedFirstFrame() {
           firstFrame = true
           main.removeCallbacks(watchdog)
