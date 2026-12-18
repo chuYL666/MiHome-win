@@ -6,7 +6,7 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use reqwest::{cookie::Jar, Client, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{ops::Deref, sync::Arc, time::Duration};
+use std::{ops::Deref, sync::{Arc, atomic::{AtomicBool, Ordering}}, time::Duration};
 use tokio::sync::Mutex;
 use zeroize::{Zeroize, Zeroizing};
 pub const USER_AGENT: &str =
@@ -254,7 +254,9 @@ fn login_security_status(data: &Value) -> Result<()> {
 fn login_ready(data: &Value) -> Result<bool> {
     successful_code(data)?;
     login_security_status(data)?;
-    Ok(data.get("location").is_some())
+    // Some gateways return an empty/null location while the phone is still
+    // confirming. Only a usable redirect URL means the scan completed.
+    Ok(data["location"].as_str().is_some_and(|value| !value.is_empty()))
 }
 fn sso_login_ready(data: &Value) -> Result<()> {
     login_security_status(data)?;
@@ -275,15 +277,42 @@ fn poll_timeout(expires_at: u64, now: u64) -> Option<Duration> {
     (remaining > 0).then(|| Duration::from_secs(remaining))
 }
 
+/// Random lowercase hex, matching the dynamic Android UA used by MiHomeHub's
+/// QR login flow. Uses UUID v4 bytes to avoid extra RNG plumbing.
+fn random_hex(len: usize) -> String {
+    let mut value = String::new();
+    while value.len() < len {
+        value.push_str(&uuid::Uuid::new_v4().simple().to_string());
+    }
+    value.truncate(len);
+    value
+}
+fn qr_user_agent(pass_o: &str) -> String {
+    format!(
+        "Android-15-11.0.701-Xiaomi-23046RP50C-OS2.0-{}-CN-{}-{}-SmartHome-MI_APP_STORE-{}|{}|{}-64",
+        random_hex(40),
+        random_hex(32),
+        random_hex(32),
+        random_hex(40),
+        random_hex(40),
+        pass_o
+    )
+}
+
 pub struct LoginAttempt {
     pub id: String,
     pub expires_at: u64,
     pub region: String,
     client: Client,
-    jar: Arc<Jar>,
     polling_url: Url,
     device_id: String,
+    pass_o: String,
+    user_agent: String,
     service_id: String,
+    /// The long-polling ticket is single-use. Once it has returned a result we
+    /// must never poll it again; otherwise a transient STS failure leaves the
+    /// UI stuck forever on a consumed ticket.
+    lp_consumed: AtomicBool,
     pub poll_lock: Mutex<()>,
 }
 
@@ -344,15 +373,30 @@ impl LoginAttempt {
         validate_region(region)?;
         let jar = Arc::new(Jar::default());
         let device_id = uuid::Uuid::new_v4().simple().to_string();
+        let pass_o = random_hex(16);
+        let base = Url::parse("https://account.xiaomi.com").unwrap();
         jar.add_cookie_str(
             &format!("deviceId={device_id}; Path=/; Secure"),
-            &Url::parse("https://account.xiaomi.com").unwrap(),
+            &base,
         );
+        if service_id == "mijia" {
+            jar.add_cookie_str(&format!("pass_o={pass_o}; Path=/; Secure"), &base);
+            jar.add_cookie_str("uLocale=zh_CN; Path=/; Secure", &base);
+        }
+        let user_agent = if service_id == "mijia" {
+            qr_user_agent(&pass_o)
+        } else if service_id == "oauth2.0" {
+            crate::cloud_assistant::protocol::USER_AGENT.to_owned()
+        } else {
+            USER_AGENT.to_owned()
+        };
         let client = Client::builder()
-            .user_agent(if service_id=="oauth2.0"{crate::cloud_assistant::protocol::USER_AGENT}else{USER_AGENT})
+            .user_agent(user_agent.clone())
             .cookie_provider(jar.clone())
             .connect_timeout(Duration::from_secs(15))
-            .timeout(Duration::from_secs(35))
+            // Long-polling requests override this with the QR remaining time;
+            // ordinary login requests set their own shorter timeout below.
+            .timeout(Duration::from_secs(330))
             .redirect(reqwest::redirect::Policy::custom(|attempt| {
                 if attempt.previous().len() > 8 || !allowed_auth_url(attempt.url()) {
                     attempt.stop()
@@ -362,23 +406,52 @@ impl LoginAttempt {
             }))
             .build()
             .map_err(AppError::network)?;
-        let mut query = vec![("sid", service_id.to_owned())];
-        if service_id=="oauth2.0" {query.extend([("_json","true".into()),("_hasLogo","true".into()),("_locale","zh_CN".into()),("deviceId",device_id.clone())]);}
+        let mut query: Vec<(String, String)> = vec![("sid".into(), service_id.to_owned())];
+        if service_id == "mijia" {
+            // Mirror MiHomeHub's QR login entry: first load serviceLogin so the
+            // loginUrl request carries the exact qs/callback/_sign parameters
+            // Xiaomi expects, instead of a bare sid.
+            let page = client
+                .get("https://account.xiaomi.com/pass/serviceLogin")
+                .query(&[("_json", "true"), ("sid", "mijia"), ("_locale", "zh_CN")])
+                .timeout(Duration::from_secs(25))
+                .send()
+                .await
+                .map_err(AppError::network)?;
+            if !page.status().is_success() {
+                return Err(AppError::new("login", "无法获取扫码登录入口，请稍后重试。", true));
+            }
+            let page = login_response(page).await?;
+            let location = auth_url(page["location"].as_str().ok_or_else(AppError::protocol)?)?;
+            query = location
+                .query_pairs()
+                .filter(|(key, _)| !matches!(key.as_ref(), "theme" | "bizDeviceType"))
+                .map(|(key, value)| (key.into_owned(), value.into_owned()))
+                .collect();
+            query.extend([
+                ("theme".into(), String::new()),
+                ("bizDeviceType".into(), String::new()),
+                ("_hasLogo".into(), "false".into()),
+                ("_qrsize".into(), "240".into()),
+                ("_dc".into(), (epoch_secs() * 1000).to_string()),
+            ]);
+        } else if service_id=="oauth2.0" {query.extend([("_json".into(),"true".into()),("_hasLogo".into(),"true".into()),("_locale".into(),"zh_CN".into()),("deviceId".into(),device_id.clone())]);}
         if service_id == "xiaomiio" {
             query.extend([
-                ("_qrsize", "480".to_owned()),
-                ("qs", "%3Fsid%3Dxiaomiio%26_json%3Dtrue".to_owned()),
-                ("callback", "https://sts.api.io.mi.com/sts".to_owned()),
-                ("_hasLogo", "false".to_owned()),
-                ("serviceParam", String::new()),
-                ("_locale", "zh_CN".to_owned()),
-                ("_dc", (epoch_secs() * 1000).to_string()),
+                ("_qrsize".into(), "480".to_owned()),
+                ("qs".into(), "%3Fsid%3Dxiaomiio%26_json%3Dtrue".to_owned()),
+                ("callback".into(), "https://sts.api.io.mi.com/sts".to_owned()),
+                ("_hasLogo".into(), "false".to_owned()),
+                ("serviceParam".into(), String::new()),
+                ("_locale".into(), "zh_CN".to_owned()),
+                ("_dc".into(), (epoch_secs() * 1000).to_string()),
             ]);
         }
         let issued_at = epoch_secs();
         let response = client
             .get("https://account.xiaomi.com/longPolling/loginUrl")
             .query(&query)
+            .timeout(Duration::from_secs(30))
             .send()
             .await
             .map_err(AppError::network)?;
@@ -393,7 +466,7 @@ impl LoginAttempt {
         successful_code(&data)?;
         let qr_url = auth_url(data["qr"].as_str().ok_or_else(AppError::protocol)?)?;
         let polling_url = auth_url(data["lp"].as_str().ok_or_else(AppError::protocol)?)?;
-        let image = client.get(qr_url).send().await.map_err(AppError::network)?;
+        let image = client.get(qr_url).timeout(Duration::from_secs(25)).send().await.map_err(AppError::network)?;
         if !image.status().is_success() {
             return Err(AppError::new("login", "二维码加载失败。", true));
         }
@@ -419,10 +492,12 @@ impl LoginAttempt {
             expires_at,
             region: region.into(),
             client,
-            jar,
             polling_url,
             device_id,
+            pass_o,
+            user_agent,
             service_id: service_id.into(),
+            lp_consumed: AtomicBool::new(false),
             poll_lock: Mutex::new(()),
         };
         let view = QrView {
@@ -434,6 +509,13 @@ impl LoginAttempt {
     }
 
     pub async fn poll(&self) -> Result<PollResult> {
+        if self.lp_consumed.load(Ordering::Acquire) {
+            return Err(AppError::new(
+                "loginExchange",
+                "已在手机上确认，但上一次获取米家登录凭据未完成，请刷新二维码重试。",
+                false,
+            ));
+        }
         let Some(timeout) = poll_timeout(self.expires_at, epoch_secs()) else {
             return Ok(PollResult::Expired);
         };
@@ -486,6 +568,10 @@ impl LoginAttempt {
         if !login_ready(&data)? {
             return Ok(PollResult::Pending);
         }
+        // The ticket has now been consumed by the server. Any later failure is
+        // reported as a terminal login error instead of polling the same dead
+        // URL again and spinning forever.
+        self.lp_consumed.store(true, Ordering::Release);
         let credentials=self.finish_login(&data).await?;
         let pass=login_pass_token(&data,self.region=="cn"&&self.service_id=="mijia");
         Ok(PollResult::Success(credentials,pass))
@@ -493,13 +579,16 @@ impl LoginAttempt {
 
     async fn finish_login(&self, data: &Value) -> Result<Credentials> {
         if self.service_id == "oauth2.0" { return Err(AppError::auth()); }
-        let (user_id, security, service_token, c_user_id) = self.finish_parts(data).await?;
+        let (user_id, security, service_token, c_user_id) = self.finish_parts(data, false).await?;
         let credentials = Credentials { user_id, security:security.to_string(), service_token, region:self.region.clone(), device_id:self.device_id.clone(), service_id:self.service_id.clone(), c_user_id };
         credentials.validate()?;
         Ok(credentials)
     }
     pub async fn poll_oauth(&self, expected_user: &str) -> Result<OAuthPollResult> {
         if self.service_id != "oauth2.0" { return Err(AppError::auth()); }
+        if self.lp_consumed.load(Ordering::Acquire) {
+            return Err(AppError::new("assistantAuthorizationRequired","助手扫码结果已过期，请重新扫码。",true));
+        }
         let Some(timeout)=poll_timeout(self.expires_at,epoch_secs()) else {return Ok(OAuthPollResult::Expired)};
         let response=match self.client.get(self.polling_url.clone()).timeout(timeout).send().await {
             Ok(response)=>response,
@@ -510,8 +599,9 @@ impl LoginAttempt {
         let data=login_response(response).await?;
         if epoch_secs()>=self.expires_at{return Ok(OAuthPollResult::Expired)}
         if !login_ready(&data)?{return Ok(OAuthPollResult::Pending)}
+        self.lp_consumed.store(true, Ordering::Release);
         match_oauth_user(expected_user,&id(&data["userId"]))?;
-        let (user_id,_,service_token,_)=self.finish_parts(&data).await?;
+        let (user_id,_,service_token,_)=self.finish_parts(&data, true).await?;
         Ok(OAuthPollResult::Success(OAuthCredentials{user_id,service_token}))
     }
     /// Exchanges an account SSO token for a separate business SID. This method
@@ -553,11 +643,15 @@ impl LoginAttempt {
         let jar=Arc::new(Jar::default());
         jar.add_cookie_str(&format!("deviceId={}; Path=/; Secure",c.device_id),&base);
         let client=Client::builder().user_agent(crate::cloud_assistant::protocol::USER_AGENT).cookie_provider(jar.clone()).timeout(Duration::from_secs(30)).redirect(reqwest::redirect::Policy::none()).build().map_err(AppError::network)?;
-        let attempt=Self{id:uuid::Uuid::new_v4().to_string(),expires_at:epoch_secs()+30,region:"cn".into(),client,jar,polling_url:base,device_id:c.device_id.clone(),service_id:sid.into(),poll_lock:Mutex::new(())};
-        attempt.finish_parts(&data).await
+        let attempt=Self{id:uuid::Uuid::new_v4().to_string(),expires_at:epoch_secs()+30,region:"cn".into(),client,polling_url:base,device_id:c.device_id.clone(),pass_o:random_hex(16),user_agent:crate::cloud_assistant::protocol::USER_AGENT.to_owned(),service_id:sid.into(),lp_consumed:AtomicBool::new(false),poll_lock:Mutex::new(())};
+        attempt.finish_parts(&data, true).await
     }
-    async fn finish_parts(&self, data: &Value) -> Result<(String, Zeroizing<String>, String, String)> {
-        let mut location = auth_url(data["location"].as_str().ok_or_else(AppError::protocol)?)?;
+    async fn finish_parts(
+        &self,
+        data: &Value,
+        sign_callback: bool,
+    ) -> Result<(String, Zeroizing<String>, String, String)> {
+        let location = auth_url(data["location"].as_str().ok_or_else(AppError::protocol)?)?;
         let security = Zeroizing::new(
             data["ssecurity"]
                 .as_str()
@@ -565,55 +659,142 @@ impl LoginAttempt {
                 .to_owned(),
         );
         let user_id = id(&data["userId"]);
-        if matches!(self.service_id.as_str(),"mijia"|"oauth2.0"|"miothealth"|"micoapi") {
+        let c_user_id = id(&data["cUserId"]);
+        let mut callback = location;
+        if sign_callback {
             let nonce = data["nonce"]
                 .as_i64()
                 .or_else(|| data["nonce"].as_str().and_then(|s| s.parse().ok()))
                 .ok_or_else(AppError::protocol)?;
-            location
+            callback
                 .query_pairs_mut()
-                .append_pair(
-                    "clientSign",
-                    &crate::crypto::sts_signature(nonce, &security),
-                );
-            if self.service_id=="mijia"{location.query_pairs_mut().append_pair("_userIdNeedEncrypt", "true");}
+                .append_pair("clientSign", &crate::crypto::sts_signature(nonce, &security));
+            if self.service_id == "mijia" {
+                callback.query_pairs_mut().append_pair("_userIdNeedEncrypt", "true");
+            }
         }
-        // APK STS exchange accepts 200/302 and reads this response's cookies without following redirects.
+        // QR login follows MiHomeHub: the LP callback location is fetched as-is
+        // with the passport cookies, without appending a second clientSign.
+        // Cookies are sent explicitly because the callback host changes from
+        // account.xiaomi.com to sts.api.mijia.tech.
+        let mut cookies = vec![
+            format!("deviceId={}", self.device_id),
+            format!("pass_o={}", self.pass_o),
+            "uLocale=zh_CN".to_owned(),
+        ];
+        for (name, value) in [
+            ("passToken", data["passToken"].as_str().unwrap_or("").to_owned()),
+            ("userId", user_id.clone()),
+            ("cUserId", c_user_id.clone()),
+        ] {
+            if !value.is_empty() && cookie_value(&value) {
+                cookies.push(format!("{name}={value}"));
+            }
+        }
+        let cookie_header = cookies.join("; ");
         let sts_client = Client::builder()
-            .user_agent(if self.service_id=="oauth2.0"{crate::cloud_assistant::protocol::USER_AGENT}else{USER_AGENT})
-            .cookie_provider(self.jar.clone())
-            .timeout(Duration::from_secs(30))
+            .user_agent(self.user_agent.clone())
+            .connect_timeout(Duration::from_secs(12))
+            .timeout(Duration::from_secs(35))
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(AppError::network)?;
-        let response = sts_client
-            .get(location)
-            .send()
-            .await
-            .map_err(AppError::network)?;
-        if response.status().as_u16() != 200 && response.status().as_u16() != 302 {
-            return Err(AppError::new(
-                "login",
-                "账号确认后获取米家会话失败，请重新扫码。",
-                true,
-            ));
+
+        fn service_token_from(response: &reqwest::Response) -> Option<String> {
+            for header in response.headers().get_all(reqwest::header::SET_COOKIE) {
+                let Ok(raw) = header.to_str() else { continue };
+                for line in raw.split(',') {
+                    let pair = line.split(';').next().unwrap_or("");
+                    let Some((name, value)) = pair.split_once('=') else { continue };
+                    let name = name.trim();
+                    let value = value.trim();
+                    if !value.is_empty()
+                        && cookie_value(value)
+                        && (name == "serviceToken" || name.ends_with("_serviceToken"))
+                    {
+                        return Some(value.to_owned());
+                    }
+                }
+            }
+            None
         }
-        let mut primary = None;
-        let mut fallback = None;
-        for cookie in response.cookies() {
-            if cookie.value().is_empty() {
-                continue;
+
+        let mut token: Option<String> = None;
+        let mut last_timed_out = false;
+        for attempt in 0..3 {
+            let mut current = callback.clone();
+            let mut retryable = false;
+            for _hop in 0..5 {
+                let response = match sts_client
+                    .get(current.clone())
+                    .header(reqwest::header::COOKIE, cookie_header.as_str())
+                    .send()
+                    .await
+                {
+                    Ok(response) => response,
+                    Err(_) => {
+                        last_timed_out = true;
+                        retryable = true;
+                        break;
+                    }
+                };
+                if let Some(found) = service_token_from(&response) {
+                    token = Some(found);
+                    break;
+                }
+                let status = response.status();
+                if status.is_redirection() {
+                    if let Some(next) = response
+                        .headers()
+                        .get(reqwest::header::LOCATION)
+                        .and_then(|value| value.to_str().ok())
+                        .and_then(|value| current.join(value).ok())
+                        .and_then(|url| auth_url(url.as_str()).ok())
+                    {
+                        current = next;
+                        continue;
+                    }
+                    return Err(AppError::new(
+                        "loginExchange",
+                        "账号确认后获取米家会话失败，请刷新二维码重试。",
+                        false,
+                    ));
+                }
+                if status.is_server_error() || status.as_u16() == 429 {
+                    retryable = true;
+                    break;
+                }
+                if status.is_success() {
+                    break;
+                }
+                return Err(AppError::new(
+                    "loginExchange",
+                    "账号确认后获取米家会话失败，请刷新二维码重试。",
+                    false,
+                ));
             }
-            if cookie.name() == format!("{}_serviceToken",self.service_id) {
-                primary = Some(cookie.value().to_owned());
+            if token.is_some() {
+                break;
             }
-            if cookie.name() == "serviceToken" {
-                fallback = Some(cookie.value().to_owned());
+            if !retryable {
+                break;
+            }
+            if attempt < 2 {
+                tokio::time::sleep(Duration::from_millis(700 * (attempt + 1) as u64)).await;
             }
         }
-        let token = primary.or(fallback);
-        let token=token.filter(|s|cookie_value(s)).ok_or_else(AppError::auth)?;
-        Ok((user_id,security,token,id(&data["cUserId"])))
+        let token = token.ok_or_else(|| {
+            AppError::new(
+                "loginExchange",
+                if last_timed_out {
+                    "已在手机上确认，但连接小米会话服务超时，请刷新二维码重试。"
+                } else {
+                    "已在手机上确认，但未拿到米家登录凭据，请刷新二维码重试。"
+                },
+                false,
+            )
+        })?;
+        Ok((user_id, security, token, c_user_id))
     }
 }
 
@@ -686,6 +867,8 @@ mod tests {
             assert!(login_ready(&value).is_err());
         }
         assert!(!login_ready(&serde_json::json!({"code":0})).unwrap());
+        assert!(!login_ready(&serde_json::json!({"code":0,"location":""})).unwrap());
+        assert!(!login_ready(&serde_json::json!({"code":0,"location":null})).unwrap());
         assert!(login_ready(&serde_json::json!({
             "code":0,"securityStatus":"0","location":"https://api.mijia.tech/sts"
         }))
