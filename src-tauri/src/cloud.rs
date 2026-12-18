@@ -21,6 +21,10 @@ pub struct Cloud {
     profile: tokio::sync::Mutex<Option<AccountProfile>>,
     observed: crate::observed_properties::ObservedProperties,
     pub(crate) camera_event_cache: tokio::sync::Mutex<crate::camera::events::EventCache>,
+    /// Serializes outbound XiaoMi cloud calls and enforces any server-requested
+    /// cooldown (HTTP 429 `client withdraw`). Without this, bursts from the
+    /// dashboard/router retry through the cooldown window and stay 429 forever.
+    request_gate: tokio::sync::Mutex<tokio::time::Instant>,
     #[cfg(test)]
     test_request: Option<Box<TestRequest>>,
 }
@@ -187,6 +191,7 @@ impl Cloud {
             profile: tokio::sync::Mutex::new(None),
             observed: Default::default(),
             camera_event_cache: tokio::sync::Mutex::new(Default::default()),
+            request_gate: tokio::sync::Mutex::new(tokio::time::Instant::now()),
             #[cfg(test)]
             test_request: None,
         })
@@ -459,7 +464,73 @@ impl Cloud {
         )
         .await
     }
+    async fn wait_request_slot(&self) {
+        const SPACING: Duration = Duration::from_millis(350);
+        let mut next = self.request_gate.lock().await;
+        let now = tokio::time::Instant::now();
+        let slot = if *next > now { *next } else { now };
+        *next = slot + SPACING;
+        drop(next);
+        let delay = slot.saturating_duration_since(tokio::time::Instant::now());
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
+    }
+    async fn defer_request_slot(&self, seconds: u64) {
+        let until = tokio::time::Instant::now() + Duration::from_secs(seconds.clamp(1, 60));
+        let mut next = self.request_gate.lock().await;
+        if until > *next {
+            *next = until;
+        }
+    }
     async fn request_scoped_method(
+        &self,
+        method: Method,
+        path: &str,
+        data: Option<Value>,
+        model: Option<&str>,
+        camera: bool,
+    ) -> Result<Value> {
+        self.request_scoped_method_flag(method, path, data, model, camera, false)
+            .await
+    }
+    /// 只读取数的请求：即使落在写接口路径上（例如音箱的 ubus 读状态），
+    /// 也能在限流冷却后安全重试一次，不用用户手动点刷新。
+    async fn request_read_method(
+        &self,
+        path: &str,
+        data: Value,
+        model: Option<&str>,
+    ) -> Result<Value> {
+        self.request_scoped_method_flag(Method::POST, path, Some(data), model, false, true)
+            .await
+    }
+    async fn request_scoped_method_flag(
+        &self,
+        method: Method,
+        path: &str,
+        data: Option<Value>,
+        model: Option<&str>,
+        camera: bool,
+        read_only: bool,
+    ) -> Result<Value> {
+        let retry_safe = method == Method::GET || read_only || is_rate_limit_retry_safe(path);
+        let mut attempt = 0;
+        loop {
+            self.wait_request_slot().await;
+            match self
+                .request_scoped_method_once(method.clone(), path, data.clone(), model, camera)
+                .await
+            {
+                Ok(value) => return Ok(value),
+                Err(error) if error.kind == "rateLimited" && retry_safe && attempt == 0 => {
+                    attempt += 1;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    async fn request_scoped_method_once(
         &self,
         method: Method,
         path: &str,
@@ -542,13 +613,19 @@ impl Cloud {
             &nonce,
             self.credentials.service_id == "mijia",
         )?;
-        let cookie = format!("userId={}; cUserId={}; serviceToken={}; yetAnotherServiceToken={}; locale=zh_CN; timezone=GMT%2B08%3A00; is_daylight=0; dst_offset=0; channel=MI_APP_STORE; deviceId={}", self.credentials.user_id,self.credentials.c_user_id, self.credentials.service_token, self.credentials.service_token, self.credentials.device_id);
+        // 与米家安卓客户端（mijia-api 同款）保持一致的会话指纹：缺少 User-Agent /
+        // PassportDeviceId / 时区国家字段时，小米网关容易把请求判成异常客户端并返回 429。
+        let ua = mijia_android_user_agent(&self.credentials.device_id, &self.credentials.c_user_id);
+        let cookie = format!("userId={}; cUserId={}; serviceToken={}; yetAnotherServiceToken={}; locale=zh_CN; timezone_id=Asia/Shanghai; timezone=GMT%2B08%3A00; is_daylight=0; dst_offset=0; channel=MI_APP_STORE; countryCode=CN; PassportDeviceId={}; deviceId={}", self.credentials.user_id,self.credentials.c_user_id, self.credentials.service_token, self.credentials.service_token, self.credentials.device_id, self.credentials.device_id);
         let request = self
             .client
             .request(
                 method.clone(),
                 format!("https://{host}{}{path}", if camera { "" } else { "/app" }),
             )
+            .header(reqwest::header::USER_AGENT, ua)
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .header("miot-accept-encoding", "GZIP")
             .header("MIOT-ENCRYPT-ALGORITHM", "ENCRYPT-RC4")
             .header("x-xiaomi-protocal-flag-cli", "PROTOCAL-HTTP2")
             .header("Accept-Encoding", "identity")
@@ -563,8 +640,17 @@ impl Cloud {
         } else {
             request.form(&fields)
         };
-        let response = request.send().await.map_err(AppError::network)?;
+        let mut response = request.send().await.map_err(AppError::network)?;
         let status = response.status();
+        if status.as_u16() == 429 {
+            let seconds = rate_limit_delay(&mut response).await;
+            self.defer_request_slot(seconds).await;
+            return Err(AppError::new(
+                "rateLimited",
+                format!("小米接口请求过于频繁，已暂停请求约 {seconds} 秒后自动重试。"),
+                true,
+            ));
+        }
         if !status.is_success() {
             return Err(cloud_http_error(response).await);
         }
@@ -753,12 +839,47 @@ impl Cloud {
         if !crate::speaker::supported(device) {
             return Err(AppError::invalid("此型号尚未接入歌曲信息协议。"));
         }
-        self.request_method(
-            Method::POST,
+        self.request_read_method(
             "/v2/remote/ubus",
             json!({
                 "did":device.control_did(), "path":"mediaplayer",
                 "method":"player_get_play_status", "message":{}
+            }),
+            Some(&device.model),
+        )
+        .await
+    }
+
+    /// 当前曲目（歌名/歌手/封面）在播放上下文里，和播放状态是两个方法。
+    pub async fn speaker_player_context(&self, device: &Device) -> Result<Value> {
+        if !crate::speaker::supported(device) {
+            return Err(AppError::invalid("此型号尚未接入歌曲信息协议。"));
+        }
+        self.request_read_method(
+            "/v2/remote/ubus",
+            json!({
+                "did":device.control_did(), "path":"mediaplayer",
+                "method":"player_get_context", "message":{}
+            }),
+            Some(&device.model),
+        )
+        .await
+    }
+
+    /// 通用 ubus 调用，只给本地 probe 示例排查设备真实返回结构用，
+    /// 业务代码一律走上面具名方法，避免随手拼接 path/method。
+    pub async fn ubus_call(
+        &self,
+        device: &Device,
+        path: &str,
+        method: &str,
+        message: Value,
+    ) -> Result<Value> {
+        self.request_method(
+            Method::POST,
+            "/v2/remote/ubus",
+            json!({
+                "did":device.control_did(), "path":path, "method":method, "message":message
             }),
             Some(&device.model),
         )
@@ -1496,6 +1617,83 @@ impl Cloud {
 
 const CLOUD_ERROR_BODY_LIMIT: usize = 4096;
 
+/// Only idempotent reads may be replayed after a 429 cooldown. Writes and
+/// device commands must never be sent twice by transport recovery.
+fn is_rate_limit_retry_safe(path: &str) -> bool {
+    let path = path.split('?').next().unwrap_or(path);
+    crate::router::is_gateway_path(path)
+        || path == "/v2/homeroom/gethome_merged"
+        || path == "/v2/homeroom/gethome"
+        || path == "/v2/homeroom/get_dev_room_page"
+        || path == "/home/profile"
+        || path == "/miotspec/prop/get"
+        || path == "/v2/device/batch_get_props"
+        || path == "/user/get_user_device_data"
+        || path == "/user/get_user_coll"
+        || path.starts_with("/miot/camera/")
+        || path.starts_with("/common/app/")
+}
+
+fn mijia_android_user_agent(device_id: &str, c_user_id: &str) -> String {
+    // 由已持久化的设备/账号标识稳定派生，避免每次请求换 UA 又被风控。
+    let mut seed = format!("{}{}", device_id, c_user_id)
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_uppercase())
+        .collect::<String>();
+    if seed.is_empty() {
+        seed.push_str("MIHOME");
+    }
+    let bytes = seed.as_bytes();
+    let part = |len: usize, offset: usize| -> String {
+        (0..len)
+            .map(|i| bytes[(i + offset) % bytes.len()] as char)
+            .collect()
+    };
+    let pass_o = format!("{}{}", part(8, 3), part(8, 11)).to_ascii_lowercase();
+    format!(
+        "Android-15-11.0.701-Xiaomi-23046RP50C-OS2.0.212.0.VMYCNXM-{}-CN-{}-{}-SmartHome-MI_APP_STORE-{}|{}|{}-64",
+        part(40, 0),
+        part(32, 5),
+        part(32, 13),
+        part(40, 7),
+        part(40, 17),
+        pass_o
+    )
+}
+
+async fn rate_limit_delay(response: &mut reqwest::Response) -> u64 {
+    let mut wait = response
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    // Xiaomi's gateway 429 body is plaintext JSON:
+    // {"code":-127,"message":"client withdraw","result":{"wait_second":30}}.
+    // Read only a bounded prefix; the body is diagnostic, never forwarded.
+    let mut body = Vec::new();
+    while body.len() < 8192 {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                let room = 8192 - body.len();
+                body.extend_from_slice(&chunk[..chunk.len().min(room)]);
+            }
+            _ => break,
+        }
+    }
+    if let Ok(value) = serde_json::from_slice::<Value>(&body) {
+        if let Some(seconds) = value
+            .pointer("/result/wait_second")
+            .and_then(Value::as_u64)
+            .or_else(|| value.get("wait_second").and_then(Value::as_u64))
+        {
+            wait = wait.max(seconds);
+        }
+    }
+    if wait == 0 { 10 } else { wait.clamp(3, 60) }
+}
+
 async fn cloud_http_error(mut response: reqwest::Response) -> AppError {
     let status = response.status().as_u16();
     // A live CN response uses 426/code=0 for expired service tokens. Only this
@@ -1535,6 +1733,13 @@ fn classify_cloud_http_error(status: u16, body: &[u8]) -> AppError {
                 return AppError::auth();
             }
         }
+    }
+    if status == 429 {
+        return AppError::new(
+            "rateLimited",
+            "小米接口请求过于频繁，请稍后重试。",
+            true,
+        );
     }
     AppError::new(
         "cloud",
