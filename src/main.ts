@@ -962,7 +962,16 @@ export class App {
       else this.scheduleLoginPoll(epoch, attemptId);
     } catch (error) {
       if (epoch !== this.loginEpoch) return;
-      this.loginState = 'error'; this.loginError = normalizeError(error); this.render();
+      const failure = normalizeError(error);
+      const expiresAt = this.qr?.expiresAt;
+      const stillValid = !!expiresAt && (expiresAt < 1e12 ? expiresAt * 1000 : expiresAt) > Date.now();
+      // 网络抖动、长轮询网关断连这类可重试的失败不能把二维码作废：只要二维码还在
+      // 有效期内就继续轮询。真正的失效（staleContext，说明后端已丢弃该二维码）才停下来。
+      if (failure.retryable && failure.kind !== 'staleContext' && stillValid) {
+        this.scheduleLoginPoll(epoch, attemptId);
+        return;
+      }
+      this.loginState = 'error'; this.loginError = failure; this.render();
       void this.transport.cancelLogin(attemptId).catch(() => undefined);
     }
   }

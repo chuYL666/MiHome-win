@@ -300,8 +300,10 @@ fn sso_login_ready(data: &Value) -> Result<()> {
     Ok(())
 }
 fn poll_timeout(expires_at: u64, now: u64) -> Option<Duration> {
+    // 小米的扫码长轮询是一次性的：连接被本地提前断开后，再用同一个 lp 地址请求会直接返回 403。
+    // 所以必须让单次长轮询一直挂到结果或二维码过期，不能按固定的短超时断开再重试。
     let remaining = expires_at.saturating_sub(now);
-    (remaining > 0).then(|| Duration::from_secs(remaining.min(12)))
+    (remaining > 0).then(|| Duration::from_secs(remaining))
 }
 
 pub struct LoginAttempt {
@@ -474,23 +476,34 @@ impl LoginAttempt {
             .await
         {
             Ok(r) => r,
-            Err(error) if error.is_timeout() => {
+            // 长轮询等待扫码期间，网关会主动断开空闲连接（reset / 503）。只要二维码
+            // 还没过期就继续等，一次断连不能当成登录失败并取消二维码。
+            Err(_) => {
                 return Ok(if epoch_secs() >= self.expires_at {
                     PollResult::Expired
                 } else {
                     PollResult::Pending
                 })
             }
-            Err(error) => return Err(AppError::network(error)),
         };
         if !response.status().is_success() {
-            return Err(AppError::new(
-                "login",
-                "扫码确认请求失败，请刷新二维码。",
-                true,
-            ));
+            // 等不到扫码时网关返回 503（空 body），属于正常的等待状态。
+            return Ok(if epoch_secs() >= self.expires_at {
+                PollResult::Expired
+            } else {
+                PollResult::Pending
+            });
         }
-        let data = login_response(response).await?;
+        let data = match login_response(response).await {
+            Ok(data) => data,
+            Err(_) => {
+                return Ok(if epoch_secs() >= self.expires_at {
+                    PollResult::Expired
+                } else {
+                    PollResult::Pending
+                })
+            }
+        };
         if epoch_secs() >= self.expires_at {
             return Ok(PollResult::Expired);
         }

@@ -627,10 +627,14 @@ impl AppState {
             .filter(|a| a.id == attempt_id)
             .cloned()
             .ok_or_else(AppError::stale)?;
-        let _guard = attempt
-            .poll_lock
-            .try_lock()
-            .map_err(|_| AppError::new("busy", "已有扫码确认请求，请稍候。", true))?;
+        // 上一次长轮询还在等扫码结果时，再来一次轮询直接当成“仍在等待”，
+        // 不要把并发调用当成错误，更不能让前端因此取消二维码。
+        let Ok(_guard) = attempt.poll_lock.try_lock() else {
+            return Ok(PollView {
+                status: "pending".into(),
+                session: None,
+            });
+        };
         let result = attempt.poll().await?;
         let mut inner = self.inner.lock().await;
         if !inner
