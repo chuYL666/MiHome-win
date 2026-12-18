@@ -491,7 +491,30 @@ impl Cloud {
         model: Option<&str>,
         camera: bool,
     ) -> Result<Value> {
-        let retry_safe = method == Method::GET || is_rate_limit_retry_safe(path);
+        self.request_scoped_method_flag(method, path, data, model, camera, false)
+            .await
+    }
+    /// 只读取数的请求：即使落在写接口路径上（例如音箱的 ubus 读状态），
+    /// 也能在限流冷却后安全重试一次，不用用户手动点刷新。
+    async fn request_read_method(
+        &self,
+        path: &str,
+        data: Value,
+        model: Option<&str>,
+    ) -> Result<Value> {
+        self.request_scoped_method_flag(Method::POST, path, Some(data), model, false, true)
+            .await
+    }
+    async fn request_scoped_method_flag(
+        &self,
+        method: Method,
+        path: &str,
+        data: Option<Value>,
+        model: Option<&str>,
+        camera: bool,
+        read_only: bool,
+    ) -> Result<Value> {
+        let retry_safe = method == Method::GET || read_only || is_rate_limit_retry_safe(path);
         let mut attempt = 0;
         loop {
             self.wait_request_slot().await;
@@ -816,8 +839,7 @@ impl Cloud {
         if !crate::speaker::supported(device) {
             return Err(AppError::invalid("此型号尚未接入歌曲信息协议。"));
         }
-        self.request_method(
-            Method::POST,
+        self.request_read_method(
             "/v2/remote/ubus",
             json!({
                 "did":device.control_did(), "path":"mediaplayer",
@@ -833,8 +855,7 @@ impl Cloud {
         if !crate::speaker::supported(device) {
             return Err(AppError::invalid("此型号尚未接入歌曲信息协议。"));
         }
-        self.request_method(
-            Method::POST,
+        self.request_read_method(
             "/v2/remote/ubus",
             json!({
                 "did":device.control_did(), "path":"mediaplayer",

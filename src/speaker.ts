@@ -146,7 +146,9 @@ export class SpeakerState{
    if(active===true)this.observedSong=property;
    else if(!paused)this.observedSong=undefined;
   }
-  const player=this.error?undefined:this.report;
+  // 读状态偶发失败（限流、断网）时保留上一次真读到的播放状态：
+  // 直接把整块播放信息撤掉会让正在放歌的音箱变成「读取中」且按钮全灰。
+  const player=this.report;
   if(player?.status!=null&&this.api.action){
    return {binding,playing:player.status===1,resumable:player.status===2&&player.hasSong,privatePlayer:true};
   }
