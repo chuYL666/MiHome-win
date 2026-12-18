@@ -204,7 +204,11 @@ fn decode_clients(value: &Value) -> Vec<RouterClient> {
             connection: text(&d["connectionType"]),
             company: text(&d["company"]),
             model: text(&d["model"]),
-            icon: url_text(&d["iconUrl"]).or_else(|| url_text(&d["bigIconUrl"])),
+            icon: url_text(&d["iconUrl"])
+                .or_else(|| url_text(&d["bigIconUrl"]))
+                .or_else(|| url_text(&d["icon"]))
+                .or_else(|| url_text(&d["bigIcon"]))
+                .or_else(|| url_text(&d["logoUrl"])),
         })
         .collect()
 }

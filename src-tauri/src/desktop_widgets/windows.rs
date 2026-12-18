@@ -422,12 +422,13 @@ pub fn diagnostics(window: &WebviewWindow) -> serde_json::Value {
     serde_json::json!({"parentClass":parent,"child":child,"overDesktop":over,"alwaysOnTop":topmost,"bounds":rect(window).ok().map(|r|serde_json::json!({"x":r.left,"y":r.top,"width":r.right-r.left,"height":r.bottom-r.top})),"input":input})
 }
 pub fn attach(window: &WebviewWindow) -> Result<()> {
+    // Windows 会复用已销毁窗口的 HWND。新宿主窗口必须丢掉旧句柄的裁剪形状缓存，
+    // 否则 set_host_region 会误判为“形状未变”而跳过 SetWindowRgn，留下一个整屏不透明的黑窗口。
+    if let Ok(hwnd) = window.hwnd() {
+        region_cache().lock().unwrap().remove(&(hwnd.0 as isize));
+    }
     if BOTTOM_MODE {
         return above_desktop(window);
-    }
-    if let Ok(hwnd) = window.hwnd() {
-        // A new host may reuse a destroyed window's handle; never trust a cached shape.
-        region_cache().lock().unwrap().remove(&(hwnd.0 as isize));
     }
     let attach = || {
         window
@@ -497,6 +498,9 @@ fn child_style(window: &WebviewWindow) -> Result<()> {
     }
     Ok(())
 }
+pub fn is_shown(window: &WebviewWindow) -> bool {
+    window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false)
+}
 pub fn show(window: &WebviewWindow) -> Result<()> {
     if BOTTOM_MODE {
         let hwnd = window.hwnd().map_err(error)?;
@@ -559,6 +563,7 @@ pub fn raise_window(window: &WebviewWindow) -> Result<()> {
 pub fn hide(window: &WebviewWindow) {
     if let Ok(hwnd) = window.hwnd() {
         forget_host(hwnd);
+        region_cache().lock().unwrap().remove(&(hwnd.0 as isize));
         unsafe {
             let _ = ShowWindow(hwnd, SW_HIDE);
         }

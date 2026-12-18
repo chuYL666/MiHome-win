@@ -559,15 +559,9 @@ impl Widgets {
                 self.zooms.lock().unwrap().insert(name.clone(), 1.);
                 window
             };
-            if is_new || force || previous.as_ref().is_none_or(|h| h.bounds != bounds) {
-                if let Err(e) = platform::apply_host(&window, &bounds).and_then(|_| {
-                    if host.ready || !has_content {
-                        platform::show(&window)
-                    } else {
-                        platform::hide(&window);
-                        Ok(())
-                    }
-                }) {
+            let bounds_changed = previous.as_ref().is_none_or(|h| h.bounds != bounds);
+            if is_new || force || bounds_changed || content_changed {
+                if let Err(e) = platform::apply_host(&window, &bounds) {
                     diag::write(format!("position_failed {name} {e:?}"));
                     self.release_host(&name);
                     return Err(e);
@@ -577,9 +571,26 @@ impl Widgets {
                     host.ready, has_content, bounds.x, bounds.y, bounds.width, bounds.height
                 ));
             }
-            if is_new || force || previous.as_ref().is_none_or(|h| h.always_on_top != host.always_on_top) {
-                if let Err(e) = platform::set_host_topmost(&window, host.always_on_top) {
-                    diag::write(format!("topmost_failed {name} {e:?}"));
+            // 裁剪区域必须在显示/置顶之前生效：新宿主窗口若先整屏显示再裁剪，
+            // 哪怕只有一瞬也会盖住其它卡片，复用 HWND 时还会留下整屏黑窗。
+            if let Err(e) = platform::set_host_region(&window, &host.region_rects()) {
+                self.release_host(&name);
+                return Err(e);
+            }
+            // 每次同步都重新确认置顶状态：空宿主隐藏时会清掉锁定标记，
+            // 5 秒内再次锁定复用同一窗口时 must restore WS_EX_TOPMOST。
+            if let Err(e) = platform::set_host_topmost(&window, host.always_on_top) {
+                diag::write(format!("topmost_failed {name} {e:?}"));
+            }
+            if is_new || force || bounds_changed || content_changed || !platform::is_shown(&window) {
+                if host.ready && has_content {
+                    if let Err(e) = platform::show(&window) {
+                        diag::write(format!("position_failed {name} {e:?}"));
+                        self.release_host(&name);
+                        return Err(e);
+                    }
+                } else {
+                    platform::hide(&window);
                 }
             }
             // Readiness comes from the page acknowledging the frame it painted.
@@ -588,10 +599,6 @@ impl Widgets {
             // forever, so fall back to showing the host anyway.
             if !host.ready && has_content {
                 self.schedule_show_retry(name.clone(), revision);
-            }
-            if let Err(e) = platform::set_host_region(&window, &host.region_rects()) {
-                self.release_host(&name);
-                return Err(e);
             }
             if is_new
                 || force

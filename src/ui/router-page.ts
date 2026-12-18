@@ -13,6 +13,24 @@ function wiredIcon():SVGSVGElement {
  svg.innerHTML='<path fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" d="M2.5 5.5h11v4h-2.8v2.5H5.3V9.5H2.5z"/><path fill="currentColor" d="M5 7h1.1v1H5zm2.45 0h1.1v1h-1.1zm2.45 0H11v1H9.9z"/>';
  return svg;
 }
+/** 没有云端商品图时的设备类型图标，避免只显示一个字母。 */
+function clientGlyph(label:string,company?:string|null,model?:string|null):SVGSVGElement {
+ const text=`${label} ${company??''} ${model??''}`.toLowerCase();
+ const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
+ svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');svg.setAttribute('class','router-client-glyph');
+ svg.setAttribute('fill','none');svg.setAttribute('stroke','currentColor');svg.setAttribute('stroke-width','1.7');svg.setAttribute('stroke-linecap','round');svg.setAttribute('stroke-linejoin','round');
+ let path='M12 8v8M8 12h8M5 9v6M19 9v6'; // generic smart device
+ if(/iphone|android|手机|phone|华为|honor|oppo|vivo|redmi|xiaomi|pixel|三星|samsung/.test(text)) path='M8 3h8a1.5 1.5 0 0 1 1.5 1.5v15A1.5 1.5 0 0 1 16 21H8a1.5 1.5 0 0 1-1.5-1.5v-15A1.5 1.5 0 0 1 8 3zM10 18.5h4';
+ else if(/ipad|pad|平板|tablet/.test(text)) path='M6 3.5h12a1.5 1.5 0 0 1 1.5 1.5v14a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 19V5A1.5 1.5 0 0 1 6 3.5zM10.5 18h3';
+ else if(/macbook|notebook|laptop|电脑|pc|windows|desktop|thinkpad|主机/.test(text)) path='M4 5.5h16v10H4zM2.5 18.5h19M9 18.5h6';
+ else if(/tv|电视|monitor|display|投影|projector/.test(text)) path='M4 5h16v11H4zM8 20h8M12 16v4';
+ else if(/cam|摄像|camera|ring|门铃|doorbell/.test(text)) path='M4 8.5A2.5 2.5 0 0 1 6.5 6h7A2.5 2.5 0 0 1 16 8.5v7a2.5 2.5 0 0 1-2.5 2.5h-7A2.5 2.5 0 0 1 4 15.5zM16 10l4.5-2.5v9L16 14';
+ else if(/speaker|音箱|小爱|sound|xiaoai/.test(text)) path='M8 3h8v18H8zM10.5 7h3M12 15.5h.01';
+ else if(/watch|手表|手环|band/.test(text)) path='M8 7h8v10H8zM9 7V4h6v3M9 17v3h6v-3';
+ else if(/router|路由|mesh|wifi|redmi.*router/.test(text)) path='M5 13a10 10 0 0 1 14 0M8 16a5.5 5.5 0 0 1 8 0M12 19h.01';
+ else if(/fridge|冰箱|air|空调|washer|洗衣|heater|热水|purifier|净化|socket|plug|插座|开关|switch|light|灯/.test(text)) path='M6 4h12v16H6zM10 9h4M10 13h4';
+ const p=document.createElementNS(ns,'path');p.setAttribute('d',path);svg.append(p);return svg;
+}
 function networkIllustration():SVGSVGElement { const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 400 400');svg.setAttribute('aria-hidden','true');
  // Independent geometric illustration; vendor package artwork is not bundled.
  svg.innerHTML='<g fill="#dce5f0" opacity=".48"><path d="m65 125 80-46 80 46-80 46zM145 200l80-46 80 46-80 46zM65 275l80-46 80 46-80 46zM225 125l60-35 60 35-60 35z"/><path d="m65 125 80 46v28l-80-46zm80 75 80 46v28l-80-46zm-80 75 80 46v28l-80-46zm160-150 60 35v28l-60-35z" fill="#d0dcec"/><path d="m145 171 80-46v28l-80 46zm80 75 80-46v28l-80 46zm-80 75 80-46v28l-80 46zm140-161 60-35v28l-60 35z" fill="#e8eef7"/></g><g fill="#6da5ff"><ellipse cx="285" cy="126" rx="47" ry="27" opacity=".04"/><ellipse cx="285" cy="126" rx="34" ry="20" opacity=".09"/><ellipse cx="285" cy="126" rx="21" ry="12" opacity=".15"/><ellipse cx="285" cy="126" rx="12" ry="7" opacity=".28"/></g>';
@@ -106,15 +124,17 @@ export function routerPage(p:Props):HTMLElement {
    for(const client of [...onlineClients,...clients.filter(item=>!item.online)]){
     const label=client.name??(client.mac?`未知设备 · ${client.mac.slice(-5)}`:'未知设备');
     const avatar=element('span','router-client-icon');
+    const showGlyph=()=>{
+     avatar.replaceChildren(clientGlyph(label,client.company,client.model));
+     avatar.classList.add('is-glyph');
+    };
     if(client.icon){
      const image=element('img','router-client-image');
      image.src=client.icon;image.alt='';image.loading='lazy';image.referrerPolicy='no-referrer';
-     image.addEventListener('error',()=>{
-      image.remove();avatar.classList.add('is-fallback');avatar.textContent=label.slice(0,1);
-     });
+     image.addEventListener('error',()=>{image.remove();showGlyph();});
      avatar.append(image);
     }else{
-     avatar.classList.add('is-fallback');avatar.textContent=label.slice(0,1);
+     showGlyph();
     }
     const meta=[client.ip,client.company].filter(Boolean).join(' · ');
     const nameLine=element('div','router-client-name-line',element('strong','router-client-name',label));
