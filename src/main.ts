@@ -85,6 +85,7 @@ import type {HomeCardEntry,HomeCardIntent,HomeCardReport} from './types';
 import { icon, officialIcon, type IconName } from './icons';
 import { orderedRooms, visibleHomeDevices } from './home-order';
 import {clockText,dateText,greetingWord} from './greeting';
+import {lunarText} from './lunar';
 import { cardSizeForRoom, localDevices, mergeVisibleOrder, PreferenceOperations, type PreferenceChange } from './local-preferences';
 import {settingsPage,createSettingsViewState,captureSettingsView,restoreSettingsView} from './ui/settings-page';
 import { washerPage, type WasherView } from './ui/washer-page';
@@ -674,6 +675,10 @@ export class App {
   /** 开关动作按下的设备：功率要过几秒才报上来，这里追着读几次。 */
   private powerWatchTimers=new Map<string,ReturnType<typeof setTimeout>[]>();
   private greetingTimer?:ReturnType<typeof setInterval>;
+  /** 首页问候条的当前地区天气：取不到就是 null，UI 隐藏这一段。 */
+  private localWeather:{city:string;temperature:number;humidity:number;weatherCode:number;description:string}|null|undefined;
+  private weatherFetchedAt=0;
+  private weatherTimer?:ReturnType<typeof setInterval>;
   private preferencesLoading = false;
   private preferencesError: AppError | undefined;
   private preferences = new PreferenceOperations(change => {
@@ -743,7 +748,7 @@ export class App {
     const applicationRead=isTauri()?this.application.load():undefined;
     window.addEventListener('pagehide',()=>{
       this.disposed=true;this.disposeCardPresentations();this.lifetime.abort();++this.loginEpoch;++this.homeEpoch;
-      for(const timer of [this.loginTimer,this.homeRefreshTimer,this.panelRefreshTimer,this.stateTimer,this.idleHeartbeat,this.startupRetry,this.uiResourcesRefreshTimer,this.updateCheckBoot,this.updateCheckTimer,this.speakerCardTimer,this.routerCardTimer,this.scaleCardTimer,this.dashboardTimer,this.dashboardHistoryTimer,this.dashboardHistoryRetry,this.greetingTimer])clearTimeout(timer);
+      for(const timer of [this.loginTimer,this.homeRefreshTimer,this.panelRefreshTimer,this.stateTimer,this.idleHeartbeat,this.startupRetry,this.uiResourcesRefreshTimer,this.updateCheckBoot,this.updateCheckTimer,this.speakerCardTimer,this.routerCardTimer,this.scaleCardTimer,this.dashboardTimer,this.dashboardHistoryTimer,this.dashboardHistoryRetry,this.greetingTimer,this.weatherTimer])clearTimeout(timer);
       this.clearPanel();this.resetLocalView();this.devicePreviewCache.clear();disposeHistoryCharts();
     },{once:true});
     if(isTauri()){
@@ -1385,9 +1390,15 @@ export class App {
     actions.append(monitorEntry,account);
     // 家庭名右边是问候语和日期时钟：秒数每秒走一格，但只换这几段文字，不整页重绘。
     const greeting = element('div', 'home-greeting');
+    // 第三行：农历 + 当前电脑所在地区的实时天气（取不到天气就只留农历）。
+    const weatherText=this.greetingWeatherText();
+    const weatherSep=element('span','home-greeting-sep home-greeting-weather-sep','|');
+    const weather=element('span','home-greeting-weather',weatherText);
+    weatherSep.hidden=!weatherText;weather.hidden=!weatherText;
     greeting.append(
       element('p', 'home-greeting-hello', element('span', 'home-greeting-word', greetingWord()), element('strong', 'home-greeting-welcome', '欢迎回家')),
       element('p', 'home-greeting-clock', element('span', 'home-greeting-time', clockText()), element('span', 'home-greeting-sep', '|'), element('span', 'home-greeting-date', dateText())),
+      element('p', 'home-greeting-extra', element('span', 'home-greeting-lunar', lunarText()), weatherSep, weather),
     );
     top.append(picker,greeting,actions);main.append(top);
     if(this.accountMenuOpen)main.append(dropdownMenu({label:'账号菜单',className:'account-menu',id:'account-actions-menu',items:[{value:'widgets',label:'桌面小组件',className:'account-menu-item',focusKey:'account-menu-widgets'},{value:'settings',label:'设置',className:'account-menu-item',focusKey:'account-menu-settings'},{value:'profile',label:'个人信息',className:'account-menu-item',focusKey:'account-menu-profile'}],choose:value=>{this.accountMenuOpen=false;if(value==='widgets'){void this.showWidgetGallery();}else if(value==='settings'){this.settingsView=createSettingsViewState();this.monitorSettingsReturn=undefined;this.settingsOpen=true;}else this.accountOpen=true;this.render();},dismiss:()=>{this.accountMenuOpen=false;this.render();this.root.querySelector<HTMLButtonElement>('.home-account')?.focus({preventScroll:true});}}));
@@ -1941,9 +1952,37 @@ export class App {
       if(time&&time.textContent!==stamp)time.textContent=stamp;
       const date=this.root.querySelector('.home-greeting-date'),day=dateText();
       if(date&&date.textContent!==day)date.textContent=day;
+      const lunar=this.root.querySelector('.home-greeting-lunar'),lunarStamp=lunarText();
+      if(lunar&&lunar.textContent!==lunarStamp)lunar.textContent=lunarStamp;
     };
     tick();
     this.greetingTimer=setInterval(tick,1000);
+    // 天气半小时刷新一次；刚进首页（还没取过）就先取一次。
+    if(this.weatherTimer)clearInterval(this.weatherTimer);
+    this.weatherTimer=setInterval(()=>{void this.refreshLocalWeather();},30*60*1000);
+    if(this.localWeather===undefined&&Date.now()-this.weatherFetchedAt>60_000)void this.refreshLocalWeather();
+  }
+  /** 问候条里的天气文字：城市 + 气温 + 天气说法。 */
+  private greetingWeatherText():string{
+    const weather=this.localWeather;
+    if(!weather)return '';
+    return `${weather.city} ${weather.temperature}°C ${weather.description}`;
+  }
+  /** 只改问候条那一段天气文字，不整页重绘。 */
+  private patchGreetingWeather():void{
+    const node=this.root.querySelector<HTMLElement>('.home-greeting-weather'),sep=this.root.querySelector<HTMLElement>('.home-greeting-weather-sep');
+    if(!node)return;
+    const text=this.greetingWeatherText();
+    if(node.textContent!==text)node.textContent=text;
+    node.hidden=!text;
+    if(sep)sep.hidden=!text;
+  }
+  /** 取一次本机所在地区的实时天气（IP 粗粒度定位），失败就隐藏这一段。 */
+  private async refreshLocalWeather():Promise<void>{
+    this.weatherFetchedAt=Date.now();
+    try{this.localWeather=await api.localWeather();}
+    catch{this.localWeather=null;}
+    this.patchGreetingWeather();
   }
   private sampleDashboard():void{
     const home=this.snapshot?.homeId;

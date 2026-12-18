@@ -1517,3 +1517,7 @@ button.detail-power-card:disabled .native-power { opacity:.5; }
 .scale-empty-card h3{margin:0;font-size:15px;line-height:21px;font-weight:500;color:var(--text-primary,#333)}
 .scale-empty-card p{margin:6px 0 0;font-size:12px;line-height:18px;color:var(--text-secondary,#777)}
 @media(max-width:520px){.scale-claim-select{min-width:92px;max-width:112px}}
+
+/* 问候条第三行：农历 + 当前电脑所在地区的实时天气（天气取不到时整段隐藏）。 */
+.home-greeting-extra { display:flex; align-items:center; justify-content:flex-end; gap:.5em; margin:.18em 0 0; font-size:clamp(11px,.86vw,13px); line-height:1.35; color:#ffffffb3; font-variant-numeric:tabular-nums; }
+.home-greeting-weather[hidden], .home-greeting-weather-sep[hidden] { display:none; }

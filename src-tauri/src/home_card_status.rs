@@ -140,7 +140,7 @@ fn extra_readings(panel: &DevicePanel, items: &[TextItem]) -> Vec<ExtraReading> 
         // 状态与模式、电饭煲一条都没有，所以这里补一条标准读数，卡片副标题才有得显示。
         // 只认 left-time：预约用的是 reservation-left-time（另一个属性），不会混进来。
         if let Some((p, divisor)) = remaining_property(panel) {
-            out.push(ExtraReading { property: p, label: "剩余时间", unit: " 分钟", divisor });
+            out.push(ExtraReading { property: p, label: REMAINING_LABEL, unit: " 分钟", divisor });
         }
     }
     // 官方卡片布局已经显示过的属性不再补一遍：同一个数值挂两个标签既占地方，
@@ -491,13 +491,30 @@ pub(super) fn describe(plan: &DisplayPlan, readings: &Readings) -> Option<HomeCa
     }
     let fields = describe_fields(plan, readings);
     let power = meter_text(plan, readings);
+    let mut seen = HashSet::new();
+    let items_text = plan
+        .items
+        .iter()
+        .filter_map(|item| {
+            let text = render_item(item, &plan.language, &readings.statuses)?;
+            seen.insert(key(&plan.device, &item.gate.primary))
+                .then_some(text)
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let switch_text = switch_state_text(plan, readings);
+    // 「剩余时间」只在设备真的还在工作时写进副标题：已关机/待机/完成这类结束态
+    // 即使还残留着读数也不再显示——工作完了，卡片上不该再挂着「剩余时间 0 分钟」。
+    let state_hint = format!("{} {}", switch_text.as_deref().unwrap_or(""), items_text);
+    let ended = ended_state(&state_hint);
     let extra = plan
         .extras
         .iter()
+        .filter(|item| !(ended && item.label == REMAINING_LABEL))
         .filter_map(|item| extra_text(item, plan, readings))
         .collect::<Vec<_>>()
         .join(" ");
-    if let Some(mut text) = switch_state_text(plan, readings) {
+    if let Some(mut text) = switch_text {
         if let Some(power) = power {
             text.push(' ');
             text.push_str(&power);
@@ -514,17 +531,7 @@ pub(super) fn describe(plan: &DisplayPlan, readings: &Readings) -> Option<HomeCa
             fields,
         });
     }
-    let mut seen = HashSet::new();
-    let mut text = plan
-        .items
-        .iter()
-        .filter_map(|item| {
-            let text = render_item(item, &plan.language, &readings.statuses)?;
-            seen.insert(key(&plan.device, &item.gate.primary))
-                .then_some(text)
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
+    let mut text = items_text;
     if let Some(power) = power {
         if !text.is_empty() {
             text.push(' ');
@@ -574,6 +581,19 @@ fn meter_text(plan: &DisplayPlan, readings: &Readings) -> Option<String> {
     Some(format!("{number}W"))
 }
 
+/// 工作剩余时间在副标题里的标签：只有设备还在工作时才写进卡片。
+const REMAINING_LABEL: &str = "剩余时间";
+
+/// 结束态关键词：设备不在工作时，卡片上不该再挂「剩余时间」。
+fn ended_state(text: &str) -> bool {
+    const ENDED: &[&str] = &[
+        "预约", "待机", "保温", "完成", "关机", "空闲", "停止", "未开始", "已结束",
+        "idle", "standby", "off", "delay", "appointment", "finish", "done", "keep-warm", "keepwarm",
+    ];
+    let lower = text.to_lowercase();
+    ENDED.iter().any(|word| lower.contains(word))
+}
+
 /// 换算后的读数值：秒制剩余时间换算成分钟，其余保持原值不动。
 fn extra_value(extra: &ExtraReading, raw: Option<Value>) -> Option<Value> {
     let raw = raw?;
@@ -592,6 +612,10 @@ fn extra_text(extra: &ExtraReading, plan: &DisplayPlan, readings: &Readings) -> 
     }
     let value = readings.statuses.get(&address)?.as_f64()? / extra.divisor;
     if !value.is_finite() {
+        return None;
+    }
+    // 剩余时间归零说明这一轮已经结束（或还没开始），写进副标题只会变成一句废话。
+    if extra.label == REMAINING_LABEL && value <= 0.0 {
         return None;
     }
     let number = if value.fract() == 0.0 {

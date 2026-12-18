@@ -32,6 +32,7 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 
     reads.push('home_scenes','application_settings','application_devices','application_mcp_channels');
     reads.push('home_card_presentations');
+    reads.push('local_weather');
     const groupConfirmation=command==='switch_group_control'&&args?.confirmOnly===true;
     const cardConfirmation=command==='home_card_control'&&(args?.change as {confirmOnly?:boolean}|undefined)?.confirmOnly===true;
     if(guard&&!reads.includes(command)&&!localOnly.includes(command)&&!cardConfirmation&&!groupConfirmation){guard.blocked++;throw {kind:'uiTestWriteBlocked',message:'界面验证已阻止原生写入。',retryable:false} satisfies AppError;}
@@ -73,6 +74,8 @@ export const api = {
   mcpConnectionConfig:()=>call<string>('mcp_connection_config'),
   mcpRotateKey:()=>call<import('./application-settings').ApplicationSettingsView>('mcp_rotate_key'),
 
+  /** 首页问候条的当前地区天气：IP 粗粒度定位，取不到返回 null。 */
+  localWeather:()=>call<{city:string;temperature:number;humidity:number;weatherCode:number;description:string}|null>('local_weather'),
   mediaStorage:()=>call<import('./ui/media-storage-settings').MediaStorageView>('media_storage'),
   chooseMediaStorage:()=>call<import('./ui/media-storage-settings').MediaStorageView|null>('choose_media_storage'),
   resetMediaStorage:()=>call<import('./ui/media-storage-settings').MediaStorageView>('reset_media_storage'),

@@ -97,6 +97,8 @@ pub mod washer_runtime;
 mod washer_zones;
 pub mod widget_layout;
 pub mod widget_grid;
+#[cfg(feature = "desktop")]
+pub mod weather;
 
 #[cfg(feature = "desktop")]
 mod desktop {
@@ -115,6 +117,11 @@ mod desktop {
         tauri::async_runtime::spawn_blocking(crate::media_storage::open)
             .await
             .map_err(|_| crate::error::AppError::invalid("无法打开媒体保存位置。"))?
+    }
+    /// 首页问候条的当前地区天气：IP 粗粒度定位 + Open-Meteo，取不到就返回空。
+    #[tauri::command]
+    async fn local_weather() -> Option<crate::weather::LocalWeather> {
+        crate::weather::local_weather().await
     }
     #[tauri::command]
     async fn reset_media_storage() -> Result<crate::media_storage::View> {
@@ -1570,6 +1577,7 @@ mod desktop {
                 choose_media_storage,
                 reset_media_storage,
                 open_media_storage,
+                local_weather,
                 open_monitor_window,
                 close_monitor_window,
                 monitor_window_home,

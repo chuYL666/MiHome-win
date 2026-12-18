@@ -55,6 +55,14 @@ describe('official homepage state presentation',()=>{
     expect(cardCaption(washer,'阳台',[status([numberField('剩余时间',' 分钟',0),stateField('洗涤中',1)])])).toBe('阳台 | 洗衣机');
     expect(cardCaption({...washer,online:false},'阳台',[status([numberField('剩余时间',' 分钟',45),stateField('洗涤中',1)])])).toBe('阳台 | 离线');
   });
+  it('drops the leftover remaining-time phrase once the washer is no longer working',()=>{
+    const washer={...device,model:'xiaomi.washer.v1',specType:'urn:miot-spec-v2:device:washer:0000A00A:xiaomi-washer:1'};
+    // 后端副标题里补的「剩余时间 0 分钟」：工作结束后不该再留在卡片上。
+    expect(cardCaption(washer,'一楼浴室',[{did:washer.did,text:'已关机 剩余时间 0 分钟',fields:[]}])).toBe('一楼浴室 | 已关机');
+    expect(cardCaption(washer,'一楼浴室',[{did:washer.did,text:'洗衣完成 剩余时间 12 分钟',fields:[]}])).toBe('一楼浴室 | 洗衣完成');
+    // 真的还在洗的时候，这句话要留着。
+    expect(cardCaption(washer,'一楼浴室',[{did:washer.did,text:'洗涤中 剩余时间 35 分钟',fields:[]}])).toBe('一楼浴室 | 洗涤中 剩余时间 35 分钟');
+  });
   it('shows the cooker remaining minutes while a program is running',()=>{
     const cooker={...device,model:'xiaomi.cooker.v1',specType:'urn:miot-spec-v2:device:cooker:0000A00B:xiaomi-cooker:1'};
     const status={did:cooker.did,text:'电饭锅',fields:[{

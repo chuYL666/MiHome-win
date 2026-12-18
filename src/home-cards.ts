@@ -11,8 +11,10 @@ function numeric(field:HomeCardStatusField|undefined,min:number,max:number):numb
   return typeof value==='number'&&Number.isFinite(value)&&value>=min&&value<=max?value:undefined;
 }
 /** 结束态（待机/保温/完成/预约…）的剩余时间不是「还要洗/煮多久」，不往卡片上写。 */
-const endedState=/预约|待机|保温|完成|关机|空闲|停止|idle|standby|off|delay|appointment|finish|done|keep.?warm/i;
+const endedState=/预约|待机|保温|完成|关机|空闲|停止|未开始|已结束|idle|standby|off|delay|appointment|finish|done|keep.?warm/i;
 const remainingCategories=new Set(['washer','dryer','clothes-dryer','cooker']);
+/** 后端副标题里补的「剩余时间 N 分钟」：设备不在工作时不该留在卡片上。 */
+const remainingPhrase=/(?:剩余时间|工作时间)\s*\d+(?:\.\d+)?\s*(?:分钟|分|小时|秒)/g;
 function stateTextOf(field:HomeCardStatusField|undefined):string{
   if(!field)return '';
   const option=field.format.options.find(choice=>choice.value===field.value)?.text;
@@ -41,6 +43,14 @@ export function cardCaption(device:Device,room:string,statuses:HomeCardStatus[]=
       return [room,`剩余 ${Math.round(minutes)} 分钟`].filter(Boolean).join(' | ');
   }
   let status=device.online?(projected??observed?.text)?.trim():'离线';
+  // 后端副标题里补的「剩余时间 N 分钟」只在设备真的还在工作时保留：
+  // 工作完了（已关机/待机/完成）或读数已经归零，这句话就不该再挂在卡片上。
+  const shown=status?.match(/(?:剩余时间|工作时间)\s*(\d+(?:\.\d+)?)\s*(?:分钟|分|小时|秒)/);
+  if(shown){
+    const state=[stateTextOf(liveField(statuses,device.did,'洗衣状态')),observed?.text??''].join(' ');
+    if(!(Number(shown[1])>0)||endedState.test(state))
+      status=status!.replace(remainingPhrase,'').replace(/\s{2,}/g,' ').trim()||undefined;
+  }
   // A pre-update cached caption may still contain the old relay-mode summary.
   // Suppress only that obsolete switch caption until actual on/off reads arrive.
   if((device.specType?.split(':')[3]==='switch'||/\.switch\./.test(device.model))&&/^(?:无线开关|灵动开关)/.test(status??''))status=undefined;
