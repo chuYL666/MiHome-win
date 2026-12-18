@@ -559,7 +559,10 @@ pub async fn load(
     let start = end.saturating_sub(hours * 3600);
     let now = Local::now();
     let today_start = local_midnight(now.date_naive());
-    let month_start = today_start.saturating_sub(29 * 86400);
+    // 用电的「本月」按自然月算：1 号 00:00 到此刻，和手机端统计口径一致。
+    let month_start = local_midnight(now.date_naive().with_day(1).unwrap_or(now.date_naive()));
+    // 一次查询同时喂「近 14 天趋势」和「本月累计」，两个窗口取更早的那个。
+    let energy_window = month_start.min(today_start.saturating_sub(29 * 86400));
     let mut history = History {
         fetched_at: end,
         ..History::default()
@@ -705,7 +708,7 @@ pub async fn load(
         };
         let Ok(Ok(rows)) = timeout(
             Duration::from_secs(8),
-            crate::energy::daily_usage(cloud, device, &panel, month_start, end, 31),
+            crate::energy::daily_usage(cloud, device, &panel, energy_window, end, 32),
         )
         .await
         else {
@@ -725,7 +728,15 @@ pub async fn load(
         };
         let today = pick(today_start, end);
         let yesterday = pick(yesterday_start, today_start);
-        let month = (!rows.is_empty()).then(|| round3(rows.iter().map(|(_, value)| *value).sum()));
+        // 只累加本月 1 号之后的行，窗口里更早的天数只用来画趋势。
+        let month = (!rows.is_empty()).then(|| {
+            round3(
+                rows.iter()
+                    .filter(|(at, _)| *at >= month_start)
+                    .map(|(_, value)| *value)
+                    .sum(),
+            )
+        });
         for (at, value) in &rows {
             *day_totals.entry(*at).or_default() += *value;
         }

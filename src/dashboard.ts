@@ -599,8 +599,15 @@ export function energyCard(energy:DashboardEnergy|undefined,onOpen?:((did:string
   for(const device of devices.slice(0,6)){
    const row=element(onOpen?'button':'div',`dashboard-energy-row${onOpen?' dashboard-energy-row-link':''}`);
    if(onOpen)(row as HTMLButtonElement).type='button';
-   row.append(element('span','dashboard-energy-name',device.name||device.model),
-    element('span','dashboard-energy-value',typeof device.power==='number'?`${powerText(device.power).text} ${powerText(device.power).unit} · ${typeof device.today==='number'?kwh(device.today):'--'} kWh`:typeof device.today==='number'?`${kwh(device.today)} kWh`:'--'));
+   // 每台设备一行：实时功率（有的话）· 今日电量 · 本月 1 号至今的累计电量。
+   const value=element('span','dashboard-energy-value');
+   if(typeof device.power==='number'){
+    const watts=powerText(device.power);
+    value.append(element('span','dashboard-energy-seg',`${watts.text} ${watts.unit}`));
+   }
+   value.append(element('span','dashboard-energy-seg',`今日 ${typeof device.today==='number'?`${kwh(device.today)} kWh`:'--'}`),
+    element('span','dashboard-energy-seg dashboard-energy-month',`本月 ${typeof device.month==='number'?`${kwh(device.month)} kWh`:'--'}`));
+   row.append(element('span','dashboard-energy-name',device.name||device.model),value);
    if(onOpen)row.addEventListener('click',()=>onOpen(device.did));
    list.append(row);
   }
