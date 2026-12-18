@@ -665,6 +665,8 @@ export class App {
   private dashboardHistoryLoading=false;
   private dashboardHistoryRetry?:ReturnType<typeof setTimeout>;
   private dashboardHistoryRetries=0;
+  private dashboardHistoryReload=false;
+  private dashboardHistoryClimateRetry:number|undefined;
   private dashboardSampledAt=0;
   /** 打开过带功率读数的设备页：返回首页时要立刻重算一次功率合计。 */
   private dashboardPowerSeen=false;
@@ -1504,12 +1506,17 @@ export class App {
     // 换了温湿度来源就立刻重新取一遍看板历史，别等下一个 5 分钟周期；
     // 同时立刻把卡片右上角的来源名改成新选的设备，不等历史返回。
     if(change.operation==='setClimateDevice'){
+      if(this.dashboardHistoryClimateRetry!==undefined)clearTimeout(this.dashboardHistoryClimateRetry);
       this.dashboardHistoryFor=undefined;
       const device=change.did?this.snapshot?.devices.find(candidate=>candidate.did===change.did):undefined;
       this.dashboardClimate={device:change.did?(device?.name??this.dashboardClimate?.device):undefined,manual:!!change.did};
     }
     this.preferencesError=undefined;this.deviceMenu=undefined;this.preferences.change(change);
-    if(change.operation==='setClimateDevice')void this.loadDashboardHistory(true);
+    if(change.operation==='setClimateDevice'){
+      // 后端读取的是已落盘的偏好，等这次写入完成后再取历史，避免拿回旧设备的读数。
+      this.dashboardHistoryClimateRetry=setTimeout(()=>{this.dashboardHistoryClimateRetry=undefined;this.dashboardHistoryFor=undefined;void this.loadDashboardHistory(true);},260);
+      this.patchDashboard();
+    }
   }
   private exitMonitor():void {
     ++this.monitorStartEpoch;if(!this.monitorRunning)return;
@@ -1967,8 +1974,8 @@ export class App {
     if(!snapshot)return;
     const key=`${snapshot.homeId}:${snapshot.generation}`;
     if(!force&&this.dashboardHistoryFor===key)return;
-    if(this.dashboardHistoryLoading)return;
-    this.dashboardHistoryFor=key;
+    if(this.dashboardHistoryLoading){this.dashboardHistoryReload=true;return;}
+    this.dashboardHistoryFor=key; this.dashboardHistoryReload=false;
     this.dashboardHistoryLoading=true;
     try{
       // 温湿度曲线按半小时聚合、铺满最近 3 天，所以云端也补 3 天的时序。
@@ -2002,6 +2009,7 @@ export class App {
       }
     }finally{
       this.dashboardHistoryLoading=false;
+      if(this.dashboardHistoryReload){this.dashboardHistoryReload=false;this.dashboardHistoryFor=undefined;void this.loadDashboardHistory(true);}
     }
   }
   /** 「立即刷新」：不只刷看板，先把当前家庭全部设备和共享进来的设备一起拉新，
