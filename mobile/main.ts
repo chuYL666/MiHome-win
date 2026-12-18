@@ -3000,6 +3000,20 @@ applyFill();
 
 let loginTimer;
 let loginDeadline = 0;
+// 会话已经拿到了，这一步只是读设备清单。它失败不能算“扫码失败”——那张二维码
+// 的票据服务端已经用掉，再拿它轮询永远回不来，界面就会卡在二维码页进不去。
+async function enterWallAfterLogin() {
+  try {
+    await enterWall();
+    return true;
+  } catch (error) {
+    const message = String(error?.message || error);
+    clearTimeout(loginTimer);
+    el('login-status').textContent = `已登录，但读取设备失败：${message}（点「刷新二维码」可重新登录）`;
+    show('login');
+    return false;
+  }
+}
 async function startLogin() {
   clearTimeout(loginTimer);
   el('login-status').textContent = '正在获取二维码…';
@@ -3025,7 +3039,8 @@ async function pollLogin(attemptId) {
     const result = await invoke('mobile_poll_login', { attemptId });
     if (result.status === 'success') {
       el('login-status').textContent = '登录成功';
-      await enterWall();
+      clearTimeout(loginTimer);
+      await enterWallAfterLogin();
       return;
     }
     if (result.status === 'expired') {
@@ -3037,15 +3052,83 @@ async function pollLogin(attemptId) {
     loginTimer = setTimeout(() => pollLogin(attemptId), 1200);
   } catch (error) {
     const message = String(error?.message || error);
+    const kind = String(error?.kind || '');
     // 长轮询还没返回时重复请求会被判 busy，这不是失败。
     if (message.includes('正在确认扫码结果')) {
       loginTimer = setTimeout(() => pollLogin(attemptId), 600);
       return;
     }
-    el('login-status').textContent = `确认失败：${message}（正在重试）`;
+    // 终止性失败：票据已被服务端消耗、后端已丢弃这张二维码。再用同一个 attemptId
+    // 轮询永远不会成功（之前就是这样一直卡在“正在重试”里出不来），直接换新码。
+    const terminal = error?.retryable === false
+      || kind === 'staleContext'
+      || message.includes('请刷新二维码')
+      || message.includes('已过期')
+      || message.includes('无法识别');
+    if (terminal) {
+      el('login-status').textContent = `登录未完成：${message}（正在换新码）`;
+      loginTimer = setTimeout(() => void startLogin(), 1500);
+      return;
+    }
+    el('login-status').textContent = `确认失败：${message}${kind ? `［${kind}］` : ''}（正在重试）`;
     loginTimer = setTimeout(() => pollLogin(attemptId), 2000);
   }
 }
+
+let accountBusy = false;
+async function accountLogin() {
+  if (accountBusy) return;
+  const user = String(el('acct-user').value || '').trim();
+  const password = String(el('acct-pass').value || '');
+  const captcha = String(el('acct-captcha').value || '').trim();
+  if (!user || !password) {
+    el('acct-status').textContent = '请填写小米账号和登录密码。';
+    return;
+  }
+  accountBusy = true;
+  el('acct-submit').disabled = true;
+  el('acct-status').textContent = '正在登录…';
+  try {
+    const outcome = await invoke('mobile_password_login', {
+      user,
+      password,
+      captcha: captcha ? captcha : undefined,
+    });
+    if (outcome.status === 'ok') {
+      el('acct-status').textContent = '登录成功';
+      clearTimeout(loginTimer);
+      await enterWallAfterLogin();
+      return;
+    }
+    if (outcome.status === 'needCaptcha') {
+      el('acct-captcha-row').classList.remove('hidden');
+      el('acct-captcha-img').src = outcome.image;
+      el('acct-captcha').value = '';
+      el('acct-status').textContent = '请输入右侧图形验证码，再点一次登录。';
+      return;
+    }
+    el('acct-status').textContent = outcome.message || '登录未完成，请改用扫码登录。';
+  } catch (error) {
+    const message = String(error?.message || error);
+    // 需要图形验证码时后端会返回带图片的结果，走到这里是网络或账号问题。
+    el('acct-status').textContent = `登录失败：${message}`;
+  } finally {
+    accountBusy = false;
+    el('acct-submit').disabled = false;
+  }
+}
+
+el('acct-submit').addEventListener('click', () => void accountLogin());
+el('login-web').addEventListener('click', async () => {
+  el('login-status').textContent = '正在打开小米官方登录页…';
+  clearTimeout(loginTimer);
+  try {
+    await invoke('mobile_web_login');
+  } catch (error) {
+    el('login-status').textContent = `打不开官方登录页：${error?.message || error}`;
+    void startLogin();
+  }
+});
 
 el('login-refresh').addEventListener('click', () => void startLogin());
 el('reload').addEventListener('click', () => {
@@ -3102,8 +3185,21 @@ document.addEventListener('visibilitychange', () => {
     const session = await invoke('mobile_session');
     if (session.loggedIn) {
       show('wall');
-      await enterWall();
-      return;
+      try {
+        await enterWall();
+        return;
+      } catch (error) {
+        // 本地存着会话但云端已经不认（改密码、在别处退出、地区不对）：清掉会话
+        // 回登录页，而不是停在一个永远读不出设备的监控墙上。
+        console.warn('enterWall failed', error);
+        try {
+          await invoke('mobile_logout');
+        } catch {}
+        show('login');
+        el('login-status').textContent = `上次的登录已失效：${error?.message || error}`;
+        void startLogin();
+        return;
+      }
     }
   } catch (error) {
     console.warn('session', error);

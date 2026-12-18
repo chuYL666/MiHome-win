@@ -635,7 +635,7 @@ impl AppState {
                 session: None,
             });
         };
-        let result = attempt.poll().await?;
+        let result = attempt.poll().await;
         let mut inner = self.inner.lock().await;
         if !inner
             .login
@@ -644,6 +644,16 @@ impl AppState {
         {
             return Err(AppError::stale());
         }
+        let result = match result {
+            Ok(result) => result,
+            Err(error) => {
+                if !error.retryable || matches!(error.kind.as_str(), "loginExchange" | "login") {
+                    inner.login = None;
+                    inner.epoch += 1;
+                }
+                return Err(error);
+            }
+        };
         match result {
             PollResult::Pending => Ok(PollView {
                 status: "pending".into(),
