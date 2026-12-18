@@ -2529,7 +2529,7 @@ dependencies = [
 
 [[package]]
 name = "mijia-desktop"
-version = "1.6.12"
+version = "1.6.13"
 dependencies = [
  "aes",
  "axum",

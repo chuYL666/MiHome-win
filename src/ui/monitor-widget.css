@@ -3,8 +3,12 @@
 .widget-monitor-card .monitor-tile{position:absolute;inset:0;border:0;border-radius:0;}
 .widget-monitor-card .monitor-tile:focus-visible{outline:none;}
 
-/* 标题条：摄像头名称（点击可切换摄像头和卡片选项），始终可见，也是桌面卡片仅有的可点区域之一。 */
-.widget-monitor-head{position:absolute;z-index:30;left:8px;right:8px;top:30px;display:flex;align-items:center;justify-content:space-between;gap:6px;pointer-events:none;}
+/* 标题条：摄像头名称（点击可切换摄像头和卡片选项），也是桌面卡片仅有的可点区域之一。
+   和下方工具栏同一套显隐逻辑：默认隐藏，鼠标悬停或键盘聚焦时淡入，移走自动收起。 */
+.widget-monitor-head{position:absolute;z-index:30;left:8px;right:8px;top:30px;display:flex;align-items:center;justify-content:space-between;gap:6px;pointer-events:none;opacity:0;visibility:hidden;transition:opacity var(--motion-medium) ease-out,visibility var(--motion-medium) ease-out;}
+.widget-monitor-head:focus-within{opacity:1;visibility:visible;}
+@media(hover:none){.widget-monitor-head{opacity:1;visibility:visible;}}
+@media(prefers-reduced-motion:reduce){.widget-monitor-head{transition:none;}}
 .widget-monitor-title{pointer-events:auto;display:inline-flex;align-items:center;justify-content:center;height:28px;border:0;border-radius:8px;padding:0 9px;background:#151515cc;color:#fff;font-size:12px;line-height:1;cursor:pointer;backdrop-filter:blur(6px);}
 .widget-monitor-title{min-width:0;max-width:100%;gap:4px;justify-content:flex-start;}
 .widget-monitor-title-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;}
@@ -16,6 +20,7 @@
 /* 桌面卡片工具栏默认隐藏，鼠标悬停时显示、移走自动收起；全屏按钮和诊断测试按钮在桌面卡片里不适用。 */
 .widget-monitor-card .monitor-tile-tools{transform:none;overflow:visible;}
 .widget-monitor-card.is-hovering .monitor-tile-tools{opacity:1;visibility:visible;pointer-events:auto;transform:none;}
+.widget-monitor-card.is-hovering .widget-monitor-head{opacity:1;visibility:visible;}
 .widget-monitor-card .monitor-tile-footer{left:8px;right:8px;bottom:7px;}
 .widget-monitor-card .monitor-name{display:none;}
 .widget-monitor-card .monitor-tile-button[aria-label$="画面全屏"]{display:none;}
