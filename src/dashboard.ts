@@ -351,17 +351,18 @@ function reading(value:number):string{
 }
 
 /** 用水统计卡：今日为读数，本月在下方，柱状图是每天的用量。 */
-export function waterCard(water:DashboardWater|undefined,onOpen?:((did:string)=>void)):HTMLElement{
+export function waterCard(water:DashboardWater|undefined,onOpen?:((did:string)=>void),fallback=false):HTMLElement{
  const card=element('article','dashboard-card');
  card.dataset.metric='water';
- const devices=water?.devices??[];
- // 账号下没有设备提供用水数据时，用示例曲线填满卡片并标注「示例」。
+ // 云端历史读取失败时直接用示例数据兜底；否则仅在账号下没有设备提供用水数据时用示例曲线。
  // 要求 water 已初始化（历史取过），避免加载中误当成「无设备」而闪一下假数据。
- const demo=!!water&&!devices.length&&typeof water.today!=='number'&&(water.days?.length??0)<2;
+ const allDevices=water?.devices??[];
+ const demo=fallback||(!!water&&!allDevices.length&&typeof water.today!=='number'&&(water.days?.length??0)<2);
+ const devices=demo?[]:allDevices;
  const head=element('header','dashboard-card-head',element('span','dashboard-card-label','用水统计'));
  if(demo){
   const badge=element('span','dashboard-card-demo','示例');
-  badge.title='账号下暂无设备提供用水数据，这里用示例曲线展示趋势';
+  badge.title=fallback?'云端数据暂时读取失败，这里用示例曲线展示趋势':'账号下暂无设备提供用水数据，这里用示例曲线展示趋势';
   head.append(badge);
   card.dataset.demo='true';
  }
@@ -465,7 +466,7 @@ function openClimateMenu(button:HTMLButtonElement,picker:ClimatePickerOptions):v
  climateMenuDispose=()=>{dispose();window.removeEventListener('scroll',scrollClose,true);window.removeEventListener('resize',scrollClose);};
  menu.querySelector<HTMLButtonElement>('.dashboard-climate-item[aria-checked="true"]')?.focus({preventScroll:true});
 }
-export function metricCard(metric:DashboardMetric,points:DashboardPoint[],climate?:{device?:string;manual?:boolean},picker?:{choices?:ClimateSource[];current?:string;onPick?:(did:string|null)=>void}):HTMLElement{
+export function metricCard(metric:DashboardMetric,points:DashboardPoint[],climate?:{device?:string;manual?:boolean},picker?:{choices?:ClimateSource[];current?:string;onPick?:(did:string|null)=>void},fallback=false):HTMLElement{
  const latest=latestSample(points,metric);
  let series=chartSamples(points,metric);
  let value=latest?.value;
@@ -474,14 +475,14 @@ export function metricCard(metric:DashboardMetric,points:DashboardPoint[],climat
  // 账号下没有任何设备为这项提供数据（一个读数都没有）时，用示例曲线把卡片填满，
  // 并明确标注「示例」，让人能预览趋势又不误当成真实读数。
  // 要求 climate 已初始化（历史取过）且没有指定温湿度来源设备，避免加载瞬间闪假数据。
- const demo=value===undefined&&(metric==='temperature'||metric==='humidity')&&!!climate&&!climate.device;
+ const demo=(metric==='temperature'||metric==='humidity')&&(fallback||(value===undefined&&!!climate&&!climate.device));
  const head=element('header','dashboard-card-head',element('span','dashboard-card-label',FIELD_LABEL[metric]));
  if(demo){
   series=sampleRoomSeries(metric);
   const last=series[series.length-1]?.value;
   if(last!==undefined)value=last;
   const badge=element('span','dashboard-card-demo','示例');
-  badge.title='账号下暂无设备提供这项数据，这里用示例曲线展示趋势';
+  badge.title=fallback?'云端数据暂时读取失败，这里用示例曲线展示趋势':'账号下暂无设备提供这项数据，这里用示例曲线展示趋势';
   head.append(badge);
   card.dataset.demo='true';
  }else if((metric==='temperature'||metric==='humidity')&&picker?.onPick){
@@ -547,18 +548,19 @@ function powerText(value:number):{text:string;unit:string}{
 }
 
 /** 用电统计卡：默认只显示今日/本月，逐台明细收在右上角「N 台设备」里。 */
-export function energyCard(energy:DashboardEnergy|undefined,onOpen?:((did:string)=>void)):HTMLElement{
+export function energyCard(energy:DashboardEnergy|undefined,onOpen?:((did:string)=>void),fallback=false):HTMLElement{
  const card=element('article','dashboard-card dashboard-energy');
  card.dataset.metric='energy';
- const devices=energy?.devices??[];
- // 账号下没有设备提供用电数据时，用示例曲线填满卡片并标注「示例」。
+ // 云端历史读取失败时用示例数据兜底；否则仅在账号下没有设备提供用电数据时用示例曲线。
  // 要求 energy 已初始化（历史取过），避免加载中误当成「无设备」而闪一下假数据。
- const demo=!!energy&&!devices.length&&typeof energy.today!=='number'&&typeof energy.power!=='number'&&(energy?.days?.length??0)<2;
+ const allDevices=energy?.devices??[];
+ const demo=fallback||(!!energy&&!allDevices.length&&typeof energy.today!=='number'&&typeof energy.power!=='number'&&(energy?.days?.length??0)<2);
+ const devices=demo?[]:allDevices;
  const head=element('header','dashboard-card-head',
   element('span','dashboard-card-label','用电统计'));
  if(demo){
   const badge=element('span','dashboard-card-demo','示例');
-  badge.title='账号下暂无设备提供用电数据，这里用示例曲线展示趋势';
+  badge.title=fallback?'云端数据暂时读取失败，这里用示例曲线展示趋势':'账号下暂无设备提供用电数据，这里用示例曲线展示趋势';
   head.append(badge);
   card.dataset.demo='true';
  }
@@ -635,7 +637,7 @@ function powerField(status:HomeCardStatus|undefined){
 }
 /** 与首页图标卡片、九宫格摄像头共用同一份在线/离线筛选偏好。 */
 export type DashboardStatusFilter=DeviceStatusFilter;
-export interface DashboardOptions{onRefresh?:()=>void;/** 从统计清单里点设备，直接打开它的卡片页。 */onOpenDevice?:(did:string)=>void;/** 在清单里直接开关设备（看板上的灯光/空调/插座）。 */onToggleDevice?:(did:string,on:boolean)=>void;/** 卡片显示偏好按 账号 + 家庭 存，和分屏档位一致。 */account?:string;homeId?:string;/** 「在线设备」清单里的勾选：同时控制首页设备图标卡片。 */statusFilter?:DashboardStatusFilter;onDeviceStatusFilter?:(show:DashboardStatusFilter)=>void;/** 每台摄像头的看家助手气泡通知开关。 */alertSwitches?:CameraAlertSwitches;onAlertSwitch?:(did:string,on:boolean)=>void;/** 气泡停留时长（7/25 秒），在监控清单头部切换。 */alertDuration?:CameraAlertDuration;onAlertDuration?:(value:CameraAlertDuration)=>void;
+export interface DashboardOptions{onRefresh?:()=>void;/** 云端历史读取失败时四张统计卡统一用示例数据兜底并标注「示例」。 */historyUnavailable?:boolean;/** 从统计清单里点设备，直接打开它的卡片页。 */onOpenDevice?:(did:string)=>void;/** 在清单里直接开关设备（看板上的灯光/空调/插座）。 */onToggleDevice?:(did:string,on:boolean)=>void;/** 卡片显示偏好按 账号 + 家庭 存，和分屏档位一致。 */account?:string;homeId?:string;/** 「在线设备」清单里的勾选：同时控制首页设备图标卡片。 */statusFilter?:DashboardStatusFilter;onDeviceStatusFilter?:(show:DashboardStatusFilter)=>void;/** 每台摄像头的看家助手气泡通知开关。 */alertSwitches?:CameraAlertSwitches;onAlertSwitch?:(did:string,on:boolean)=>void;/** 气泡停留时长（7/25 秒），在监控清单头部切换。 */alertDuration?:CameraAlertDuration;onAlertDuration?:(value:CameraAlertDuration)=>void;
  /** 洗衣机/电饭锅等工作完成气泡：每台家电一个开关，默认关闭。 */applianceAlertSwitches?:ApplianceAlertSwitches;onApplianceAlertSwitch?:(did:string,on:boolean)=>void;/** 只能盯本家庭设备的完成气泡：共享设备没有可轮询的上下文，不显示铃铛。 */applianceAlertDids?:ReadonlySet<string>;
  /** 数据看板固定到桌面的状态：四张统计卡各自可固定/取消。 */widgetPins?:{supported:boolean;enabled:boolean;pinned:ReadonlySet<DashboardCard>;toggle:(card:DashboardCard)=>void}
  /** 温湿度卡片右上角的来源切换：可选设备、当前偏好和切换回调。 */climateSources?:ClimateSource[];climateSelected?:string;onClimateDevice?:(did:string|null)=>void}
@@ -1126,7 +1128,8 @@ export function dashboardSection(model:DashboardModel,options:DashboardOptions={
   grid.replaceChildren();
   for(const card of dashboardCardList){
    if(!visibleCards.has(card.id))continue;
-   const node=card.id==='energy'?energyCard(model.energy,options.onOpenDevice):card.id==='water'?waterCard(model.water,options.onOpenDevice):metricCard(card.id,model.points,model.climate,options.onClimateDevice?{choices:options.climateSources??[],current:options.climateSelected,onPick:options.onClimateDevice}:undefined);
+   const fallback=options.historyUnavailable===true;
+   const node=card.id==='energy'?energyCard(model.energy,options.onOpenDevice,fallback):card.id==='water'?waterCard(model.water,options.onOpenDevice,fallback):metricCard(card.id,model.points,model.climate,options.onClimateDevice?{choices:options.climateSources??[],current:options.climateSelected,onPick:options.onClimateDevice}:undefined,fallback);
    grid.append(node);
   }
   grid.hidden=!grid.childElementCount;

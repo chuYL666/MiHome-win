@@ -665,6 +665,7 @@ export class App {
   private dashboardHistoryLoading=false;
   private dashboardHistoryRetry?:ReturnType<typeof setTimeout>;
   private dashboardHistoryRetries=0;
+  private dashboardHistoryUnavailable=false;
   private dashboardHistoryReload=false;
   private dashboardHistoryClimateRetry:number|undefined;
   private dashboardSampledAt=0;
@@ -2006,9 +2007,13 @@ export class App {
         days:(history.water??[]).map(sample=>({at:sample.at*1000,value:sample.value})),
       };
       this.dashboardHistoryRetries=0;
+      this.dashboardHistoryUnavailable=false;
       // 数据到得比看板 DOM 早（还在加载首页）时，补一次整页重绘，别让图表空着。
       if(!this.patchDashboard()&&!this.drag.active&&!this.sceneDrag.active&&!this.arrangement)this.render();
     }catch{
+      // 云端拉不到历史（429/断网等）时，四张统计卡统一展示示例数据并标注「示例」。
+      this.dashboardHistoryUnavailable=true;
+      if(this.patchDashboard()){/* 已重绘 */}else if(!this.disposed&&!this.drag.active&&!this.sceneDrag.active&&!this.arrangement)this.render();
       // 云端没有历史（或设备不支持）时保持本地采样，下次进首页再试。
       if(this.dashboardHistoryFor===key)this.dashboardHistoryFor=undefined;
       // 启动时云端偶发超时很常见：8 秒后自动补，最多两次，不用用户手点「立即刷新」。
@@ -2169,7 +2174,7 @@ export class App {
     }
     const selectedSource=climateSelected?climateSources.find(source=>source.did===climateSelected):undefined;
     const climateView=climateSelected?{device:selectedSource?.name??this.dashboardClimate?.device??'已移除的设备',manual:true}:this.dashboardClimate;
-    return dashboardSection({points:this.dashboardPoints,devices,monitors,alertDevices,energy:this.dashboardEnergy,water:this.dashboardWater,climate:climateView,deviceStates,sharedIds:new Set(sharedByDid.keys())},{account:this.session?.userId,homeId:snapshot.homeId,climateSources,climateSelected,onClimateDevice:did=>this.changePreferences({operation:'setClimateDevice',did}),onRefresh:()=>this.refreshDashboard(),onOpenDevice:did=>{const entry=sharedByDid.get(did);if(entry){void this.openPanel(entry.device,entry.home.id);return;}void this.openDesktopWidget(snapshot.homeId,did);},onToggleDevice:(did,on)=>void this.toggleDashboardSwitch(did,on,sharedByDid),statusFilter:this.homeStatusFilter,onDeviceStatusFilter:show=>{this.setDeviceStatusFilter(show);},alertSwitches:this.cameraAlertSwitches,onAlertSwitch:(did,on)=>this.cameraAlerts.setOn(did,on),alertDuration:this.cameraAlertDuration,onAlertDuration:value=>this.setCameraAlertDuration(value),applianceAlertSwitches:this.applianceAlertSwitches,onApplianceAlertSwitch:(did,on)=>this.applianceAlerts.setOn(did,on),applianceAlertDids:new Set(snapshot.devices.filter(device=>applianceAlertSupported(device)).map(device=>device.did)),
+    return dashboardSection({points:this.dashboardPoints,devices,monitors,alertDevices,energy:this.dashboardEnergy,water:this.dashboardWater,climate:climateView,deviceStates,sharedIds:new Set(sharedByDid.keys())},{account:this.session?.userId,homeId:snapshot.homeId,climateSources,climateSelected,onClimateDevice:did=>this.changePreferences({operation:'setClimateDevice',did}),historyUnavailable:this.dashboardHistoryUnavailable,onRefresh:()=>this.refreshDashboard(),onOpenDevice:did=>{const entry=sharedByDid.get(did);if(entry){void this.openPanel(entry.device,entry.home.id);return;}void this.openDesktopWidget(snapshot.homeId,did);},onToggleDevice:(did,on)=>void this.toggleDashboardSwitch(did,on,sharedByDid),statusFilter:this.homeStatusFilter,onDeviceStatusFilter:show=>{this.setDeviceStatusFilter(show);},alertSwitches:this.cameraAlertSwitches,onAlertSwitch:(did,on)=>this.cameraAlerts.setOn(did,on),alertDuration:this.cameraAlertDuration,onAlertDuration:value=>this.setCameraAlertDuration(value),applianceAlertSwitches:this.applianceAlertSwitches,onApplianceAlertSwitch:(did,on)=>this.applianceAlerts.setOn(did,on),applianceAlertDids:new Set(snapshot.devices.filter(device=>applianceAlertSupported(device)).map(device=>device.did)),
     widgetPins:{
      supported:this.widgetSupport.supported,
      enabled:(this.widgetSupport.enabledDisplays??0)>0,
