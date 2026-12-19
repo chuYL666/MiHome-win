@@ -35,6 +35,18 @@ it('verified adapters and standard unit aliases expose the same statistics capab
  expect(energySupported({...device,controlServiceId:2},panel)).toBe(false);
  expect(energySupported(device,{...panel,unsupportedReason:'no permission'})).toBe(false);
 });
+it('metered switch family joins the same energy statistics as outlets',()=>{
+ // 电箱智能开关 iot.switch.padw2p：device:switch + power-consumption(kWh) + electric-power(watt)
+ const device:Device={did:'padw',model:'iot.switch.padw2p',name:'电箱智能开关',online:true,roomId:'r',roomName:'客厅'};
+ const energy={siid:3,piid:1,name:'power-consumption',description:'energy',format:'float',access:['read'],unit:'kWh'};
+ const power={siid:3,piid:3,name:'electric-power',description:'power',format:'int32',access:['read'],unit:'watt'};
+ const panel:DevicePanel={did:'padw',model:device.model,specType:'urn:miot-spec-v2:device:switch:0000A003:iot-padw2p:2:0000D00D',services:[{siid:3,name:'power-consumption',description:'energy',actions:[],properties:[energy,power]}]};
+ expect(energySupported(device,panel)).toBe(true);
+ // 同一套功能集换个类别就不算：普通开关没有计量服务，插座类别仍按老规则。
+ const plain:DevicePanel={...panel,services:[{siid:2,name:'switch',description:'switch',actions:[],properties:[{...power,siid:2,piid:1,name:'on',unit:null,format:'bool'}]}]};
+ expect(energySupported(device,plain)).toBe(false);
+ expect(energySupported(device,{...panel,specType:'urn:miot-spec-v2:device:camera:0000A004:x:1'})).toBe(false);
+});
 it('scales vendor power separately, preserves zero, and never treats invalid readings as power',()=>{
  const prop={siid:3,piid:2,name:'electric-power',description:'power',format:'float',access:['read'],unit:'watt',code:0,value:123};
  const panel:DevicePanel={did:'a',model:'cuco.plug.cp2',services:[{siid:3,name:'power-consumption',description:'',actions:[],properties:[prop]}]};
