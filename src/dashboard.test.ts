@@ -1,5 +1,5 @@
 import {beforeEach,expect,it} from 'vitest';
-import {appendPoint,CHART_BUCKET,cardPowerText,cardPowerWatts,chartSamples,clearPoints,collectMetrics,dashboardCardsKey,latestSample,latestValue,loadPoints,mergeHistory,metricSeries,overviewCounts,readDashboardCards,writeDashboardCards} from './dashboard';
+import {appendPoint,CHART_BUCKET,cardPowerText,cardPowerWatts,chartSamples,clearPoints,collectMetrics,dashboardCardsKey,energySourceView,latestSample,latestValue,loadPoints,mergeHistory,metricSeries,overviewCounts,readDashboardCards,readEnergySource,resolveEnergySource,writeDashboardCards,writeEnergySource} from './dashboard';
 import type {Device,HomeCardStatus} from './types';
 
 function stubStorage(){
@@ -170,4 +170,36 @@ it('remembers which dashboard cards the user turned off, per account and home',(
  expect(readDashboardCards(key)).toBeUndefined();
  localStorage.setItem(key!,'["temperature","nope"]');
  expect(readDashboardCards(key)).toEqual(['temperature']);
+});
+
+const energyFixture=()=>({devices:[
+ {did:'padw',name:'电箱智能开关',model:'iot.switch.padw2p',today:1.2,yesterday:2.4,month:30.5,power:245,days:[{at:1,value:1.2},{at:2,value:2.4}]},
+ {did:'plug',name:'书房插座',model:'cuco.plug.cp2',today:0.3,yesterday:0.2,month:6.1,power:12.5},
+],today:1.5,month:36.6,power:257.5,days:[{at:1,value:1.5},{at:2,value:2.6}]});
+
+it('energy source falls back to the whole home when the remembered device is gone',()=>{
+ const {devices}=energyFixture();
+ expect(resolveEnergySource('padw',devices)).toBe('padw');
+ expect(resolveEnergySource('removed',devices)).toBe('all');
+ expect(resolveEnergySource(undefined,devices)).toBe('all');
+ expect(resolveEnergySource('all',devices)).toBe('all');
+});
+
+it('energy source view switches every number to the picked device',()=>{
+ const energy=energyFixture();
+ const home=energySourceView(energy,'all');
+ expect([home.power,home.today,home.month]).toEqual([257.5,1.5,36.6]);
+ expect(home.days).toHaveLength(2);
+ const single=energySourceView(energy,'padw');
+ expect([single.power,single.today,single.month]).toEqual([245,1.2,30.5]);
+ expect(single.days).toEqual([{at:1,value:1.2},{at:2,value:2.4}]);
+ expect(single.picked?.name).toBe('电箱智能开关');
+ // 设备没有日曲线时给空数组，卡片画「暂无趋势」而不是画别人的数据。
+ expect(energySourceView(energy,'plug').days).toEqual([]);
+});
+
+it('remembers the energy source across renders',()=>{
+ expect(readEnergySource()).toBeUndefined();
+ writeEnergySource('padw');
+ expect(readEnergySource()).toBe('padw');
 });

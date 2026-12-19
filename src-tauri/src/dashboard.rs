@@ -81,6 +81,8 @@ pub struct EnergyUsage {
     pub yesterday: Option<f64>,
     pub month: Option<f64>,
     pub power: Option<f64>,
+    /// 这台设备近 14 天的日用电量：看板上把数据源切到单台时要画它自己的趋势。
+    pub days: Vec<Sample>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -740,6 +742,16 @@ pub async fn load(
         for (at, value) in &rows {
             *day_totals.entry(*at).or_default() += *value;
         }
+        // 单台趋势和全屋趋势用同一份日汇总，只取最近 14 天。
+        let mut device_days: Vec<Sample> = rows
+            .iter()
+            .map(|(at, value)| Sample {
+                at: *at,
+                value: round3(*value),
+            })
+            .collect();
+        device_days.sort_by_key(|sample| sample.at);
+        let device_days = device_days.split_off(device_days.len().saturating_sub(14));
         history.energy.push(EnergyUsage {
             did: device.did.clone(),
             name: device.name.clone(),
@@ -748,6 +760,7 @@ pub async fn load(
             yesterday,
             month,
             power,
+            days: device_days,
         });
     }
     history

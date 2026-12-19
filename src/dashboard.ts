@@ -1,6 +1,7 @@
 import './ui/dashboard.css';
 import {element} from './ui/dom';
 import {dismissOutsideMenu} from './ui/dialog-dismiss';
+import {dropdownSelect} from './ui/dropdown';
 import type {Device,HomeCardStatus} from './types';
 import type {DeviceStatusFilter} from './device-status-filter';
 import type {CameraAlertDuration,CameraAlertSwitches} from './camera-alerts';
@@ -75,7 +76,7 @@ export function clearPoints(homeId:string):void{
 
 /** 后端按指标各返回一条云端时序（时间戳是秒）。 */
 export interface DashboardSample{at:number;value:number}
-export interface DashboardEnergyUsage{did:string;name:string;model:string;today?:number|null;yesterday?:number|null;month?:number|null;/** 此刻的功率（W），拿不到就不填。 */power?:number|null}
+export interface DashboardEnergyUsage{did:string;name:string;model:string;today?:number|null;yesterday?:number|null;month?:number|null;/** 此刻的功率（W），拿不到就不填。 */power?:number|null;/** 这台设备近 14 天的日用电量（kWh），数据源切到单台时画趋势用。 */days?:{at:number;value:number}[]}
 /** 单台用水设备的今日/当月用量（升）。 */
 export interface DashboardWaterDevice{did:string;name:string;model:string;today?:number|null;month?:number|null}
 export interface DashboardHistory{
@@ -547,7 +548,26 @@ function powerText(value:number):{text:string;unit:string}{
  return {text:value.toFixed(1),unit:'W'};
 }
 
-/** 用电统计卡：默认只显示今日/本月，逐台明细收在右上角「N 台设备」里。 */
+/** 用电统计卡：默认看全部设备合计，也可以把数据源切到某一台设备单独看。 */
+export const ENERGY_SOURCE_KEY='mijia.dashboard-energy-source.v1';
+export function readEnergySource():string|undefined{try{return localStorage.getItem(ENERGY_SOURCE_KEY)||undefined;}catch{return undefined;}}
+export function writeEnergySource(did:string):void{try{localStorage.setItem(ENERGY_SOURCE_KEY,did);}catch{/* 存不下也不影响这次选择。 */}}
+/** 记住的那台设备不在了（换家庭、拆了）就退回「全部设备」，别显示成空卡。 */
+export function resolveEnergySource(stored:string|undefined,devices:readonly DashboardEnergyUsage[]):string{
+ return stored&&stored!=='all'&&devices.some(device=>device.did===stored)?stored:'all';
+}
+/** 用电统计的一屏数据：`all` 取全屋合计，否则只取选中那台设备。 */
+export function energySourceView(energy:DashboardEnergy|undefined,source:string):{picked?:DashboardEnergyUsage;power?:number|null;today?:number|null;month?:number|null;days:{at:number;value:number}[]}{
+ const devices=energy?.devices??[];
+ const picked=source==='all'?undefined:devices.find(device=>device.did===source);
+ return {
+  picked,
+  power:picked?picked.power:energy?.power,
+  today:picked?picked.today:energy?.today,
+  month:picked?picked.month:energy?.month,
+  days:picked?(picked.days??[]):(energy?.days??[]),
+ };
+}
 export function energyCard(energy:DashboardEnergy|undefined,onOpen?:((did:string)=>void),fallback=false):HTMLElement{
  const card=element('article','dashboard-card dashboard-energy');
  card.dataset.metric='energy';
@@ -556,65 +576,87 @@ export function energyCard(energy:DashboardEnergy|undefined,onOpen?:((did:string
  const allDevices=energy?.devices??[];
  const demo=fallback||(!!energy&&!allDevices.length&&typeof energy.today!=='number'&&typeof energy.power!=='number'&&(energy?.days?.length??0)<2);
  const devices=demo?[]:allDevices;
- const head=element('header','dashboard-card-head',
-  element('span','dashboard-card-label','用电统计'));
- if(demo){
-  const badge=element('span','dashboard-card-demo','示例');
-  badge.title=fallback?'云端数据暂时读取失败，这里用示例曲线展示趋势':'账号下暂无设备提供用电数据，这里用示例曲线展示趋势';
-  head.append(badge);
-  card.dataset.demo='true';
- }
- // 逐台明细默认折叠，点右上角设备数才展开，卡片先只留两个总数。
- const list=devices.length?element('div','dashboard-energy-list'):undefined;
- if(list){
-  const toggle=element('button','dashboard-energy-toggle',`${devices.length} 台设备`);
-  toggle.type='button';
-  toggle.dataset.focusKey='dashboard-energy-toggle';
-  toggle.setAttribute('aria-expanded','false');
-  toggle.title='展开每台设备的用电量';
-  list.hidden=true;
-  toggle.addEventListener('click',()=>{
-   const open=toggle.getAttribute('aria-expanded')==='true';
-   toggle.setAttribute('aria-expanded',open?'false':'true');
-   toggle.title=open?'展开每台设备的用电量':'收起每台设备的用电量';
-   list.hidden=open;
-  });
-  head.append(toggle);
- }else if(!demo)head.append(element('span','dashboard-card-when','暂无计量设备'));
- card.append(head);
  const sampleDays=demo?sampleDailySeries('energy'):undefined;
  const sampleTotals=sampleDays?sampleDailyTotals(sampleDays):undefined;
- const today=demo?sampleTotals?.today:typeof energy?.today==='number'?energy.today:undefined;
- const month=demo?sampleTotals?.month:typeof energy?.month==='number'?energy.month:undefined;
- // 主数值是「此刻所有计量设备在跑的功率之和」，电量是累计值，放副标。
- // 示例状态没有「当前功率」这一概念，主数值直接用「今日」电量。
- const power=demo?undefined:typeof energy?.power==='number'&&Number.isFinite(energy.power)?energy.power:undefined;
- const watts=power===undefined?undefined:powerText(power);
- card.append(element('p','dashboard-card-value',
-  element('strong','',watts?watts.text:today===undefined?'--':kwh(today)),
-  element('span','dashboard-card-unit',watts?`${watts.unit} 当前功率`:today===undefined?'':'kWh 今日')));
- const facts=[today===undefined?null:`今日 ${kwh(today)} kWh`,month===undefined?null:`本月 ${kwh(month)} kWh`].filter(Boolean).join(' · ');
- if(facts)card.append(element('p','dashboard-energy-sub',facts));
- if(list){
-  for(const device of devices.slice(0,6)){
-   const row=element(onOpen?'button':'div',`dashboard-energy-row${onOpen?' dashboard-energy-row-link':''}`);
-   if(onOpen)(row as HTMLButtonElement).type='button';
-   // 每台设备一行：实时功率（有的话）· 今日电量 · 本月 1 号至今的累计电量。
-   const value=element('span','dashboard-energy-value');
-   if(typeof device.power==='number'){
-    const watts=powerText(device.power);
-    value.append(element('span','dashboard-energy-seg',`${watts.text} ${watts.unit}`));
-   }
-   value.append(element('span','dashboard-energy-seg',`今日 ${typeof device.today==='number'?`${kwh(device.today)} kWh`:'--'}`),
-    element('span','dashboard-energy-seg dashboard-energy-month',`本月 ${typeof device.month==='number'?`${kwh(device.month)} kWh`:'--'}`));
-   row.append(element('span','dashboard-energy-name',device.name||device.model),value);
-   if(onOpen)row.addEventListener('click',()=>onOpen(device.did));
-   list.append(row);
+ // 记住上次选的数据源；那台设备不在清单里（换家庭、拔掉了）就退回全部设备。
+ let source=resolveEnergySource(readEnergySource(),devices);
+ const paint=()=>{
+  card.replaceChildren();
+  const view=energySourceView(energy,source),picked=view.picked;
+  const head=element('header','dashboard-card-head',
+   element('span','dashboard-card-label','用电统计'));
+  if(demo){
+   const badge=element('span','dashboard-card-demo','示例');
+   badge.title=fallback?'云端数据暂时读取失败，这里用示例曲线展示趋势':'账号下暂无设备提供用电数据，这里用示例曲线展示趋势';
+   head.append(badge);
+   card.dataset.demo='true';
   }
-  card.append(list);
- }
- // 每日总用电量：纵轴从 0 起，长度就是当天的总量，14 天连着看趋势。
- card.append(sparkline(demo?(sampleDays??[]):(energy?.days??[]),' kWh',true,'近 14 天每日用电'));
+  // 数据源切换只在真有可选设备时出现；单台设备时也不用给选择器。
+  if(devices.length>1){
+   const picker=dropdownSelect({
+    label:'用电统计数据源',
+    className:'dashboard-energy-source',
+    value:source,
+    options:[{value:'all',label:'全部设备'},...devices.map(device=>({value:device.did,label:device.name||device.model}))],
+    change:next=>{source=next;writeEnergySource(source);paint();},
+   });
+   picker.title='切换用电统计的数据源';
+   head.append(picker);
+  }
+  // 逐台明细默认折叠，点右上角设备数才展开，卡片先只留两个总数。
+  const list=devices.length&&!picked?element('div','dashboard-energy-list'):undefined;
+  if(list){
+   const toggle=element('button','dashboard-energy-toggle',`${devices.length} 台设备`);
+   toggle.type='button';
+   toggle.dataset.focusKey='dashboard-energy-toggle';
+   toggle.setAttribute('aria-expanded','false');
+   toggle.title='展开每台设备的用电量';
+   list.hidden=true;
+   toggle.addEventListener('click',()=>{
+    const open=toggle.getAttribute('aria-expanded')==='true';
+    toggle.setAttribute('aria-expanded',open?'false':'true');
+    toggle.title=open?'展开每台设备的用电量':'收起每台设备的用电量';
+    list.hidden=open;
+   });
+   head.append(toggle);
+  }else if(!devices.length&&!demo)head.append(element('span','dashboard-card-when','暂无计量设备'));
+  card.append(head);
+  // 选中单台时，功率、今日、本月、曲线都只看那一台；合计则沿用全屋汇总。
+  const power=typeof view.power==='number'&&Number.isFinite(view.power)?view.power:undefined;
+  const today=demo?sampleTotals?.today:typeof view.today==='number'?view.today:undefined;
+  const month=demo?sampleTotals?.month:typeof view.month==='number'?view.month:undefined;
+  // 主数值是「此刻在跑的功率」，电量是累计值，放副标。
+  // 示例状态没有「当前功率」这一概念，主数值直接用「今日」电量。
+  const watts=demo||typeof power!=='number'||!Number.isFinite(power)?undefined:powerText(power);
+  card.append(element('p','dashboard-card-value',
+   element('strong','',watts?watts.text:today===undefined?'--':kwh(today)),
+   element('span','dashboard-card-unit',watts?`${watts.unit} 当前功率`:today===undefined?'':'kWh 今日')));
+  const facts=[today===undefined?null:`今日 ${kwh(today)} kWh`,month===undefined?null:`本月 ${kwh(month)} kWh`].filter(Boolean).join(' · ');
+  if(facts)card.append(element('p','dashboard-energy-sub',facts));
+  if(list){
+   for(const device of devices.slice(0,6)){
+    const row=element(onOpen?'button':'div',`dashboard-energy-row${onOpen?' dashboard-energy-row-link':''}`);
+    if(onOpen)(row as HTMLButtonElement).type='button';
+    // 每台设备一行：实时功率（有的话）· 今日电量 · 本月 1 号至今的累计电量。
+    const value=element('span','dashboard-energy-value');
+    if(typeof device.power==='number'){
+     const watts=powerText(device.power);
+     value.append(element('span','dashboard-energy-seg',`${watts.text} ${watts.unit}`));
+    }
+    value.append(element('span','dashboard-energy-seg',`今日 ${typeof device.today==='number'?`${kwh(device.today)} kWh`:'--'}`),
+     element('span','dashboard-energy-seg dashboard-energy-month',`本月 ${typeof device.month==='number'?`${kwh(device.month)} kWh`:'--'}`));
+    row.append(element('span','dashboard-energy-name',device.name||device.model),value);
+    if(onOpen)row.addEventListener('click',()=>onOpen(device.did));
+    list.append(row);
+   }
+   card.append(list);
+  }
+  // 每日用电量：纵轴从 0 起，长度就是当天的总量，14 天连着看趋势。
+  const days=demo?(sampleDays??[]):view.days;
+  const hint=days.length>=1?undefined:picked?'还没有这台设备的日用电记录':'近 14 天每日用电';
+  card.append(sparkline(days,' kWh',true,hint));
+ };
+ paint();
  return card;
 }
 
