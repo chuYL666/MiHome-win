@@ -35,10 +35,11 @@ fn water_delta(points: &[Sample], from: u64, to: u64) -> Option<f64> {
 
 /// 面板要靠云端 MIoT 描述才能定位 siid/piid，每个指标最多试这么多台，避免拖慢首页。
 const MAX_TRIES: usize = 4;
-/// 用电统计最多合并这么多台设备，够覆盖插座 + 空调伴侣 + 智能开关。
-const MAX_ENERGY: usize = 6;
-/// 日统计是逐台云端查询，一次最多试这么多台，避免拖住看板加载。
-const MAX_ENERGY_TRIES: usize = 10;
+/// 用电统计最多合并这么多台设备：插座 + 空调伴侣 + 电箱开关 + 各种计量开关都算进来，
+/// 早先只收 6 台，家里计量设备一多，排在后面的那台（电箱智能开关）就被名额挤掉了。
+const MAX_ENERGY: usize = 24;
+/// 日统计是逐台云端查询，一次最多试这么多台。真实家庭很少超过 20 台计量设备。
+const MAX_ENERGY_TRIES: usize = 24;
 /// 用水统计同理：最多合并几台，最多试几台。
 const MAX_WATER: usize = 6;
 const MAX_WATER_TRIES: usize = 8;
@@ -83,6 +84,69 @@ pub struct EnergyUsage {
     pub power: Option<f64>,
     /// 这台设备近 14 天的日用电量：看板上把数据源切到单台时要画它自己的趋势。
     pub days: Vec<Sample>,
+    /// 本次没读到（云端超时、设备离线），这一行用的是上一次成功取到的读数。
+    pub stale: bool,
+}
+
+/// 上一次成功取到的单台用电读数。看板每次都是临时去云端取数，某次超时或者
+/// 设备刚好离线时，用这份缓存顶上，避免同一台设备一会有一会没有。
+#[derive(Debug, Clone)]
+struct CachedUsage {
+    today: Option<f64>,
+    yesterday: Option<f64>,
+    month: Option<f64>,
+    power: Option<f64>,
+    days: Vec<Sample>,
+}
+
+static ENERGY_CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<String, CachedUsage>>> =
+    std::sync::OnceLock::new();
+
+fn energy_cache() -> &'static std::sync::Mutex<HashMap<String, CachedUsage>> {
+    ENERGY_CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+fn remember_usage(usage: &EnergyUsage) {
+    if let Ok(mut cache) = energy_cache().lock() {
+        cache.insert(
+            usage.did.clone(),
+            CachedUsage {
+                today: usage.today,
+                yesterday: usage.yesterday,
+                month: usage.month,
+                power: usage.power,
+                days: usage.days.clone(),
+            },
+        );
+    }
+}
+
+/// 取这台设备上一次成功读到的数据，标成「上次读数」。
+fn cached_usage(device: &Device) -> Option<EnergyUsage> {
+    let entry = energy_cache().lock().ok()?.get(&device.did).cloned()?;
+    Some(EnergyUsage {
+        did: device.did.clone(),
+        name: device.name.clone(),
+        model: device.model.clone(),
+        today: entry.today,
+        yesterday: entry.yesterday,
+        month: entry.month,
+        power: entry.power,
+        days: entry.days,
+        stale: true,
+    })
+}
+
+/// 收录一台设备，并把它的日用电量并进全屋趋势（只并入最近 14 天，够画图）。
+fn push_usage(
+    energy: &mut Vec<EnergyUsage>,
+    day_totals: &mut HashMap<u64, f64>,
+    usage: EnergyUsage,
+) {
+    for sample in &usage.days {
+        *day_totals.entry(sample.at).or_default() += sample.value;
+    }
+    energy.push(usage);
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -385,7 +449,7 @@ fn hint_rank(device: &Device) -> u8 {
         device.model.to_ascii_lowercase(),
         device.spec_type.as_deref().unwrap_or("").to_ascii_lowercase()
     );
-    const HINTS: [&str; 10] = [
+    const HINTS: [&str; 11] = [
         "sensor",
         "weather",
         "outlet",
@@ -396,6 +460,9 @@ fn hint_rank(device: &Device) -> u8 {
         "body-fat",
         "water",
         "meter",
+        // 电箱智能开关这类计量开关的 model/spec 里只有 switch，认不出来就会被
+        // 排到插座后面，名额一满就从统计里消失。
+        "switch",
     ];
     if HINTS.iter().any(|hint| text.contains(hint)) {
         0
@@ -699,30 +766,49 @@ pub async fn load(
     let yesterday_start = today_start.saturating_sub(86400);
     let mut day_totals: HashMap<u64, f64> = HashMap::new();
     let mut energy_candidates = pool.clone();
+    // 计量设备排前面；开关类（电箱智能开关）现在和插座同档，不会被挤到最后。
     energy_candidates.sort_by_key(|device| (!energy_hint(device), hint_rank(device)));
     energy_candidates.truncate(MAX_ENERGY_TRIES);
+    let mut stale_count = 0usize;
     for device in energy_candidates {
         if history.energy.len() >= MAX_ENERGY {
             break;
         }
         let Some(panel) = panel_for(specs, &mut cache, device).await else {
-            continue;
-        };
-        let Ok(Ok(rows)) = timeout(
-            Duration::from_secs(8),
-            crate::energy::daily_usage(cloud, device, &panel, energy_window, end, 32),
-        )
-        .await
-        else {
+            // 规格没拉到：之前读过数的设备用上次读数顶住，否则这台就不算了。
+            if let Some(usage) = cached_usage(device) {
+                stale_count += 1;
+                push_usage(&mut history.energy, &mut day_totals, usage);
+            }
             continue;
         };
         // 电量是云端按天汇总的，卡面上的「当前功率」得单独读一次实时属性。
         let power = live_power(cloud, device, &panel).await;
-        // 云端没有按天历史、但有实时功率的设备（部分空调伴侣就是这样）同样要算进
-        // 「当前功率合计」，否则刚打开这类设备时看板数字不会变。
-        if rows.is_empty() && power.is_none() {
-            continue;
-        }
+        let stats = timeout(
+            Duration::from_secs(6),
+            crate::energy::daily_usage(cloud, device, &panel, energy_window, end, 32),
+        )
+        .await;
+        let rows = match stats {
+            Ok(Ok(rows)) if !rows.is_empty() => rows,
+            // 云端这次没给数据（超时、报错、当天还没汇总）：先退回上次成功的读数，
+            // 实时功率如果读到了就用新值，至少「当前功率」还是活的。
+            _ => {
+                if let Some(mut usage) = cached_usage(device) {
+                    if power.is_some() {
+                        usage.power = power;
+                    }
+                    stale_count += 1;
+                    push_usage(&mut history.energy, &mut day_totals, usage);
+                    continue;
+                }
+                if power.is_some() {
+                    Vec::new()
+                } else {
+                    continue;
+                }
+            }
+        };
         let pick = |from: u64, to: u64| {
             rows.iter()
                 .find(|(at, _)| *at >= from && *at < to)
@@ -739,9 +825,6 @@ pub async fn load(
                     .sum(),
             )
         });
-        for (at, value) in &rows {
-            *day_totals.entry(*at).or_default() += *value;
-        }
         // 单台趋势和全屋趋势用同一份日汇总，只取最近 14 天。
         let mut device_days: Vec<Sample> = rows
             .iter()
@@ -752,7 +835,7 @@ pub async fn load(
             .collect();
         device_days.sort_by_key(|sample| sample.at);
         let device_days = device_days.split_off(device_days.len().saturating_sub(14));
-        history.energy.push(EnergyUsage {
+        let usage = EnergyUsage {
             did: device.did.clone(),
             name: device.name.clone(),
             model: device.model.clone(),
@@ -761,7 +844,10 @@ pub async fn load(
             month,
             power,
             days: device_days,
-        });
+            stale: false,
+        };
+        remember_usage(&usage);
+        push_usage(&mut history.energy, &mut day_totals, usage);
     }
     history
         .energy
@@ -771,8 +857,20 @@ pub async fn load(
     };
     history.energy_today = total(history.energy.iter().filter_map(|entry| entry.today).collect());
     history.energy_month = total(history.energy.iter().filter_map(|entry| entry.month).collect());
-    history.energy_power =
-        total(history.energy.iter().filter_map(|entry| entry.power).collect());
+    // 「当前功率」只用这次真读到的值：上次读数不能当成此刻的功率累加。
+    history.energy_power = total(
+        history
+            .energy
+            .iter()
+            .filter(|entry| !entry.stale)
+            .filter_map(|entry| entry.power)
+            .collect(),
+    );
+    if stale_count > 0 {
+        history.warnings.push(format!(
+            "用电统计：{stale_count} 台设备这次没读到，先显示上一次的读数"
+        ));
+    }
     let mut days: Vec<Sample> = day_totals
         .into_iter()
         .map(|(at, value)| Sample {

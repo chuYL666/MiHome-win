@@ -194,6 +194,7 @@ it('energy source view switches every number to the picked device',()=>{
  expect([single.power,single.today,single.month]).toEqual([245,1.2,30.5]);
  expect(single.days).toEqual([{at:1,value:1.2},{at:2,value:2.4}]);
  expect(single.picked?.name).toBe('电箱智能开关');
+ expect(single.stale).toBe(false);
  // 设备没有日曲线时给空数组，卡片画「暂无趋势」而不是画别人的数据。
  expect(energySourceView(energy,'plug').days).toEqual([]);
 });
@@ -202,4 +203,14 @@ it('remembers the energy source across renders',()=>{
  expect(readEnergySource()).toBeUndefined();
  writeEnergySource('padw');
  expect(readEnergySource()).toBe('padw');
+});
+
+it('marks a device that fell back to the last good reading',()=>{
+ const energy=energyFixture();
+ energy.devices[0].stale=true;
+ const single=energySourceView(energy,'padw');
+ expect(single.stale).toBe(true);
+ expect(single.power).toBe(245);
+ // 合计视图本身不带 stale 概念，由卡片按设备逐台统计「几台上次读数」。
+ expect(energySourceView(energy,'all').stale).toBe(false);
 });
