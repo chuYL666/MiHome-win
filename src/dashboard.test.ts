@@ -1,6 +1,7 @@
 import {beforeEach,expect,it} from 'vitest';
 import {appendPoint,CHART_BUCKET,cardPowerText,cardPowerWatts,chartSamples,clearPoints,collectMetrics,dashboardCardsKey,energySourceView,latestSample,latestValue,loadPoints,mergeHistory,metricSeries,overviewCounts,readDashboardCards,readEnergySource,resolveEnergySource,writeDashboardCards,writeEnergySource} from './dashboard';
 import type {Device,HomeCardStatus} from './types';
+import type {DashboardEnergy} from './dashboard';
 
 function stubStorage(){
  const map=new Map<string,string>();
@@ -172,7 +173,7 @@ it('remembers which dashboard cards the user turned off, per account and home',(
  expect(readDashboardCards(key)).toEqual(['temperature']);
 });
 
-const energyFixture=()=>({devices:[
+const energyFixture=():DashboardEnergy=>({devices:[
  {did:'padw',name:'电箱智能开关',model:'iot.switch.padw2p',today:1.2,yesterday:2.4,month:30.5,power:245,days:[{at:1,value:1.2},{at:2,value:2.4}]},
  {did:'plug',name:'书房插座',model:'cuco.plug.cp2',today:0.3,yesterday:0.2,month:6.1,power:12.5},
 ],today:1.5,month:36.6,power:257.5,days:[{at:1,value:1.5},{at:2,value:2.6}]});
