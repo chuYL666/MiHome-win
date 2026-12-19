@@ -103,3 +103,27 @@
 .monitor-ptz-direction[data-direction=up] svg{transform:rotate(180deg)}
 .monitor-ptz-direction[data-direction=left] svg{transform:rotate(90deg)}
 .monitor-ptz-direction[data-direction=right] svg{transform:rotate(-90deg)}
+
+/* 局域网标签：只有画面确实走内网直连（route=local）时才出现，云端中继不挂。 */
+.monitor-tile-tags{display:flex;align-items:center;gap:6px;min-width:0;flex:0 1 auto}
+.monitor-lan-mark{
+ flex:none;padding:4px 9px;border-radius:999px;pointer-events:none;
+ background:#0f6b3ad9;color:#eafff1;border:1px solid #ffffff2e;backdrop-filter:blur(10px);
+ font-size:11.5px;line-height:16px;letter-spacing:.01em;
+}
+.monitor-lan-mark:before{
+ content:'';display:inline-block;width:6px;height:6px;margin-right:5px;border-radius:50%;
+ background:#5ef08f;vertical-align:1px;
+}
+.monitor-lan-mark[hidden]{display:none}
+@container(max-height:170px){.monitor-lan-mark{display:none}}
+
+/* 双摄占两格时左右幅各是一路画面，右半幅也要挂设备名，不然只有一个画面有标签。 */
+.monitor-lane-name{display:none}
+.monitor-tile[data-split-lenses]>.monitor-lane-name{
+ display:block;position:absolute;z-index:9;left:calc(50% + 8px);bottom:11px;
+ max-width:calc(50% - 30px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+@container(max-width:480px){
+ .monitor-tile[data-split-lenses]>.monitor-lane-name{left:calc(50% + 6px);bottom:8px;font-size:12px;padding:4px 9px}
+}

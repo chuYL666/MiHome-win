@@ -1,6 +1,5 @@
 import './ui/dashboard.css';
 import {element} from './ui/dom';
-import {climateChart} from './ui/dashboard-climate-chart';
 import {dismissOutsideMenu} from './ui/dialog-dismiss';
 import type {Device,HomeCardStatus} from './types';
 import type {DeviceStatusFilter} from './device-status-filter';
@@ -186,23 +185,6 @@ export function chartSamples(points:DashboardPoint[],metric:DashboardMetric,now=
   const key=Math.floor(point.at/CHART_BUCKET)*CHART_BUCKET;
   const cell=buckets.get(key)??{sum:0,count:0};
   cell.sum+=value;cell.count+=1;
-  buckets.set(key,cell);
- }
- return [...buckets.entries()]
-  .sort((a,b)=>a[0]-b[0])
-  .map(([at,cell])=>({at,value:Math.round(cell.sum/cell.count*10)/10}));
-}
-/** 温湿度卡片曲线：和温湿度计详情页同一口径——最近 24 小时、每小时一个点（桶内取平均）。 */
-export const CLIMATE_BUCKET=60*60*1000;
-export const CLIMATE_WINDOW=24*60*60*1000;
-export function climateSamples(series:{value:number;at:number}[],now=Date.now()):{value:number;at:number}[]{
- const buckets=new Map<number,{sum:number;count:number}>();
- for(const sample of series){
-  if(!valid(sample.value)||!valid(sample.at))continue;
-  if(sample.at<now-CLIMATE_WINDOW||sample.at>now)continue;
-  const key=Math.floor(sample.at/CLIMATE_BUCKET)*CLIMATE_BUCKET;
-  const cell=buckets.get(key)??{sum:0,count:0};
-  cell.sum+=sample.value;cell.count+=1;
   buckets.set(key,cell);
  }
  return [...buckets.entries()]
@@ -535,9 +517,8 @@ export function metricCard(metric:DashboardMetric,points:DashboardPoint[],climat
  card.append(element('p','dashboard-card-value',
   element('strong','',value===undefined?'--':reading(value)),
   element('span','dashboard-card-unit',value===undefined?'':FIELD_UNIT[metric])));
- // 温湿度曲线按温湿度计详情页那种波浪画法：近 24 小时、每小时一个点，
- // 虚线网格 + 右侧刻度 + 蓝线面积 + 最高/最低气泡。
- card.append(climateChart(climateSamples(series),FIELD_UNIT[metric],metric==='temperature'?1:0));
+ // 温度窗口 0.1℃、湿度 1%：0.1℃ / 1% 的起伏也要看得出来。
+ card.append(sparkline(series,FIELD_UNIT[metric],false,undefined,metric==='temperature'?0.1:1));
  return card;
 }
 

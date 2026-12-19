@@ -37,10 +37,14 @@ export interface MonitorTileActions {
 export function isMonitorTileCommand(kind:string,borrowed:boolean):boolean{
  return kind==='quality'||kind==='record'||kind==='zoom'||kind==='ptz'||!borrowed&&(kind==='listen'||kind==='talk');
 }
+/** 局域网标签只在画面确实走内网直连时出现：离线、云端回放都撤掉，别让人误判链路。 */
+export function showsLocalTag(route:string|null|undefined,state:string,mode:string):boolean{
+ return route==='local'&&mode!=='cloud'&&!['offline','closed','error'].includes(state);
+}
 export class Tile {
  private readonly openedAt=performance.now();
  readonly root=element('section','monitor-tile');readonly page:CameraPlayer;private viewKey='';private events:CameraEvent[]=[];private features?:CameraFeatures;private poster?:HTMLImageElement;
- private label=element('span','monitor-name');private state=element('div','monitor-state');private spinner=element('i','monitor-spinner');private text=element('span');private retry:HTMLButtonElement;
+ private label=element('span','monitor-name');private laneLabel=element('span','monitor-name monitor-lane-name');private lanMark=element('span','monitor-lan-mark','局域网');private state=element('div','monitor-state');private spinner=element('i','monitor-spinner');private text=element('span');private retry:HTMLButtonElement;
  private footer=element('div','monitor-tile-footer');
  private revision=-1;private failed=false;private disposed=false;
  private tools=element('div','monitor-tile-tools camera-toolbar-motion');private qualityMenu=element('div','monitor-quality-menu');private recordingMark=element('span','monitor-recording-mark','正在录制');
@@ -118,7 +122,7 @@ export class Tile {
    },
    cameraScreenshot:(_c,_id,png)=>this.actions.screenshot(this.revision,png),
   },()=>this.fail());
-  this.root.dataset.did=device.did;this.label.textContent=actions.label??device.name;this.page.video.setAttribute('aria-label',device.name+'实时画面');
+  this.root.dataset.did=device.did;this.setLabel(actions.label??device.name);this.page.video.setAttribute('aria-label',device.name+'实时画面');
   this.retry=button('重新连接','monitor-retry',()=>{if(this.root.dataset.state==='closed')void this.wakeCamera();else reconnect();});this.state.append(this.spinner,this.text,this.retry);
   this.qualityButton.setAttribute('aria-description','切换画质');this.qualityButton.setAttribute('aria-label','切换画质');this.qualityButton.setAttribute('aria-expanded','false');this.qualityButton.setAttribute('aria-haspopup','menu');
   this.soundButton.classList.add('monitor-audio-button');this.talkButton.classList.add('monitor-audio-button');this.talkGlyph.append(...this.talkButton.childNodes);this.talkButton.append(this.talkGlyph);
@@ -140,7 +144,8 @@ export class Tile {
   this.tools.setAttribute('role','toolbar');this.tools.setAttribute('aria-label','摄像头工具');this.tools.append(this.fullscreenButton,this.shotButton,this.recordButton,this.soundButton,this.talkButton,this.ptzButton,this.zoomButton,this.qualityButton);
   this.qualityMenu.hidden=true;this.qualityMenu.setAttribute('role','menu');this.qualityMenu.setAttribute('aria-label','视频画质');this.recordingMark.hidden=true;
   this.root.tabIndex=0;this.root.setAttribute('aria-label',device.name+'，双击打开设备详情');
-  this.footer.append(this.label,this.tools);this.root.append(deviceSurfaces(this.page.stage),this.footer,this.state,this.recordingMark,this.talkingMark,this.qualityMenu,this.zoomMenu,this.ptzMenu);
+  this.lanMark.hidden=true;this.lanMark.title='电脑与这台摄像机在同一局域网，画面走内网直连';
+  this.footer.append(element('div','monitor-tile-tags',this.label,this.lanMark),this.tools);this.root.append(deviceSurfaces(this.page.stage),this.footer,this.laneLabel,this.state,this.recordingMark,this.talkingMark,this.qualityMenu,this.zoomMenu,this.ptzMenu);
   this.root.addEventListener('dblclick',event=>{if(this.isFullscreen||(event.target as Element).closest('button,.monitor-quality-menu,.monitor-zoom-menu,.monitor-ptz-menu'))return;event.preventDefault();this.actions.open();});
   this.root.addEventListener('keydown',event=>{if(event.key==='Enter'&&event.target===this.root&&!this.isFullscreen){event.preventDefault();this.actions.open();}else if(event.key==='Escape'&&!this.ptzMenu.hidden){event.preventDefault();event.stopPropagation();this.hidePtz();this.ptzButton.focus();}else if(event.key==='Escape'&&!this.zoomMenu.hidden){event.preventDefault();event.stopPropagation();this.hideZoom();this.zoomButton.focus();}else if(event.key==='Escape'&&!this.qualityMenu.hidden){event.preventDefault();event.stopPropagation();this.hideQuality();this.qualityButton.focus();}});
   this.root.addEventListener('pointerleave',()=>{if(!this.ptzMenu.contains(document.activeElement))this.hidePtz();if(!this.qualityMenu.contains(document.activeElement))this.hideQuality();if(!this.zoomMenu.contains(document.activeElement))this.hideZoom();});
@@ -156,6 +161,12 @@ export class Tile {
   this.armStall();
  }
  private tool(label:string,glyph:CameraOutlineIcon,run:()=>void):HTMLButtonElement{return monitorTool(label,glyph,run);}
+ /** 双摄瓦片占两格时右半幅单独再挂一次名字，不然右画面没有标签。 */
+ private setLabel(text:string):void{
+  this.label.textContent=text;
+  this.laneLabel.textContent=text;
+  this.laneLabel.setAttribute('aria-hidden','true');
+ }
  /** 花名册刷新：摄像头重新上线时主动重连，否则格子会一直停在「摄像机离线」。 */
  setDevice(device:Device):void{
   const recovered=(this.deviceOnline??this.device.online)===false&&device.online;
@@ -318,9 +329,10 @@ export class Tile {
   if(this.disposed||row.revision<this.revision)return;
   if(row.revision>this.revision){++this.actionEpoch;this.busy=false;this.qualityWriting=false;this.pendingQuality=undefined;this.recording=false;this.hideQuality();this.resetZoom();this.hidePtz();this.disposePlayer();this.page.dispose();this.revision=row.revision;this.failed=false;this.lastFrameAt=performance.now();this.stallRetries=0;this.armStall();delete this.root.dataset.decoderFailed;this.root.dataset.decodedFrames='0';}
   if(row.qualities)this.qualities=row.qualities;if(row.features){this.features=row.features;this.page.applyFeatures(row.features);}
-   this.label.textContent=this.actions.label??this.device.name;this.root.dataset.revision=String(row.revision);this.root.dataset.state=row.state;this.lastError=row.error;
+   this.setLabel(this.actions.label??this.device.name);this.root.dataset.revision=String(row.revision);this.root.dataset.state=row.state;this.lastError=row.error;
   if(row.timings)this.root.dataset.startupTimings=JSON.stringify(row.timings);
   const unavailable=['offline','closed','error'].includes(row.state),context=this.actions.context??{homeId:'monitor',generation:1,did:this.device.did};
+  this.lanMark.hidden=!showsLocalTag(row.timings?.route,row.state,this.page.controls.mode);
   const recoveredRow=this.wasUnavailable&&!unavailable;this.wasUnavailable=unavailable;
   const viewKey=JSON.stringify([this.revision,this.device.name,this.device.online,unavailable]);if(this.viewKey!==viewKey){this.viewKey=viewKey;this.page.update(context,this.device,{loading:unavailable});}this.page.syncControls(this.quality,this.recording);
   if(unavailable){this.disposePlayer();this.page.unavailable(row.state);this.status(row.state);return;}
