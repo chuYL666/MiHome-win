@@ -203,7 +203,19 @@ export function latestSample(points:DashboardPoint[],metric:DashboardMetric):{va
  }
 }
 /** 设备分类只按型号/类型匹配，不做推测。 */
-function isLight(device:Device):boolean{return /\.light\.|\.light$|:light:/.test(`${device.model}:${device.specType??''}`);}
+/** 灯的判定：灯具本身，以及「名字就是灯」的墙壁开关。
+ *  topwit.switch.iwnw0x 这类开关在米家里是 switch 规格，只控制灯，但规格里没有 light，
+ *  只按 specType 判就永远进不了「灯光」统计，看板上明明有这几路灯却一台都不数。 */
+export function isLightDevice(device:Device):boolean{
+ const spec=`${device.model}:${device.specType??''}`;
+ if(/\.light\.|\.light$|:light:/.test(spec))return true;
+ const label=`${device.name} ${device.controlGroupName??''}`;
+ if(/:switch:|\.switch\./.test(spec)&&/灯|light|lamp|bulb/i.test(label))return true;
+ // 米家给灯类设备配的图标；只认短标识，图标是 URL 时不算，避免误判。
+ const icon=`${device.icon??''}`;
+ return !icon.includes('/')&&/^(light|lamp|bulb)/i.test(icon);
+}
+function isLight(device:Device):boolean{return isLightDevice(device);}
 function isAir(device:Device):boolean{return /air-conditioner|airconditioner|\.acpartner\./.test(`${device.specType??''}:${device.model}`);}
 function isPlug(device:Device):boolean{return /plug|outlet|socket/.test(`${device.model}:${device.specType??''}`);}
 /** 概览只统计账号里真实存在的设备，不做推测。 */

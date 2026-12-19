@@ -1,5 +1,5 @@
 import {beforeEach,expect,it} from 'vitest';
-import {appendPoint,CHART_BUCKET,cardPowerText,cardPowerWatts,chartSamples,clearPoints,collectMetrics,dashboardCardsKey,energySourceView,latestSample,latestValue,loadPoints,mergeHistory,metricSeries,overviewCounts,readDashboardCards,readEnergySource,resolveEnergySource,writeDashboardCards,writeEnergySource} from './dashboard';
+import {appendPoint,CHART_BUCKET,cardPowerText,cardPowerWatts,chartSamples,clearPoints,collectMetrics,dashboardCardsKey,energySourceView,isLightDevice,latestSample,latestValue,loadPoints,mergeHistory,metricSeries,overviewCounts,readDashboardCards,readEnergySource,resolveEnergySource,writeDashboardCards,writeEnergySource} from './dashboard';
 import type {Device,HomeCardStatus} from './types';
 import type {DashboardEnergy} from './dashboard';
 
@@ -214,4 +214,18 @@ it('marks a device that fell back to the last good reading',()=>{
  expect(single.power).toBe(245);
  // 合计视图本身不带 stale 概念，由卡片按设备逐台统计「几台上次读数」。
  expect(energySourceView(energy,'all').stale).toBe(false);
+});
+
+it('counts switch-type lamp controllers as lights without swallowing other switches',()=>{
+ const base:Device={did:'a',name:'进门灯',model:'topwit.switch.iwnw01',online:true,roomId:'r',roomName:'客厅'};
+ // 灯具本身照旧算灯。
+ expect(isLightDevice({...base,name:'吸顶灯',model:'yeelink.light.ceiling1'})).toBe(true);
+ // 只控灯的墙壁开关：规格是 switch，名字里是灯。
+ expect(isLightDevice(base)).toBe(true);
+ expect(isLightDevice({...base,name:'卫生间灯',model:'topwit.switch.iwnw03'})).toBe(true);
+ // 不是灯的开关不能被算进来。
+ expect(isLightDevice({...base,name:'热水器开关',model:'topwit.switch.iwnw04'})).toBe(false);
+ expect(isLightDevice({...base,name:'书房插座',model:'cuco.plug.cp2'})).toBe(false);
+ // 看板灯光数字跟着走。
+ expect(overviewCounts([base,{...base,did:'b',name:'主卧灯'}],0).lights).toBe(2);
 });
