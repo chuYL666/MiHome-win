@@ -596,12 +596,14 @@ export function energyCard(energy:DashboardEnergy|undefined,onOpen?:((did:string
  const paint=()=>{
   card.replaceChildren();
   const view=energySourceView(energy,source),picked=view.picked;
-  const head=element('header','dashboard-card-head',
+  // 标题和数据源选择挨在一起放左边，逐台明细的「N 台设备」留在最右，中间不留空档。
+  const head=element('header','dashboard-card-head dashboard-energy-head');
+  const lead=element('div','dashboard-energy-lead',
    element('span','dashboard-card-label','用电统计'));
   if(demo){
    const badge=element('span','dashboard-card-demo','示例');
    badge.title=fallback?'云端数据暂时读取失败，这里用示例曲线展示趋势':'账号下暂无设备提供用电数据，这里用示例曲线展示趋势';
-   head.append(badge);
+   lead.append(badge);
    card.dataset.demo='true';
   }
   // 数据源切换只在真有可选设备时出现；单台设备时也不用给选择器。
@@ -614,8 +616,9 @@ export function energyCard(energy:DashboardEnergy|undefined,onOpen?:((did:string
     change:next=>{source=next;writeEnergySource(source);paint();},
    });
    picker.title='切换用电统计的数据源';
-   head.append(picker);
+   lead.append(picker);
   }
+  head.append(lead);
   // 逐台明细默认折叠，点右上角设备数才展开，卡片先只留两个总数。
   const list=devices.length&&!picked?element('div','dashboard-energy-list'):undefined;
   if(list){

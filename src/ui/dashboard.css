@@ -197,9 +197,20 @@ button.dashboard-chip:focus-visible { outline:2px solid var(--accent,#7aa7ff); o
 .dashboard-energy,
 .dashboard-card[data-metric="water"] { grid-column:span 2; }
 .dashboard-energy-sub { margin:0; font-size:12px; color:var(--text-secondary,#8c959c); font-variant-numeric:tabular-nums; }
-.dashboard-energy-source { flex:none; max-width:56%; min-height:0; padding:2px 6px; gap:4px; border-radius:999px; background:var(--surface-tint,#eef2f6); font-size:11px; line-height:16px; color:var(--text-secondary,#8c959c); box-shadow:inset 0 0 0 1px var(--border,#e2e7ec); }
-.dashboard-energy-source .dropdown-chevron { width:12px; height:12px; }
-:root[data-theme="dark"] .dashboard-energy-source { background:#2c4657; box-shadow:inset 0 0 0 1px #3f6a80; color:#a8cadd; }
+.dashboard-energy-source { flex:none; max-width:56%; min-height:0; padding:1px 2px; gap:1px; border:0; border-radius:0; background:none; box-shadow:none; font-size:10px; line-height:15px; color:var(--text-secondary,#8c959c); }
+.dashboard-energy-source:hover:not(:disabled),
+.dashboard-energy-source.is-open { background:none; color:var(--text,#171717); }
+/* 选择器只要文字加一个小三角，和右边「N 台设备」同一套写法。 */
+.dashboard-energy-source .dropdown-chevron { display:none; }
+.dashboard-energy-source::after { content:' \25BE'; font-size:9px; line-height:1; }
+/* 数据源选择紧贴「用电统计」标题：标题、示例徽标、选择器挤在左侧一组，右侧只留「N 台设备」。 */
+.dashboard-energy-head { align-items:center; }
+.dashboard-energy-lead { display:flex; align-items:center; gap:6px; min-width:0; }
+.dashboard-energy-lead .dashboard-card-label { flex:none; }
+.dashboard-energy-lead .dashboard-energy-source { max-width:140px; }
+:root[data-theme="dark"] .dashboard-energy-source { background:none; color:#8c959c; }
+:root[data-theme="dark"] .dashboard-energy-source:hover:not(:disabled),
+:root[data-theme="dark"] .dashboard-energy-source.is-open { background:none; color:var(--text,#e8eaec); }
 .dashboard-energy-list { display:flex; flex-direction:column; gap:2px; max-height:96px; overflow-y:auto; }
 .dashboard-energy-list[hidden] { display:none; }
 .dashboard-energy-toggle {
