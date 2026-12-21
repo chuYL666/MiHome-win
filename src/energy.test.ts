@@ -47,6 +47,18 @@ it('metered switch family joins the same energy statistics as outlets',()=>{
  expect(energySupported(device,plain)).toBe(false);
  expect(energySupported(device,{...panel,specType:'urn:miot-spec-v2:device:camera:0000A004:x:1'})).toBe(false);
 });
+it('metered breaker published on a valve spec still joins energy statistics',()=>{
+ // 电箱智能通断器 Pro fiser.valve.bhq2p：厂家套了 device:valve 模板，物理上是带计量的通断器。
+ const device:Device={did:'bhq2p',model:'fiser.valve.bhq2p',name:'电箱智能通断器Pro',online:true,roomId:'r',roomName:'客厅'};
+ const energy={siid:3,piid:1,name:'power-consumption',description:'energy',format:'float',access:['read'],unit:'kWh'};
+ const power={siid:3,piid:3,name:'electric-power',description:'power',format:'int32',access:['read'],unit:'watt'};
+ const panel:DevicePanel={did:'bhq2p',model:device.model,specType:'urn:miot-spec-v2:device:valve:0000A0B5:fiser-bhq2p:1:0000D00D',services:[{siid:3,name:'power-consumption',description:'energy',actions:[],properties:[energy,power]}]};
+ expect(energySupported(device,panel)).toBe(true);
+ // 真正的电动水阀没有计量服务，也不会因为类别是 valve 就被收进用电统计。
+ const plain:DevicePanel={...panel,services:[{siid:2,name:'valve',description:'valve',actions:[],properties:[{...power,siid:2,piid:1,name:'on',unit:null,format:'bool'}]}]};
+ expect(energySupported(device,plain)).toBe(false);
+ expect(energySupported(device,{...panel,specType:'urn:miot-spec-v2:device:camera:0000A004:x:1'})).toBe(false);
+});
 it('scales vendor power separately, preserves zero, and never treats invalid readings as power',()=>{
  const prop={siid:3,piid:2,name:'electric-power',description:'power',format:'float',access:['read'],unit:'watt',code:0,value:123};
  const panel:DevicePanel={did:'a',model:'cuco.plug.cp2',services:[{siid:3,name:'power-consumption',description:'',actions:[],properties:[prop]}]};

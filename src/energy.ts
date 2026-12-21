@@ -31,10 +31,13 @@ export function energySupported(device:Device,panel:DevicePanel|undefined):boole
   if (legacyPartner(device, panel)) return true;
   const energy = meterProperty(panel, 'power-consumption');
   const verifiedModel=['cuco.plug.cp1m','cuco.plug.cp1md','cuco.plug.cp2','cuco.plug.cp2d','cuco.plug.v3','zimi.plug.zncz01','chuangmi.plug.212a01','qmi.plug.psv3'].includes(device.model);
-  // 电箱智能开关这类设备的功能集是 device:switch，但带有 power-consumption 服务
-  // （kWh 累计 + watt 实时功率），同样要进用电统计；普通开关没有这个服务，会被
-  // 上面的 meterProperty 校验挡掉。
-  const metered = panel.specType.startsWith('urn:miot-spec-v2:device:outlet:') || panel.specType.startsWith('urn:miot-spec-v2:device:switch:');
+  // 电箱智能开关这类设备的功能集是 device:switch，电箱智能通断器 Pro
+  // （fiser.valve.bhq2p）用的更是 device:valve 模板，但两者都带
+  // power-consumption 服务（kWh 累计 + watt 实时功率），同样要进用电统计；
+  // 普通开关、电动水阀没有这个服务，会被上面的 meterProperty 校验挡掉。
+  const specType = panel.specType;
+  const metered = ['outlet','switch','valve','breaker'].some(category =>
+    specType.startsWith(`urn:miot-spec-v2:device:${category}:`));
   return metered && !!energy && (verifiedModel||['kilowatt-hour','kWh','watt-hour','Wh'].includes(energy.unit??''));
 }
 /** APK 14846 maps power separately from energy statistics. Never scale both alike. */

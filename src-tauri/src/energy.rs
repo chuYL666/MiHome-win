@@ -25,15 +25,18 @@ pub fn supported(device: &Device, panel: &DevicePanel) -> bool {    device.did =
         && meter_property(panel, "electric-power")
             .is_some_and(|p| p.unit.as_deref() == Some("watt"))
 }
-/// 有标准计量能力的设备类别：插座和开关类。电箱智能开关
-/// `iot.switch.padw2p` 的功能集就是 `device:switch`，但带着
-/// power-consumption 服务（kWh 累计 + watt 实时功率），归到插座专属类别里
-/// 就永远拿不到功率和用电统计。真正的普通开关没有这个服务，下面的
-/// 属性校验会让它们继续走原来的路径。
+/// 有标准计量能力的设备类别：插座、开关，以及厂家套了别的功能集模板、
+/// 实际上却是计量型通断器的设备。电箱智能开关 `iot.switch.padw2p` 的功能集
+/// 是 `device:switch`，电箱智能通断器 Pro `fiser.valve.bhq2p` 用的却是
+/// `device:valve` 模板——两者都带 power-consumption 服务（kWh 累计 + watt
+/// 实时功率）。真正的普通开关、电动水阀没有这个服务，下面的属性校验会让
+/// 它们继续走原来的路径，所以按类别放宽不会把它们收进来。
 fn metered_category(spec_type: Option<&str>) -> bool {
+    const CATEGORIES: [&str; 4] = ["outlet", "switch", "valve", "breaker"];
     spec_type.is_some_and(|t| {
-        t.starts_with("urn:miot-spec-v2:device:outlet:")
-            || t.starts_with("urn:miot-spec-v2:device:switch:")
+        CATEGORIES.iter().any(|category| {
+            t.starts_with(&format!("urn:miot-spec-v2:device:{category}:"))
+        })
     })
 }
 fn meter_property<'a>(panel: &'a DevicePanel, name: &str) -> Option<&'a crate::models::Property> {
@@ -557,6 +560,26 @@ mod tests {
         assert_eq!((property.siid, property.piid, divisor), (3, 3, 1.0));
         // 没有 power-consumption 服务的普通开关仍然不进入用电统计。
         let plain: DevicePanel = serde_json::from_value(json!({"did":"padw","model":"iot.switch.padw2p","specType":"urn:miot-spec-v2:device:switch:0000A003:iot-padw2p:2:0000D00D","services":[{"siid":2,"name":"switch","description":"Switch","actions":[],"properties":[{"siid":2,"piid":1,"name":"on","description":"Switch Status","format":"bool","access":["read","write"]}]}]})).unwrap();
+        assert!(!supported(&device, &plain));
+        assert!(card_power(&device, &plain).is_none());
+    }
+    #[test]
+    fn metered_breaker_on_valve_spec_joins_energy_statistics() {
+        // fiser.valve.bhq2p（电箱智能通断器 Pro）的真实功能集：厂家套了
+        // device:valve 模板，物理上却是带计量的通断器（3.1 kWh 累计、3.3 watt）。
+        let device: Device = serde_json::from_value(json!({"did":"bhq2p","name":"电箱智能通断器Pro","model":"fiser.valve.bhq2p","online":true,"roomId":"r","roomName":"客厅","specType":"urn:miot-spec-v2:device:valve:0000A0B5:fiser-bhq2p:1:0000D00D"})).unwrap();
+        let panel: DevicePanel = serde_json::from_value(json!({"did":"bhq2p","model":"fiser.valve.bhq2p","specType":"urn:miot-spec-v2:device:valve:0000A0B5:fiser-bhq2p:1:0000D00D","services":[
+            {"siid":2,"name":"switch","description":"Switch","actions":[],"properties":[
+                {"siid":2,"piid":1,"name":"on","description":"Switch Status","format":"bool","access":["read","write","notify"]}]},
+            {"siid":3,"name":"power-consumption","description":"Power Consumption","actions":[],"properties":[
+                {"siid":3,"piid":1,"name":"power-consumption","description":"Power Consumption","format":"float","access":["read"],"unit":"kWh"},
+                {"siid":3,"piid":3,"name":"electric-power","description":"Electric Power","format":"int32","access":["read"],"unit":"watt"}]}]})).unwrap();
+        assert!(supported(&device, &panel));
+        assert_eq!(scale(&device, &panel), Some(1.0));
+        let (property, divisor) = card_power(&device, &panel).expect("套 valve 模板的计量通断器也要给出实时功率");
+        assert_eq!((property.siid, property.piid, divisor), (3, 3, 1.0));
+        // 真正的电动水阀没有 power-consumption 服务，不会混进用电统计。
+        let plain: DevicePanel = serde_json::from_value(json!({"did":"bhq2p","model":"fiser.valve.bhq2p","specType":"urn:miot-spec-v2:device:valve:0000A0B5:fiser-bhq2p:1:0000D00D","services":[{"siid":2,"name":"valve","description":"Valve","actions":[],"properties":[{"siid":2,"piid":1,"name":"on","description":"Valve Status","format":"bool","access":["read","write"]}]}]})).unwrap();
         assert!(!supported(&device, &plain));
         assert!(card_power(&device, &plain).is_none());
     }

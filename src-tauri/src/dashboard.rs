@@ -528,6 +528,10 @@ fn energy_hint(device: &Device) -> bool {
         "acpartner",
         "switch",
         "power-strip",
+        // 电箱智能通断器 Pro（fiser.valve.bhq2p）这类计量型通断器套的是
+        // valve / breaker 模板，不认出来就会排在插座后面被名额截断。
+        "valve",
+        "breaker",
     ]
     .iter()
     .any(|hint| text.contains(hint))
