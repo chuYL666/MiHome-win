@@ -1,6 +1,6 @@
 //! Desktop presentation owns no credentials or independent device transports.
 pub mod grid;
-mod diag;
+pub(crate) mod diag;
 mod hosts;
 mod input_regions;
 mod motion;
