@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>设备页拖动自测</title>
+    <link rel="stylesheet" href="/src/style.css" />
+    <style>
+      body { margin:0; }
+      .fake-home { position:absolute; inset:0; padding:80px 24px 24px; display:grid; grid-template-columns:repeat(4,1fr); grid-auto-rows:minmax(0,1fr); gap:12px; background:#0e2333; }
+      .fake-top { position:absolute; top:0; left:0; right:0; height:62px; background:#152b3d; color:#dbe8f5; font:16px/62px sans-serif; padding-left:28px; }
+      .fake-card { border-radius:16px; background:#1d3f57; color:#cfe; font:14px/1.5 sans-serif; padding:14px; }
+      .device-page { background:#0b0b0c; color:#fff; overflow:hidden; border-radius:24px; }
+    </style>
+  </head>
+  <body>
+    <div class="fake-top">小小小马甲的家 · 数据看板</div>
+    <div class="fake-home">
+      <div class="fake-card">在线设备 22/31</div>
+      <div class="fake-card">温度 13.2℃</div>
+      <div class="fake-card">湿度 68.8%</div>
+      <div class="fake-card">监控 5 台</div>
+      <div class="fake-card">灯光 0</div>
+      <div class="fake-card">用水统计 17.2 L</div>
+      <div class="fake-card">用电统计 3.6 kWh</div>
+      <div class="fake-card">温湿度计</div>
+      <div class="fake-card">监控九宫格</div>
+      <div class="fake-card">租房净水器</div>
+      <div class="fake-card">空调插座</div>
+      <div class="fake-card">床头灯</div>
+    </div>
+    <div class="device-stage">
+      <section class="device-page">
+        <header class="device-page-header">
+          <button id="back" class="page-icon-button" aria-label="返回">←</button>
+          <div class="device-page-title"><h2>客厅冰箱摄像头</h2></div>
+        </header>
+        <div class="device-page-scroll" style="background:#2a2a2c"></div>
+      </section>
+    </div>
+    <script type="module">
+      import {installDeviceStageDrag} from '/src/ui/device-stage-drag.ts';
+      installDeviceStageDrag(document);
+    </script>
+  </body>
+</html>

@@ -785,6 +785,10 @@ button.detail-power-card:disabled .native-power { opacity:.5; }
   .device-stage { padding:5dvh 24px; background:#10233366; }
   /* Reserve 5% above and below every device dialog; scroll its contents inside. */
   .device-stage > .device-page { flex:0 1 60dvh; width:60dvh; height:90dvh; max-height:100%; aspect-ratio:3/4; border-radius:24px; box-shadow:0 18px 70px #10233340; }
+  /* 卡片会挡住看板，标题栏就是握把：按住拖动整张卡片，双击回到居中。 */
+  .device-stage > .device-page > .device-page-header { cursor:grab; touch-action:none; }
+  .device-stage > .device-page.is-dragging > .device-page-header { cursor:grabbing; }
+  .device-stage > .device-page.is-dragging { user-select:none; }
 }
 @media (width < 1440px) { .room-tabs { gap:22px; } }
 @media (width < 600px) {
