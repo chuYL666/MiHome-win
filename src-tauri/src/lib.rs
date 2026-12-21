@@ -72,6 +72,8 @@ mod monitor_host;
 mod monitor_window;
 #[cfg(feature = "desktop")]
 mod tray_menu;
+#[cfg(feature = "desktop")]
+mod widgets_gallery;
 pub mod order;
 mod platform_paths;
 pub mod preferences;
@@ -1524,6 +1526,7 @@ mod desktop {
                 crate::camera_decode::camera_decode_ack,
                 crate::camera_decode::camera_decode_close,
                 crate::desktop_widgets::desktop_widget_support,
+                crate::desktop_widgets::widget_gallery_catalog,
                 crate::desktop_widgets::grid::desktop_widget_grids,
                 crate::desktop_widgets::desktop_widget_regions,
                 crate::desktop_widgets::desktop_widget_diagnostics,
@@ -1573,6 +1576,7 @@ mod desktop {
                 crate::app_runtime::application_exit,
                 crate::tray_menu::hide_tray_menu,
                 crate::tray_menu::tray_menu_action,
+                crate::widgets_gallery::hide_widgets_gallery,
                 media_storage,
                 choose_media_storage,
                 reset_media_storage,

@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "widgets-gallery",
+  "description": "Standalone desktop-widget panel opened from the tray; it owns nothing but its own window and hides itself when closed.",
+  "windows": ["widgets-gallery"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-hide",
+    "core:window:allow-show",
+    "core:window:allow-set-focus",
+    "core:window:allow-start-dragging",
+    "core:window:allow-set-theme",
+    "core:window:allow-set-background-color"
+  ]
+}

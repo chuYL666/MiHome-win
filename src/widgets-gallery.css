@@ -1,0 +1,24 @@
+@import './ui/app-font.css';
+
+/* 独立面板窗口：整个窗口就是面板本身，不留模态外面的那圈留白。 */
+html,
+body { height: 100%; margin: 0; background: transparent; overflow: hidden; font-family: var(--app-font); }
+
+body.gallery-window .widget-gallery {
+  position: fixed;
+  inset: 0;
+  box-sizing: border-box;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border: 1px solid #464646;
+  border-radius: 14px;
+  box-shadow: none;
+}
+body.gallery-window .widget-gallery::backdrop { background: transparent; }
+/* 提示语在窄窗口里会被隐藏，这时「完成」靠右收尾，别孤零零贴在左边。 */
+body.gallery-window .widget-gallery-foot { justify-content: flex-end; }
+/* 窗口没有系统标题条，顶部留出一点可拖动的余量。 */
+body.gallery-window .widget-gallery-head { cursor: default; }

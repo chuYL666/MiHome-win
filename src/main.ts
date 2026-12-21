@@ -1092,6 +1092,8 @@ export class App {
     if(wasBackground)this.syncWindowPolling();
     if(action==='settings'){this.startupIntent='cancelled';this.settingsView=createSettingsViewState();this.monitorSettingsReturn=undefined;this.settingsOpen=true;this.clearPanel();this.render();await this.application.load();return;}
     if(action==='monitor'){await this.application.load();if(!this.monitorRunning)await this.beginMonitor();return;}
+    // 托盘菜单里的「桌面小组件」：先把数据load好再开面板，避免面板里摄像头下拉是空的。
+    if(action==='widgets'){await this.application.load();await this.showWidgetGallery();return;}
   }
   private async loadHomes(): Promise<void> {
     const epoch = ++this.homeEpoch;

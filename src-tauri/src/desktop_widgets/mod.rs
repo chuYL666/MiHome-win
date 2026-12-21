@@ -2155,6 +2155,12 @@ impl Widgets {
     }
 }
 
+/// 小组件面板是独立窗口，但在后端眼里它和主窗口一样是「宿主」：看板固定、
+/// 摄像头固定和取消固定都得从这里发起。
+fn gallery_host(label: &str) -> bool {
+    label == "main" || label == crate::widgets_gallery::LABEL
+}
+
 fn main_only(window: &WebviewWindow) -> Result<()> {
     if window.label() == "main" {
         Ok(())
@@ -2165,6 +2171,36 @@ fn main_only(window: &WebviewWindow) -> Result<()> {
             false,
         ))
     }
+}
+
+fn gallery_allowed(window: &WebviewWindow) -> Result<()> {
+    if gallery_host(window.label()) {
+        Ok(())
+    } else {
+        Err(AppError::new(
+            "permissionDenied",
+            "此操作仅供主窗口和小组件面板使用。",
+            false,
+        ))
+    }
+}
+
+/// 面板要自己摆出「已经固定了什么、还能固定什么」，所以主窗口那套家庭与设备
+/// 快照得由后端直接给一份：面板不用为了列摄像头去把首页整个载入一遍。
+#[tauri::command]
+pub async fn widget_gallery_catalog(
+    window: WebviewWindow,
+    app: tauri::AppHandle,
+) -> Result<serde_json::Value> {
+    gallery_allowed(&window)?;
+    let state = app.state::<AppState>();
+    let (home_id, generation) = state.context_identity().await?;
+    let devices = state.context_devices().await?;
+    Ok(serde_json::json!({
+        "homeId": home_id,
+        "generation": generation,
+        "devices": devices,
+    }))
 }
 /// Reconcile the host's actual CSS viewport with its monitor's DIP space.
 #[tauri::command]
@@ -2346,7 +2382,7 @@ pub async fn desktop_widget_support(
     window: WebviewWindow,
     app: tauri::AppHandle,
 ) -> Result<Support> {
-    main_only(&window)?;
+    gallery_allowed(&window)?;
     Ok(app.state::<Arc<Widgets>>().support().await)
 }
 #[tauri::command]
@@ -2370,7 +2406,7 @@ pub async fn desktop_widget_pin_data(
     generation: u64,
     kind: String,
 ) -> Result<Support> {
-    main_only(&window)?;
+    gallery_allowed(&window)?;
     app.state::<Arc<Widgets>>()
         .pin_data(home_id, generation, kind)
         .await
@@ -2402,7 +2438,7 @@ pub async fn desktop_widget_pin_monitor(
     generation: u64,
     did: String,
 ) -> Result<Support> {
-    main_only(&window)?;
+    gallery_allowed(&window)?;
     app.state::<Arc<Widgets>>()
         .pin_monitor(home_id, generation, did)
         .await
@@ -2678,7 +2714,7 @@ pub async fn desktop_widget_unpin(
     widget_id: Option<String>,
 ) -> Result<()> {
     let w = app.state::<Arc<Widgets>>();
-    let id = if window.label() == "main" {
+    let id = if gallery_host(window.label()) {
         id.ok_or_else(|| AppError::invalid("请选择组件。"))?
     } else {
         w.pin_for_window(&window, widget_id.as_deref().or(id.as_deref()))?
@@ -2706,7 +2742,7 @@ pub async fn desktop_widget_control(
     widget_id: Option<String>,
 ) -> Result<HomeCardResult> {
     let w = app.state::<Arc<Widgets>>();
-    let pin = if window.label() == "main" {
+    let pin = if gallery_host(window.label()) {
         None
     } else {
         Some(w.pin_for_window(&window, widget_id.as_deref())?)

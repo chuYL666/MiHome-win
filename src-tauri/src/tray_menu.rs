@@ -9,7 +9,7 @@ use tauri::{Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowB
 pub const LABEL: &str = "tray-menu";
 /// 逻辑尺寸；实际像素按窗口缩放换算。高度留一点余量，避免不同中文字体把最后一项顶出边界。
 const WIDTH: f64 = 236.0;
-const HEIGHT: f64 = 278.0;
+const HEIGHT: f64 = 334.0;
 /// 气泡与托盘图标的间距。
 const GAP: f64 = 10.0;
 
@@ -101,7 +101,15 @@ pub fn tray_menu_action(app: tauri::AppHandle, action: String) -> Result<()> {
             crate::app_runtime::Runtime::show(&app, "open");
             let _ = tauri::Emitter::emit(&app, "app-update-check", ());
         }
-        "monitor" | "settings" | "open" => crate::app_runtime::Runtime::show(&app, &action),
+        "monitor" | "settings" | "open" => {
+            crate::app_runtime::Runtime::show(&app, &action)
+        }
+        // 面板自己就是一个窗口：不叫醒主界面，省掉一轮启动时间。
+        "widgets" => {
+            if let Err(error) = crate::widgets_gallery::open(&app) {
+                eprintln!("打开桌面小组件面板失败：{error:?}");
+            }
+        }
         other => {
             return Err(crate::error::AppError::invalid(&format!(
                 "未知的托盘操作：{other}"

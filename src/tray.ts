@@ -20,6 +20,7 @@ interface TrayAction {
 const GLYPH: Record<string, string> = {
   monitor: 'M4 5.5h16v10.5H4zM9.5 20h5M12 16v4',
   settings: 'M12 8.6A3.4 3.4 0 1 0 12 15.4A3.4 3.4 0 0 0 12 8.6M12 3.4l1.1 1.9 2.2-.5 1 2 2.2.5-.5 2.2 1.9 1.1-1.9 1.1.5 2.2-2.2.5-1 2-2.2-.5L12 20.6l-1.1-1.9-2.2.5-1-2-2.2-.5.5-2.2L4.1 13.4l1.9-1.1-.5-2.2 2.2-.5 1-2 2.2.5z',
+  widgets: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
   refresh: 'M20 12a8 8 0 1 1-2.6-5.9M20 4v4.5h-4.5',
   restart: 'M4.5 12a7.5 7.5 0 1 1 2.4 5.5M3.5 17.5V13h4.5',
   exit: 'M14 4.5H6.5v15H14M17.5 12H10M17.5 12l-3-3M17.5 12l-3 3',
@@ -27,6 +28,7 @@ const GLYPH: Record<string, string> = {
 
 const ACTIONS: TrayAction[] = [
   { id: 'monitor', label: '监控九宫格', hint: '集中查看摄像机', glyph: GLYPH.monitor },
+  { id: 'widgets', label: '桌面小组件', hint: '把看板、画面、设备卡片钉到桌面', glyph: GLYPH.widgets },
   { id: 'settings', label: '设置', hint: '应用与设备偏好', glyph: GLYPH.settings },
   { id: 'check-update', label: '检测更新', hint: '检查是否有新版本', glyph: GLYPH.refresh },
   { id: 'restart', label: '重新启动', glyph: GLYPH.restart, separator: true },
