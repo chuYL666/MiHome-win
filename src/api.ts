@@ -28,7 +28,7 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
     reads.push('camera_auxiliary','camera_power','fryer','ir_remote','speaker_player','camera_care','camera_care_thumbnail','camera_care_video','vacuum','bath_heater','ceiling_fan','doorbell_cloud');
     reads.push('router_overview','camera_diagnostic_log');
     reads.push('scale_history','health_overview','health_body_latest');
-    const localOnly=['change_home_preferences','utility_refresh','utility_csg_send_code','utility_csg_login','utility_remove_account'];
+    const localOnly=['change_home_preferences','utility_refresh','utility_csg_send_code','utility_csg_login','utility_sgcc_login','utility_remove_account'];
 
     reads.push('home_scenes','application_settings','application_devices','application_mcp_channels');
     reads.push('home_card_presentations');
@@ -101,6 +101,7 @@ export const api = {
   utilityState:()=>call<import('./grid').UtilityState>('utility_state'),
   utilityCsgSendCode:(phone:string)=>call<{ok:boolean}>('utility_csg_send_code',{phone}),
   utilityCsgLogin:(phone:string,code:string)=>call<import('./grid').UtilityState>('utility_csg_login',{phone,code}),
+  utilitySgccLogin:(account:string,password:string)=>call<import('./grid').UtilityState>('utility_sgcc_login',{account,password}),
   utilityRefresh:()=>call<import('./grid').UtilityState>('utility_refresh'),
   utilityRemoveAccount:(id:string)=>call<import('./grid').UtilityState>('utility_remove_account',{id}),
   purifierWaterUsage:(context:DeviceContext)=>

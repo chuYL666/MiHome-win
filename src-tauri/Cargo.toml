@@ -65,6 +65,9 @@ salsa20 = "0.10.2"
 chacha20 = "0.9.1"
 flate2 = "1"
 aes = "0.8.4"
+sm2 = { version = "0.14", default-features = false, features = ["pke", "getrandom", "std", "alloc"] }
+sm3 = "0.5"
+sm4 = "0.5"
 cbc = { version = "0.1.2", features = ["alloc"] }
 md-5 = "0.10"
 chrono = { version = "=0.4.45", default-features = false, features = ["clock", "std"] }

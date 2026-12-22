@@ -1579,6 +1579,7 @@ mod desktop {
                 crate::utility::utility_state,
                 crate::utility::utility_csg_send_code,
                 crate::utility::utility_csg_login,
+                crate::utility::utility_sgcc_login,
                 crate::utility::utility_refresh,
                 crate::utility::utility_remove_account,
                 crate::tray_menu::tray_menu_action,

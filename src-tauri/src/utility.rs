@@ -1,4 +1,5 @@
-//! 电网用电接入（南方电网「南网在线」95598.csg.cn，只读）。
+//! 电网用电接入（只读）：南方电网「南网在线」95598.csg.cn 与本文件同目录的 `sgcc` 子模块
+//! （国家电网 95598 网页接口）。
 //!
 //! 协议参考社区公开的抓包实现（MiHomeHub 的 CsgUtilityProvider）：
 //! 登录参数整体走 AES-128-CBC 零填充（固定 key/iv），部分新版接口的 `data`
@@ -17,6 +18,8 @@ use std::{
     sync::Mutex,
     time::Duration,
 };
+
+mod sgcc;
 
 type Aes128CbcEnc = cbc::Encryptor<Aes128>;
 type Aes128CbcDec = cbc::Decryptor<Aes128>;
@@ -65,6 +68,13 @@ struct GridAccount {
     provider: String,
     phone: String,
     token: String,
+    /// 国网会话（只在 provider 为 sgcc 时使用）：握手密钥、服务端公钥、访问令牌与用户信息。
+    key_code: String,
+    public_key: String,
+    access_token: String,
+    access_deadline: i64,
+    token_expires_at: i64,
+    user_info: String,
     cust_number: String,
     account_no: String,
     area_code: String,
@@ -87,6 +97,12 @@ impl Default for GridAccount {
             provider: "csg".into(),
             phone: String::new(),
             token: String::new(),
+            key_code: String::new(),
+            public_key: String::new(),
+            access_token: String::new(),
+            access_deadline: 0,
+            token_expires_at: 0,
+            user_info: String::new(),
             cust_number: String::new(),
             account_no: String::new(),
             area_code: String::new(),
@@ -793,6 +809,39 @@ async fn refresh_csg_account(client: &reqwest::Client, account: &mut GridAccount
     }
 }
 
+/// 刷新一个国网户号：令牌与访问令牌写回账号，余额/逐日/账单并入本地缓存。
+async fn refresh_sgcc_account(client: &reqwest::Client, account: &mut GridAccount) {
+    let mut session = sgcc::Session::from_account(account);
+    let outcome = sgcc::fetch_snapshot(client, &mut session, &account.account_no).await;
+    session.write_to(account);
+    match outcome {
+        Ok(snapshot) => {
+            if snapshot.balance.is_some() {
+                account.balance = snapshot.balance;
+            }
+            if snapshot.arrears.is_some() {
+                account.arrears = snapshot.arrears;
+            }
+            if !snapshot.daily.is_empty() {
+                account.daily = merge_daily(&account.daily, &snapshot.daily);
+            }
+            if !snapshot.bills.is_empty() {
+                account.bills = merge_bills(&account.bills, &snapshot.bills);
+            }
+            account.updated_at = Some(now_secs());
+            account.last_error = None;
+        }
+        Err(error) => {
+            if error.kind == "utilityAuth" {
+                // 登录态失效时清掉访问令牌，下次刷新会重新尝试用登录令牌换 bearer。
+                account.access_token.clear();
+                account.access_deadline = 0;
+            }
+            account.last_error = Some(error.message);
+        }
+    }
+}
+
 // ---------- Tauri 命令 ----------
 
 /// 只回显本地保存的账号与缓存数据，不触发网络请求。
@@ -847,6 +896,7 @@ pub async fn utility_csg_login(phone: String, code: String) -> Result<Value> {
             bills: cached.map(|value| value.bills.clone()).unwrap_or_default(),
             updated_at: cached.and_then(|value| value.updated_at),
             last_error: None,
+            ..GridAccount::default()
         };
         added.push(account);
     }
@@ -854,6 +904,65 @@ pub async fn utility_csg_login(phone: String, code: String) -> Result<Value> {
         refresh_csg_account(&client, account).await;
         if account.updated_at.is_none() && account.last_error.is_none() {
             account.last_error = Some("登录成功，但这次没读到用电数据，稍后点刷新重试".into());
+        }
+    }
+    store.accounts.extend(added);
+    {
+        let _guard = STORE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        save_store(&store)?;
+    }
+    Ok(store_view(&store))
+}
+
+/// 国网账号密码登录：自动保存该账号下绑定的全部户号并各拉一次数据。密码只用于本次登录，不落盘。
+#[tauri::command]
+pub async fn utility_sgcc_login(account: String, password: String) -> Result<Value> {
+    let client = sgcc::client()?;
+    let account = account.trim().to_string();
+    let mut session = sgcc::login(&client, &account, &password).await?;
+    let users = sgcc::discover_accounts(&client, &mut session).await?;
+    if users.is_empty() {
+        return Err(auth(
+            "该国家电网账号下没有查到绑定的用电户号，请先在官方网上国网 App 确认已绑定户号后再试",
+        ));
+    }
+    let mut store = {
+        let _guard = STORE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        load_store()
+    };
+    let previous: Vec<GridAccount> = store
+        .accounts
+        .iter()
+        .filter(|item| item.provider == "sgcc" && item.phone == account)
+        .cloned()
+        .collect();
+    store.accounts.retain(|item| !(item.provider == "sgcc" && item.phone == account));
+    let mut added = Vec::new();
+    for user in users {
+        let id = format!("sgcc:{}", user.cons_no_dst);
+        let cached = previous.iter().find(|item| item.account_no == user.cons_no_dst);
+        let mut item = GridAccount {
+            id,
+            provider: "sgcc".into(),
+            phone: account.clone(),
+            account_no: user.cons_no_dst.clone(),
+            user_name: user.name.clone(),
+            balance: cached.and_then(|value| value.balance),
+            arrears: cached.and_then(|value| value.arrears),
+            daily: cached.map(|value| value.daily.clone()).unwrap_or_default(),
+            bills: cached.map(|value| value.bills.clone()).unwrap_or_default(),
+            updated_at: cached.and_then(|value| value.updated_at),
+            last_error: None,
+            ..GridAccount::default()
+        };
+        session.write_to(&mut item);
+        item.phone = account.clone();
+        added.push(item);
+    }
+    for item in added.iter_mut() {
+        refresh_sgcc_account(&client, item).await;
+        if item.updated_at.is_none() && item.last_error.is_none() {
+            item.last_error = Some("登录成功，但这次没读到用电数据，稍后点刷新重试".into());
         }
     }
     store.accounts.extend(added);
@@ -876,8 +985,10 @@ pub async fn utility_refresh() -> Result<Value> {
         return Ok(store_view(&store));
     }
     for account in store.accounts.iter_mut() {
-        if account.provider == "csg" {
-            refresh_csg_account(&client, account).await;
+        match account.provider.as_str() {
+            "csg" => refresh_csg_account(&client, account).await,
+            "sgcc" => refresh_sgcc_account(&client, account).await,
+            _ => {}
         }
     }
     {

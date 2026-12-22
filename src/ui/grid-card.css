@@ -1,5 +1,7 @@
-/* 看板「电网」卡片与添加账号弹窗。颜色沿用主题变量，柱状图用独立的电力绿。 */
-.dashboard-card[data-metric="grid"] { grid-column:span 2; --grid-color:#22a06b; }
+/* 看板「电网」卡片与添加账号弹窗。颜色沿用主题变量，趋势曲线用独立的电力绿。 */
+.dashboard-card[data-metric="grid"] { grid-column:span 2; }
+/* 电网曲线：电力绿，和温湿度/用水/用电的色带区分开。 */
+.dashboard-card[data-metric="grid"] .dashboard-spark { color:var(--chart-electricity,#22a06b); height:46px; }
 .dashboard-grid-head { align-items:center; }
 .dashboard-grid-lead { display:flex; align-items:center; gap:6px; min-width:0; }
 .dashboard-grid-lead .dashboard-card-label { flex:none; }
@@ -28,13 +30,6 @@
 .dashboard-grid-warning { display:flex; align-items:center; gap:8px; padding:4px 8px; border-radius:8px; background:var(--danger-soft,#fdecec); font-size:11px; line-height:16px; color:var(--danger,#c0392b); }
 .dashboard-grid-warning-text { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .dashboard-grid-retry { flex:none; border:0; background:transparent; font:inherit; font-weight:600; color:inherit; text-decoration:underline; cursor:pointer; padding:0; }
-.grid-bars { display:flex; align-items:flex-end; gap:3px; height:46px; margin-top:2px; }
-.grid-bars-empty { align-self:center; font-size:11px; color:var(--text-secondary,#8c959c); }
-.grid-bar-column { flex:1; height:100%; display:flex; align-items:flex-end; min-width:3px; border-radius:4px; }
-.grid-bar-column:hover { background:var(--surface-hover,#0000000d); }
-.grid-bar { display:block; width:100%; border-radius:3px; background:var(--grid-color,#22a06b); opacity:.85; }
-.grid-bar-column:hover .grid-bar { opacity:1; }
-:root[data-theme="dark"] .grid-bar { opacity:.78; }
 .dashboard-grid-days-toggle {
   align-self:flex-start; border:0; background:transparent; padding:2px 6px; margin:-2px -6px 0;
   font:inherit; font-size:11px; color:var(--text-secondary,#8c959c); border-radius:6px; cursor:pointer;
