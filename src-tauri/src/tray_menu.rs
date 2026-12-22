@@ -9,7 +9,7 @@ use tauri::{Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowB
 pub const LABEL: &str = "tray-menu";
 /// 逻辑尺寸；实际像素按窗口缩放换算。高度留一点余量，避免不同中文字体把最后一项顶出边界。
 const WIDTH: f64 = 236.0;
-const HEIGHT: f64 = 334.0;
+const HEIGHT: f64 = 332.0;
 /// 气泡与托盘图标的间距。
 const GAP: f64 = 10.0;
 

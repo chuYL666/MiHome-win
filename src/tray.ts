@@ -10,7 +10,6 @@ import './ui/tray-menu.css';
 interface TrayAction {
   id: string;
   label: string;
-  hint?: string;
   glyph: string;
   separator?: boolean;
   danger?: boolean;
@@ -27,10 +26,10 @@ const GLYPH: Record<string, string> = {
 };
 
 const ACTIONS: TrayAction[] = [
-  { id: 'monitor', label: '监控九宫格', hint: '集中查看摄像机', glyph: GLYPH.monitor },
-  { id: 'widgets', label: '桌面小组件', hint: '把看板、画面、设备卡片钉到桌面', glyph: GLYPH.widgets },
-  { id: 'settings', label: '设置', hint: '应用与设备偏好', glyph: GLYPH.settings },
-  { id: 'check-update', label: '检测更新', hint: '检查是否有新版本', glyph: GLYPH.refresh },
+  { id: 'monitor', label: '监控九宫格', glyph: GLYPH.monitor },
+  { id: 'widgets', label: '桌面小组件', glyph: GLYPH.widgets },
+  { id: 'settings', label: '设置', glyph: GLYPH.settings },
+  { id: 'check-update', label: '检测更新', glyph: GLYPH.refresh },
   { id: 'restart', label: '重新启动', glyph: GLYPH.restart, separator: true },
   { id: 'exit', label: '退出', glyph: GLYPH.exit, danger: true },
 ];
@@ -100,12 +99,6 @@ function render(): void {
     label.className = 'tray-label';
     label.textContent = action.label;
     text.append(label);
-    if (action.hint) {
-      const hint = document.createElement('span');
-      hint.className = 'tray-hint';
-      hint.textContent = action.hint;
-      text.append(hint);
-    }
     item.append(glyph(action.glyph), text);
     item.addEventListener('click', () => void run(action.id));
     buttons.push(item);
