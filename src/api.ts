@@ -28,11 +28,11 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
     reads.push('camera_auxiliary','camera_power','fryer','ir_remote','speaker_player','camera_care','camera_care_thumbnail','camera_care_video','vacuum','bath_heater','ceiling_fan','doorbell_cloud');
     reads.push('router_overview','camera_diagnostic_log');
     reads.push('scale_history','health_overview','health_body_latest');
-    const localOnly=['change_home_preferences'];
+    const localOnly=['change_home_preferences','utility_refresh','utility_csg_send_code','utility_csg_login','utility_remove_account'];
 
     reads.push('home_scenes','application_settings','application_devices','application_mcp_channels');
     reads.push('home_card_presentations');
-    reads.push('local_weather');
+    reads.push('local_weather','utility_state');
     const groupConfirmation=command==='switch_group_control'&&args?.confirmOnly===true;
     const cardConfirmation=command==='home_card_control'&&(args?.change as {confirmOnly?:boolean}|undefined)?.confirmOnly===true;
     if(guard&&!reads.includes(command)&&!localOnly.includes(command)&&!cardConfirmation&&!groupConfirmation){guard.blocked++;throw {kind:'uiTestWriteBlocked',message:'界面验证已阻止原生写入。',retryable:false} satisfies AppError;}
@@ -98,6 +98,11 @@ export const api = {
     withDeadline(call<import('./health-data').HealthOverview>('health_overview',{days}),30000,'健康数据读取超时，请重试。'),
   healthBodyLatest:(days:number)=>
     withDeadline(call<import('./health-data').BodyRecord|null>('health_body_latest',{days}),30000,'健康数据读取超时，请重试。'),
+  utilityState:()=>call<import('./grid').UtilityState>('utility_state'),
+  utilityCsgSendCode:(phone:string)=>call<{ok:boolean}>('utility_csg_send_code',{phone}),
+  utilityCsgLogin:(phone:string,code:string)=>call<import('./grid').UtilityState>('utility_csg_login',{phone,code}),
+  utilityRefresh:()=>call<import('./grid').UtilityState>('utility_refresh'),
+  utilityRemoveAccount:(id:string)=>call<import('./grid').UtilityState>('utility_remove_account',{id}),
   purifierWaterUsage:(context:DeviceContext)=>
     withDeadline(call<import('./dashboard').DashboardWaterUsage>('purifier_water_usage',{...context}),30000,'用水统计读取超时，请重试。'),
   changeScalePending:(context:DeviceContext,change:import('./scale-history').ScaleRecordUpdate)=>

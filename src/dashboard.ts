@@ -8,6 +8,8 @@ import type {CameraAlertDuration,CameraAlertSwitches} from './camera-alerts';
 import {sampleDailySeries,sampleDailyTotals,sampleRoomSeries} from './dashboard-sample';
 import {cameraCareSupported} from './camera-profiles';
 import {applianceAlertSupported,type ApplianceAlertSwitches} from './appliance-alerts';
+import {gridCard} from './ui/grid-card';
+import type {UtilityState} from './grid';
 
 /** 一条采样点只包含当场读到的字段，缺项留空，不做插值。 */
 export interface DashboardPoint{at:number;temperature?:number;humidity?:number;power?:number;tds?:number;weight?:number;water?:number}
@@ -710,17 +712,20 @@ export type DashboardStatusFilter=DeviceStatusFilter;
 export interface DashboardOptions{onRefresh?:()=>void;/** 云端历史读取失败时四张统计卡统一用示例数据兜底并标注「示例」。 */historyUnavailable?:boolean;/** 从统计清单里点设备，直接打开它的卡片页。 */onOpenDevice?:(did:string)=>void;/** 在清单里直接开关设备（看板上的灯光/空调/插座）。 */onToggleDevice?:(did:string,on:boolean)=>void;/** 卡片显示偏好按 账号 + 家庭 存，和分屏档位一致。 */account?:string;homeId?:string;/** 「在线设备」清单里的勾选：同时控制首页设备图标卡片。 */statusFilter?:DashboardStatusFilter;onDeviceStatusFilter?:(show:DashboardStatusFilter)=>void;/** 每台摄像头的看家助手气泡通知开关。 */alertSwitches?:CameraAlertSwitches;onAlertSwitch?:(did:string,on:boolean)=>void;/** 气泡停留时长（7/25 秒），在监控清单头部切换。 */alertDuration?:CameraAlertDuration;onAlertDuration?:(value:CameraAlertDuration)=>void;
  /** 洗衣机/电饭锅等工作完成气泡：每台家电一个开关，默认关闭。 */applianceAlertSwitches?:ApplianceAlertSwitches;onApplianceAlertSwitch?:(did:string,on:boolean)=>void;/** 只能盯本家庭设备的完成气泡：共享设备没有可轮询的上下文，不显示铃铛。 */applianceAlertDids?:ReadonlySet<string>;
  /** 数据看板固定到桌面的状态：四张统计卡各自可固定/取消。 */widgetPins?:{supported:boolean;enabled:boolean;pinned:ReadonlySet<DashboardCard>;toggle:(card:DashboardCard)=>void}
+ /** 电网卡片：账号与缓存的逐日用电；在卡片里添加/移除账号后回传新状态。 */
+ grid?:UtilityState;gridSelected?:string;onGridSelect?:(id:string)=>void;onGridChanged?:(state:UtilityState)=>void;onGridRefresh?:()=>void;
  /** 温湿度卡片右上角的来源切换：可选设备、当前偏好和切换回调。 */climateSources?:ClimateSource[];climateSelected?:string;onClimateDevice?:(did:string|null)=>void}
 /** 温湿度卡片右上角可选的来源设备。 */
 export interface ClimateSource{did:string;name:string;roomName?:string;online?:boolean}
 
 /** 看板上可开关的四张统计卡片。 */
-export type DashboardCard='temperature'|'humidity'|'energy'|'water';
+export type DashboardCard='temperature'|'humidity'|'energy'|'water'|'grid';
 export const dashboardCardList:readonly {id:DashboardCard;label:string}[]=[
  {id:'temperature',label:'温度'},
  {id:'humidity',label:'湿度'},
  {id:'energy',label:'用电统计'},
  {id:'water',label:'用水统计'},
+ {id:'grid',label:'电网'},
 ];
 
 export function dashboardCardsKey(account:string|undefined,homeId:string|undefined):string|undefined {
@@ -1192,14 +1197,14 @@ export function dashboardSection(model:DashboardModel,options:DashboardOptions={
   }
  }
  const grid=element('div','dashboard-grid');
- const cardsEmpty=element('p','dashboard-cards-empty','四张统计卡片都收起来了。点右上角「卡片」可以重新打开。');
+ const cardsEmpty=element('p','dashboard-cards-empty','统计卡片都收起来了。点右上角「卡片」可以重新打开。');
  const drawCards=()=>{
   closeClimateMenu();
   grid.replaceChildren();
   for(const card of dashboardCardList){
    if(!visibleCards.has(card.id))continue;
    const fallback=options.historyUnavailable===true;
-   const node=card.id==='energy'?energyCard(model.energy,options.onOpenDevice,fallback):card.id==='water'?waterCard(model.water,options.onOpenDevice,fallback):metricCard(card.id,model.points,model.climate,options.onClimateDevice?{choices:options.climateSources??[],current:options.climateSelected,onPick:options.onClimateDevice}:undefined,fallback);
+   const node=card.id==='energy'?energyCard(model.energy,options.onOpenDevice,fallback):card.id==='water'?waterCard(model.water,options.onOpenDevice,fallback):card.id==='grid'?gridCard(options.grid,{selectedId:options.gridSelected,onSelect:options.onGridSelect,onChanged:options.onGridChanged,onRefresh:options.onGridRefresh}):metricCard(card.id,model.points,model.climate,options.onClimateDevice?{choices:options.climateSources??[],current:options.climateSelected,onPick:options.onClimateDevice}:undefined,fallback);
    grid.append(node);
   }
   grid.hidden=!grid.childElementCount;

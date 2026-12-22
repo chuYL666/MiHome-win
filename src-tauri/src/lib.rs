@@ -90,6 +90,7 @@ pub mod timers;
 mod ui_resource_cache;
 pub mod ui_resources;
 pub mod vacuum;
+pub mod utility;
 mod dryer;
 pub mod washer;
 pub mod washer_command;
@@ -1575,6 +1576,11 @@ mod desktop {
                 crate::app_runtime::mcp_rotate_key,
                 crate::app_runtime::application_exit,
                 crate::tray_menu::hide_tray_menu,
+                crate::utility::utility_state,
+                crate::utility::utility_csg_send_code,
+                crate::utility::utility_csg_login,
+                crate::utility::utility_refresh,
+                crate::utility::utility_remove_account,
                 crate::tray_menu::tray_menu_action,
                 crate::widgets_gallery::hide_widgets_gallery,
                 media_storage,

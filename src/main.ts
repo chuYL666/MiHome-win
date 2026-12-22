@@ -163,6 +163,7 @@ import {setCurveMotionScope} from './ui/curve-motion';
 import { energySupported } from './energy';
 import { powerReading } from './ui/energy-page';
 import type { EnergyReport,EnergySelection } from './types';
+import {pickAccount,type UtilityState} from './grid';
 type LoginState = 'idle' | 'loading' | 'ready' | 'expired' | 'error';
 interface CardArrangement { sizes:Record<string,CardSize>; homeId: string; generation: number; roomId: string; orderRoom:string; original: string[]; order: string[]; all: string[]; selected: Set<string>; sceneOriginal:string[];sceneOrder:string[];sceneHidden:string[];sceneSelected:Set<string> }
 
@@ -659,6 +660,11 @@ export class App {
   /** 云端用电统计：今日/本月合计、逐台分项与近 14 天趋势。 */
   private dashboardEnergy?:DashboardEnergy;
   private dashboardWater?:DashboardWater;
+  /** 电网账号与缓存的逐日用电：在卡片里登录后更新，每 30 分钟自动刷新一次。 */
+  private gridState?:UtilityState;
+  private gridSelectedId?:string;
+  private gridLoading=false;
+  private gridTimer?:ReturnType<typeof setInterval>;
   private dashboardTimer?:ReturnType<typeof setInterval>;
   private dashboardHistoryTimer?:ReturnType<typeof setInterval>;
   /** 已经补过云端历史的家庭+世代，避免每次渲染都重拉。 */
@@ -748,7 +754,7 @@ export class App {
     const applicationRead=isTauri()?this.application.load():undefined;
     window.addEventListener('pagehide',()=>{
       this.disposed=true;this.disposeCardPresentations();this.lifetime.abort();++this.loginEpoch;++this.homeEpoch;
-      for(const timer of [this.loginTimer,this.homeRefreshTimer,this.panelRefreshTimer,this.stateTimer,this.idleHeartbeat,this.startupRetry,this.uiResourcesRefreshTimer,this.updateCheckBoot,this.updateCheckTimer,this.speakerCardTimer,this.routerCardTimer,this.scaleCardTimer,this.dashboardTimer,this.dashboardHistoryTimer,this.dashboardHistoryRetry,this.greetingTimer,this.weatherTimer])clearTimeout(timer);
+      for(const timer of [this.loginTimer,this.homeRefreshTimer,this.panelRefreshTimer,this.stateTimer,this.idleHeartbeat,this.startupRetry,this.uiResourcesRefreshTimer,this.updateCheckBoot,this.updateCheckTimer,this.speakerCardTimer,this.routerCardTimer,this.scaleCardTimer,this.dashboardTimer,this.dashboardHistoryTimer,this.gridTimer,this.dashboardHistoryRetry,this.greetingTimer,this.weatherTimer])clearTimeout(timer);
       this.clearPanel();this.resetLocalView();this.devicePreviewCache.clear();disposeHistoryCharts();
     },{once:true});
     if(isTauri()){
@@ -2017,6 +2023,29 @@ export class App {
     this.dashboardHistoryTimer=setInterval(()=>{void this.loadDashboardHistory(true);},2*60*1000);
     // 进首页就自己拉一次，不让用户先点「立即刷新」才看到用电/用水图表。
     void this.loadDashboardHistory(true);
+    // 电网用电按天出数：先读本地缓存立刻显示，每 30 分钟联网刷新一次。
+    if(this.gridTimer)clearInterval(this.gridTimer);
+    this.gridTimer=setInterval(()=>{void this.loadGridState(true);},30*60*1000);
+    void this.loadGridState(false);
+  }
+  /** 电网账号：先读本地缓存的账号与逐日用电，需要时再联网刷新；失败保留旧数据。 */
+  private async loadGridState(refresh=false):Promise<void>{
+    if(this.gridLoading)return;
+    this.gridLoading=true;
+    try{
+      if(this.gridSelectedId===undefined){
+        try{this.gridSelectedId=localStorage.getItem('mijia.desktop.grid.v1')??undefined;}catch{/* 存不下就每次默认第一个户号 */}
+      }
+      const state=refresh?await api.utilityRefresh():await api.utilityState();
+      this.gridState=state;
+      this.gridSelectedId=pickAccount(state.accounts??[],this.gridSelectedId)?.id;
+      if(!this.patchDashboard()&&!this.disposed&&!this.drag.active&&!this.sceneDrag.active&&!this.arrangement)this.render();
+    }catch{
+      // 浏览器预览等没有本地命令的环境：显示空态卡片，别一直停在「读取中」。
+      if(!this.gridState){this.gridState={accounts:[]};this.patchDashboard();}
+    }finally{
+      this.gridLoading=false;
+    }
   }
   /** 本地采样只能攒「从今往后」的点，所以进首页时向云端补一次最近 24 小时，
    *  按 2 分钟桶并进本地存储，趋势图立刻就有曲线。`force` 用于「立即刷新」。 */
@@ -2085,6 +2114,7 @@ export class App {
     this.sampleDashboard();
     this.patchDashboard();
     await this.loadDashboardHistory(true);
+    void this.loadGridState(true);
   }
   /** 设备页刚读到的功率直接回填看板的「当前功率合计」：只动增量，
    *  不用等 5 分钟的历史刷新，也不用为一次回填重拉整条曲线。 */
@@ -2215,17 +2245,17 @@ export class App {
     }
     const selectedSource=climateSelected?climateSources.find(source=>source.did===climateSelected):undefined;
     const climateView=climateSelected?{device:selectedSource?.name??this.dashboardClimate?.device??'已移除的设备',manual:true}:this.dashboardClimate;
-    return dashboardSection({points:this.dashboardPoints,devices,monitors,alertDevices,energy:this.dashboardEnergy,water:this.dashboardWater,climate:climateView,deviceStates,sharedIds:new Set(sharedByDid.keys())},{account:this.session?.userId,homeId:snapshot.homeId,climateSources,climateSelected,onClimateDevice:did=>this.changePreferences({operation:'setClimateDevice',did}),historyUnavailable:this.dashboardHistoryUnavailable,onRefresh:()=>this.refreshDashboard(),onOpenDevice:did=>{const entry=sharedByDid.get(did);if(entry){void this.openPanel(entry.device,entry.home.id);return;}void this.openDesktopWidget(snapshot.homeId,did);},onToggleDevice:(did,on)=>void this.toggleDashboardSwitch(did,on,sharedByDid),statusFilter:this.homeStatusFilter,onDeviceStatusFilter:show=>{this.setDeviceStatusFilter(show);},alertSwitches:this.cameraAlertSwitches,onAlertSwitch:(did,on)=>this.cameraAlerts.setOn(did,on),alertDuration:this.cameraAlertDuration,onAlertDuration:value=>this.setCameraAlertDuration(value),applianceAlertSwitches:this.applianceAlertSwitches,onApplianceAlertSwitch:(did,on)=>this.applianceAlerts.setOn(did,on),applianceAlertDids:new Set(snapshot.devices.filter(device=>applianceAlertSupported(device)).map(device=>device.did)),
+    return dashboardSection({points:this.dashboardPoints,devices,monitors,alertDevices,energy:this.dashboardEnergy,water:this.dashboardWater,climate:climateView,deviceStates,sharedIds:new Set(sharedByDid.keys())},{account:this.session?.userId,homeId:snapshot.homeId,grid:this.gridState,gridSelected:this.gridSelectedId,onGridSelect:id=>{this.gridSelectedId=id;try{localStorage.setItem('mijia.desktop.grid.v1',id);}catch{/* 存不下也不影响这次切换 */}this.patchDashboard();},onGridChanged:state=>{this.gridState=state;this.gridSelectedId=pickAccount(state.accounts??[],this.gridSelectedId)?.id;this.patchDashboard();},onGridRefresh:()=>this.refreshDashboard(),climateSources,climateSelected,onClimateDevice:did=>this.changePreferences({operation:'setClimateDevice',did}),historyUnavailable:this.dashboardHistoryUnavailable,onRefresh:()=>this.refreshDashboard(),onOpenDevice:did=>{const entry=sharedByDid.get(did);if(entry){void this.openPanel(entry.device,entry.home.id);return;}void this.openDesktopWidget(snapshot.homeId,did);},onToggleDevice:(did,on)=>void this.toggleDashboardSwitch(did,on,sharedByDid),statusFilter:this.homeStatusFilter,onDeviceStatusFilter:show=>{this.setDeviceStatusFilter(show);},alertSwitches:this.cameraAlertSwitches,onAlertSwitch:(did,on)=>this.cameraAlerts.setOn(did,on),alertDuration:this.cameraAlertDuration,onAlertDuration:value=>this.setCameraAlertDuration(value),applianceAlertSwitches:this.applianceAlertSwitches,onApplianceAlertSwitch:(did,on)=>this.applianceAlerts.setOn(did,on),applianceAlertDids:new Set(snapshot.devices.filter(device=>applianceAlertSupported(device)).map(device=>device.did)),
     widgetPins:{
      supported:this.widgetSupport.supported,
      enabled:(this.widgetSupport.enabledDisplays??0)>0,
-     pinned:new Set<DashboardCard>(dashboardCardList.map(card=>card.id).filter(id=>this.widgetSupport.pins.some(pin=>pin.homeId===snapshot.homeId&&pin.did===`dashboard:${id}`))),
+     pinned:new Set<DashboardCard>(dashboardCardList.map(card=>card.id).filter((id):id is 'temperature'|'humidity'|'energy'|'water'=>id!=='grid'&&this.widgetSupport.pins.some(pin=>pin.homeId===snapshot.homeId&&pin.did===`dashboard:${id}`))),
      toggle:card=>this.toggleDashboardWidgetPin(card),
     }});
   }
   /** 首页统计卡固定/取消固定到桌面：和桌面卡片标题菜单里的切换共用同一份后端 pin 配置。 */
   private toggleDashboardWidgetPin(card:DashboardCard):void{
-    const snapshot=this.snapshot;if(!snapshot)return;
+    const snapshot=this.snapshot;if(!snapshot||card==='grid')return;
     const did=`dashboard:${card}`,pinned=this.widgetSupport.pins.find(pin=>pin.homeId===snapshot.homeId&&pin.did===did);
     const action=pinned?desktopWidgets.unpin(pinned.id):desktopWidgets.pinData(snapshot.homeId,snapshot.generation,card);
     void action.then(()=>this.refreshWidgetSupport()).catch(error=>{this.homeError=normalizeError(error);this.render();});
