@@ -5,7 +5,7 @@
 //! 登录参数整体走 AES-128-CBC 零填充（固定 key/iv），部分新版接口的 `data`
 //! 也是同一把钥匙加密的 Base64；登录用短信验证码换 `x-auth-token`，再用
 //! `custNumber` 头去查绑定的缴费户号、余额、逐日用电与年度账单。
-//! 这里只做读：不发短信以外的任何写请求，也不保存密码。
+//! 这里只做读：不发短信以外的任何写请求；国网登录密码用系统凭据库加密保存，登录态失效时用于自动重登。
 use crate::error::{AppError, Result};
 use aes::Aes128;
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
@@ -143,6 +143,32 @@ struct BillRow {
 impl Default for BillRow {
     fn default() -> Self {
         Self { month: String::new(), amount: None, kwh: None }
+    }
+}
+
+/// 国网登录密码用系统凭据库（Windows 凭据管理器 / macOS 钥匙串 / Linux Secret Service）加密保存，
+/// 登录态失效时读回来静默重登。keyring 不可用时保存/读取都静默降级，不影响登录本身。
+fn sgcc_password_entry(account: &str) -> std::result::Result<keyring::Entry, keyring::Error> {
+    keyring::Entry::new("io.mijiadesktop.client.sgcc.v1", account)
+}
+
+fn save_sgcc_password(account: &str, password: &str) {
+    if let Ok(entry) = sgcc_password_entry(account) {
+        let _ = entry.set_password(password);
+    }
+}
+
+fn load_sgcc_password(account: &str) -> Option<String> {
+    let entry = sgcc_password_entry(account).ok()?;
+    match entry.get_password() {
+        Ok(password) => Some(password),
+        Err(_) => None,
+    }
+}
+
+fn delete_sgcc_password(account: &str) {
+    if let Ok(entry) = sgcc_password_entry(account) {
+        let _ = entry.delete_credential();
     }
 }
 
@@ -809,10 +835,28 @@ async fn refresh_csg_account(client: &reqwest::Client, account: &mut GridAccount
     }
 }
 
+/// 用系统凭据库里加密保存的密码重新登录国网，换一个全新会话。
+async fn relogin_sgcc(client: &reqwest::Client, account: &GridAccount, password: &str) -> Result<sgcc::Session> {
+    sgcc::login(client, &account.phone, password).await
+}
+
 /// 刷新一个国网户号：令牌与访问令牌写回账号，余额/逐日/账单并入本地缓存。
 async fn refresh_sgcc_account(client: &reqwest::Client, account: &mut GridAccount) {
     let mut session = sgcc::Session::from_account(account);
-    let outcome = sgcc::fetch_snapshot(client, &mut session, &account.account_no).await;
+    let mut outcome = sgcc::fetch_snapshot(client, &mut session, &account.account_no).await;
+    // 登录态失效（换取授权码/访问令牌失败、-200/-201 等）时，用加密保存的密码静默重登一次，
+    // 成功后继续拉数据、不再提示；重登也失败时才把真实原因留给用户。
+    if matches!(&outcome, Err(error) if error.kind == "utilityAuth") {
+        if let Some(password) = load_sgcc_password(&account.phone) {
+            match relogin_sgcc(client, account, &password).await {
+                Ok(fresh) => {
+                    session = fresh;
+                    outcome = sgcc::fetch_snapshot(client, &mut session, &account.account_no).await;
+                }
+                Err(error) => outcome = Err(error),
+            }
+        }
+    }
     session.write_to(account);
     match outcome {
         Ok(snapshot) => {
@@ -914,7 +958,7 @@ pub async fn utility_csg_login(phone: String, code: String) -> Result<Value> {
     Ok(store_view(&store))
 }
 
-/// 国网账号密码登录：自动保存该账号下绑定的全部户号并各拉一次数据。密码只用于本次登录，不落盘。
+/// 国网账号密码登录：自动保存该账号下绑定的全部户号并各拉一次数据。密码会用系统凭据库加密保存，用于登录态失效后自动重登。
 #[tauri::command]
 pub async fn utility_sgcc_login(account: String, password: String) -> Result<Value> {
     let client = sgcc::client()?;
@@ -966,6 +1010,8 @@ pub async fn utility_sgcc_login(account: String, password: String) -> Result<Val
         }
     }
     store.accounts.extend(added);
+    // 登录成功后把密码加密存进系统凭据库，登录态失效时用于静默自动重登。
+    save_sgcc_password(&account, &password);
     {
         let _guard = STORE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         save_store(&store)?;
@@ -1005,7 +1051,18 @@ pub async fn utility_remove_account(id: String) -> Result<Value> {
         let _guard = STORE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         load_store()
     };
+    let removed = store.accounts.iter().find(|account| account.id == id).cloned();
     store.accounts.retain(|account| account.id != id);
+    if let Some(removed) = removed {
+        // 该账号名下没有其它国网户号时，一并清掉系统凭据库里加密保存的密码。
+        let still_bound = store
+            .accounts
+            .iter()
+            .any(|account| account.provider == "sgcc" && account.phone == removed.phone);
+        if !still_bound {
+            delete_sgcc_password(&removed.phone);
+        }
+    }
     {
         let _guard = STORE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         save_store(&store)?;

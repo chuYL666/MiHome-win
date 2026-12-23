@@ -5,7 +5,7 @@
 //! 之后的每个请求都是 SM4-CBC-PKCS7 密文 + SM3(cipher+timestamp) 摘要的信封；
 //! 登录走账号 + MD5 大写密码摘要（站点题目挑战时自动补一次应答），再拿登录
 //! 令牌换 PKCE 授权的 bearer，业务接口（户号 / 余额 / 年账单 / 日用电）都带
-//! `_access_token`、`_t` 半段令牌。这里只做读，不保存密码。
+//! `_access_token`、`_t` 半段令牌。这里只做读；登录密码由上层用系统凭据库加密保存，用于登录态失效后自动重登。
 use super::*;
 use md5::{Digest as _, Md5};
 use sm3::Digest as _;

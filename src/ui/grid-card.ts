@@ -364,7 +364,7 @@ export function openGridDialog(state:UtilityState,options:GridCardOptions={},ser
    passwordInput.autocomplete='current-password';
    passwordLabelEl.append(passwordInput);
 
-   const hint=element('p','grid-dialog-hint','用「网上国网」的账号密码登录，密码只用于这次登录校验、不会保存。登录成功后自动读取该账号下绑定的全部户号与逐日用电；国网每天尝试次数有限，密码错误或遇到安全验证请稍后再试。');
+   const hint=element('p','grid-dialog-hint','用「网上国网」的账号密码登录，密码会加密保存在本机系统凭据库，用于登录态失效后自动续期，不用反复登录。登录成功后自动读取该账号下绑定的全部户号与逐日用电；国网每天尝试次数有限，密码错误或遇到安全验证请稍后再试。');
 
    form.append(accountLabelEl,passwordLabelEl,hint,error);
    footer.append(cancel,submit);
