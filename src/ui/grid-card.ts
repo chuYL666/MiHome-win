@@ -120,7 +120,6 @@ export function gridCard(state:UtilityState|undefined,options:GridCardOptions={}
   if(summary.monthKwh!==null)parts.push(`本月 ${formatKwh(summary.monthKwh)} kWh`);
   if(summary.balance!==null)parts.push(`余额 ¥${formatMoney(summary.balance)}`);
   if(summary.arrears!==null&&summary.arrears>0)parts.push(`欠费 ¥${formatMoney(summary.arrears)}`);
-  parts.push(`${providerName(account.provider)} · 尾号${account.accountNo.slice(-4)}`);
   card.append(element('p','dashboard-energy-sub',parts.join(' · ')));
 
   if(account.lastError){
