@@ -2023,9 +2023,10 @@ export class App {
     this.dashboardHistoryTimer=setInterval(()=>{void this.loadDashboardHistory(true);},2*60*1000);
     // 进首页就自己拉一次，不让用户先点「立即刷新」才看到用电/用水图表。
     void this.loadDashboardHistory(true);
-    // 电网用电按天出数：先读本地缓存立刻显示，每 30 分钟联网刷新一次。
+    // 电网用电按天出数：先读本地缓存立刻显示，每 6 小时联网刷新一次。
+    // 国网登录令牌寿命很短，刷新一次就要重登一次；刷新太勤会撞上每日登录次数上限（RK001）。
     if(this.gridTimer)clearInterval(this.gridTimer);
-    this.gridTimer=setInterval(()=>{void this.loadGridState(true);},30*60*1000);
+    this.gridTimer=setInterval(()=>{void this.loadGridState(true);},6*60*60*1000);
     void this.loadGridState(false);
   }
   /** 电网账号：先读本地缓存的账号与逐日用电，需要时再联网刷新；失败保留旧数据。 */

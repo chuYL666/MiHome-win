@@ -74,6 +74,9 @@ struct GridAccount {
     access_token: String,
     access_deadline: i64,
     token_expires_at: i64,
+    /// 国网自动重登的冷却截止时间（秒）：重登失败后到点前不再尝试登录，
+    /// 避免把国网每日登录次数上限（RK001）用完。
+    relogin_after: i64,
     user_info: String,
     cust_number: String,
     account_no: String,
@@ -102,6 +105,7 @@ impl Default for GridAccount {
             access_token: String::new(),
             access_deadline: 0,
             token_expires_at: 0,
+            relogin_after: 0,
             user_info: String::new(),
             cust_number: String::new(),
             account_no: String::new(),
@@ -840,20 +844,44 @@ async fn relogin_sgcc(client: &reqwest::Client, account: &GridAccount, password:
     sgcc::login(client, &account.phone, password).await
 }
 
+/// 国网自动重登失败后的冷却截止时间（秒）。国网登录接口有每日次数上限（RK001），
+/// 失败后不能每次刷新都重试，否则会把当天的额度耗光。
+fn relogin_cooldown_until(error: &AppError) -> i64 {
+    let now = now_secs();
+    if error.message.contains("RK001") || error.message.contains("今日尝试次数已达上限") {
+        // 每日上限按自然日重置：到次日 00:05（本地时间）再允许自动重登。
+        let tomorrow = Local::now().date_naive() + chrono::Days::new(1);
+        return tomorrow
+            .and_hms_opt(0, 5, 0)
+            .and_then(|at| at.and_local_timezone(Local).single())
+            .map(|at| at.timestamp())
+            .unwrap_or(now + 3600);
+    }
+    now + 3600
+}
+
 /// 刷新一个国网户号：令牌与访问令牌写回账号，余额/逐日/账单并入本地缓存。
 async fn refresh_sgcc_account(client: &reqwest::Client, account: &mut GridAccount) {
     let mut session = sgcc::Session::from_account(account);
     let mut outcome = sgcc::fetch_snapshot(client, &mut session, &account.account_no).await;
     // 登录态失效（换取授权码/访问令牌失败、-200/-201 等）时，用加密保存的密码静默重登一次，
     // 成功后继续拉数据、不再提示；重登也失败时才把真实原因留给用户。
+    // 重登失败后进入冷却（RK001 到次日，其余 1 小时），冷却期内不再打登录接口，
+    // 避免把国网每日登录次数额度耗光。
     if matches!(&outcome, Err(error) if error.kind == "utilityAuth") {
-        if let Some(password) = load_sgcc_password(&account.phone) {
+        if now_secs() < account.relogin_after && account.last_error.is_some() {
+            outcome = Err(transient(account.last_error.clone().unwrap_or_default()));
+        } else if let Some(password) = load_sgcc_password(&account.phone) {
             match relogin_sgcc(client, account, &password).await {
                 Ok(fresh) => {
                     session = fresh;
+                    account.relogin_after = 0;
                     outcome = sgcc::fetch_snapshot(client, &mut session, &account.account_no).await;
                 }
-                Err(error) => outcome = Err(error),
+                Err(error) => {
+                    account.relogin_after = relogin_cooldown_until(&error);
+                    outcome = Err(error);
+                }
             }
         }
     }
