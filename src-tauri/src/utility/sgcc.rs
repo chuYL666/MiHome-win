@@ -692,10 +692,23 @@ pub(super) async fn login(client: &reqwest::Client, account: &str, password: &st
 /// 调一个业务接口，返回解密后的响应 JSON；要求网关与业务结果码都成功。
 async fn call(client: &reqwest::Client, session: &mut Session, api: &str, payload_value: &Value) -> Result<Value> {
     ensure_bearer(client, session).await?;
-    let plain = post_envelope(client, api, payload_value, session, true, now_ms()).await?;
-    let code = text(&plain, &["code"]);
+    let mut plain = post_envelope(client, api, payload_value, session, true, now_ms()).await?;
+    let mut code = text(&plain, &["code"]);
     if code == "-200" || code == "-201" {
         return Err(auth(format!("国家电网登录已失效（code={code}），请重新登录")));
+    }
+    // 网关回 10002 通常表示访问令牌已被服务端提前回收：清掉本地 access_token，
+    // 用登录令牌重新换一次 bearer 后重试一次业务请求；若登录令牌也已失效，
+    // ensure_bearer 会走 auth 分类，由上层触发「密码重登」链路。
+    if code == "10002" && !session.token.is_empty() {
+        session.access_token.clear();
+        session.access_deadline = 0;
+        ensure_bearer(client, session).await?;
+        plain = post_envelope(client, api, payload_value, session, true, now_ms()).await?;
+        code = text(&plain, &["code"]);
+        if code == "-200" || code == "-201" {
+            return Err(auth(format!("国家电网登录已失效（code={code}），请重新登录")));
+        }
     }
     if !check_ok(&plain) {
         let message = message_of(&plain);
