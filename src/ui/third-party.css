@@ -21,11 +21,22 @@
 .third-party-toolbar-actions { display:flex; gap:6px; margin-left:auto; }
 
 .third-party-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:12px; }
-.third-party-card { display:flex; flex-direction:column; align-items:stretch; gap:6px; padding:14px; text-align:left; border-radius:14px; border:1px solid var(--border-subtle,#363c40); background:var(--surface-card,#202427); color:var(--text-primary,#edf0f2); cursor:pointer; }
+.third-party-card { position:relative; display:block; padding:0; text-align:left; border-radius:14px; border:1px solid var(--border-subtle,#363c40); background:var(--surface-card,#202427); color:var(--text-primary,#edf0f2); }
 .third-party-card:hover { background:var(--surface-hover,#2c3338); }
+.third-party-card.is-power-on { border-color:#0dce9566; }
 .third-party-card.is-offline { opacity:.62; }
-.third-party-card-top { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.third-party-card-open { position:absolute; inset:0; z-index:0; padding:0; border:0; border-radius:inherit; background:transparent; cursor:pointer; }
+.third-party-card-open:focus-visible { outline:2px solid var(--focus-ring,#50c0df); outline-offset:2px; }
+.third-party-card-body { position:relative; display:flex; flex-direction:column; gap:6px; padding:14px; pointer-events:none; }
+.third-party-card-top { display:flex; align-items:flex-start; justify-content:space-between; gap:8px; }
 .third-party-card-name { font-size:14.5px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* 卡片右上角电源快捷开关：和小米设备卡片右上角的圆形开关一致 */
+.third-party-card-power { pointer-events:auto; position:relative; z-index:1; display:grid; place-items:center; flex:none; width:30px; height:30px; margin:-4px -4px 0 0; padding:0; border:0; border-radius:50%; background:var(--surface-hover,#333a3f); color:#aeb8bf; cursor:pointer; transition:background .15s ease, color .15s ease, transform .12s ease; }
+.third-party-card-power .icon { width:16px; height:16px; stroke-width:2.2; }
+.third-party-card-power:hover:not(:disabled) { transform:scale(.96); }
+.third-party-card-power:active:not(:disabled) { transform:scale(.84); }
+.third-party-card-power.is-on { background:#0dce95; color:#fff; box-shadow:0 4px 12px #0dce9540; }
+.third-party-card-power:disabled { opacity:.5; cursor:default; }
 .third-party-card-model { font-size:11.5px; color:var(--text-muted,#8a939b); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .third-party-card-summary { font-size:12px; color:var(--text-secondary,#adb5bb); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .third-party-status { flex:none; display:inline-flex; align-items:center; gap:5px; font-size:11px; font-weight:500; color:var(--text-muted,#8a939b); }

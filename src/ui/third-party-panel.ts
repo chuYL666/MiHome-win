@@ -1,6 +1,7 @@
 import {haierSwitchOn, haierValueText, type HaierAttribute, type HaierDevice, type HaierSnapshot} from '../haier';
 import type {MideaControl, MideaDevice, MideaSnapshot} from '../midea';
 import {element} from './dom';
+import {icon} from '../icons';
 import './third-party.css';
 
 interface ControlHost {
@@ -31,6 +32,43 @@ export interface MideaHost extends ControlHost {
 }
 
 const onlineBadge = (online: boolean): HTMLElement => element('span', `third-party-status${online ? ' is-online' : ''}`, online ? '在线' : '离线');
+
+/** 卡片上的圆形电源快捷开关，和小米设备卡片右上角的开关一致。 */
+function cardPowerSwitch(host: ControlHost, deviceId: string, online: boolean, name: string, on: boolean): HTMLButtonElement {
+  const active = on && online;
+  const toggle = element('button', `third-party-card-power${active ? ' is-on' : ''}`, icon('power'));
+  toggle.type = 'button';
+  toggle.setAttribute('role', 'switch');
+  toggle.setAttribute('aria-checked', String(active));
+  toggle.setAttribute('aria-label', `${on ? '关闭' : '打开'}电源`);
+  toggle.disabled = !online || host.busy();
+  for (const event of ['pointerdown', 'pointerup', 'click', 'dblclick', 'contextmenu', 'keydown'] as const) toggle.addEventListener(event, e => e.stopPropagation());
+  toggle.addEventListener('click', () => { void host.control(deviceId, {[name]: !on}); });
+  return toggle;
+}
+
+function haierPowerAttribute(device: HaierDevice): HaierAttribute | undefined {
+  const attrs = device.attributes.filter(attribute => attribute.kind === 'switch');
+  return attrs.find(attribute => /电源|开关|power/i.test(`${attribute.name} ${attribute.desc}`)) ?? attrs[0];
+}
+
+function mideaPowerControl(device: MideaDevice): MideaControl | undefined {
+  if (!device.supported) return undefined;
+  const controls = device.controls.filter(control => control.kind === 'switch');
+  return controls.find(control => /电源|开关|power/i.test(`${control.name} ${control.label}`)) ?? controls[0];
+}
+
+function cardShell(device: { id: string; name: string; online: boolean }, top: HTMLElement, model: string, summary: string, powerOn: boolean, onOpen: () => void): HTMLElement {
+  const open = element('button', 'third-party-card-open'); open.type = 'button';
+  open.setAttribute('aria-label', `打开 ${device.name}`);
+  open.addEventListener('click', onOpen);
+  const card = element('article', `third-party-card${device.online ? '' : ' is-offline'}${powerOn ? ' is-power-on' : ''}`, open,
+    element('div', 'third-party-card-body',
+      top,
+      element('span', 'third-party-card-model', model),
+      element('span', 'third-party-card-summary', summary)));
+  return card;
+}
 
 function summaryValues(device: HaierDevice): string {
   const sensors = device.attributes.filter(attribute => attribute.kind === 'sensor').slice(0, 3);
@@ -113,13 +151,11 @@ function haierSection(host: ThirdPartyHost): HTMLElement {
   }
   const grid = element('div', 'third-party-grid');
   for (const device of state.devices) {
-    const card = element('button', `third-party-card${device.online ? '' : ' is-offline'}`,
-      element('span', 'third-party-card-top', element('strong', 'third-party-card-name', device.name), onlineBadge(device.online)),
-      element('span', 'third-party-card-model', device.productName || device.productCode || '海尔设备'),
-      element('span', 'third-party-card-summary', summaryValues(device)));
-    card.type = 'button';
-    card.addEventListener('click', () => host.openDevice(device.id));
-    grid.append(card);
+    const power = haierPowerAttribute(device);
+    const powerOn = !!power && device.online && haierSwitchOn(power.value);
+    const top = element('span', 'third-party-card-top', element('strong', 'third-party-card-name', device.name),
+      power ? cardPowerSwitch(host, device.id, device.online, power.name, haierSwitchOn(power.value)) : onlineBadge(device.online));
+    grid.append(cardShell(device, top, device.productName || device.productCode || '海尔设备', summaryValues(device), powerOn, () => host.openDevice(device.id)));
   }
   section.append(grid);
   return section;
@@ -154,13 +190,11 @@ function mideaSection(host: MideaHost): HTMLElement {
   const grid = element('div', 'third-party-grid');
   for (const device of state.devices) {
     const typeText = device.kind ? `美的 ${device.kind}${device.supported ? '' : '（暂不支持控制）'}` : '美的设备';
-    const card = element('button', `third-party-card${device.online ? '' : ' is-offline'}`,
-      element('span', 'third-party-card-top', element('strong', 'third-party-card-name', device.name), onlineBadge(device.online)),
-      element('span', 'third-party-card-model', device.model || typeText),
-      element('span', 'third-party-card-summary', device.error && !device.online ? device.error : mideaSummary(device)));
-    card.type = 'button';
-    card.addEventListener('click', () => host.openDevice(device.id));
-    grid.append(card);
+    const power = mideaPowerControl(device);
+    const powerOn = !!power && device.online && !!power.on;
+    const top = element('span', 'third-party-card-top', element('strong', 'third-party-card-name', device.name),
+      power ? cardPowerSwitch(host, device.id, device.online, power.name, !!power.on) : onlineBadge(device.online));
+    grid.append(cardShell(device, top, device.model || typeText, device.error && !device.online ? device.error : mideaSummary(device), powerOn, () => host.openDevice(device.id)));
   }
   section.append(grid);
   return section;

@@ -43,8 +43,8 @@ function svgIcon(kind: 'music' | 'previous' | 'next' | 'play' | 'pause' | 'volum
 export function mountMusicPanel(container: HTMLElement, options: MusicPanelOptions): MusicPanelHandle {
   let open = false, sliding = false, pendingVolume: number | undefined, ticker: ReturnType<typeof setInterval> | undefined;
 
-  const label = element('span', 'desktop-music-label', '音乐');
-  const button = element('button', 'desktop-music-action', svgIcon('music'), label);
+  // 标题栏只保留音乐图标，文字放到悬停提示和无障碍标签里。
+  const button = element('button', 'desktop-music-action', svgIcon('music'));
   button.type = 'button'; button.hidden = true;
   button.setAttribute('aria-label', '音乐播放控制'); button.setAttribute('aria-haspopup', 'dialog'); button.setAttribute('aria-expanded', 'false');
   button.title = '音乐';
@@ -89,7 +89,7 @@ export function mountMusicPanel(container: HTMLElement, options: MusicPanelOptio
     const playback = speakerPlayback(player);
     const playing = playback === 'playing';
     button.classList.toggle('is-playing', playing);
-    label.textContent = playing ? '音乐 · 播放中' : '音乐';
+    button.setAttribute('aria-label', playing ? '音乐播放控制（播放中）' : '音乐播放控制');
     button.title = playing ? `音乐：${player?.title?.trim() || '正在播放'}` : '音乐';
     if (!open) return;
     if (sliding) return;
