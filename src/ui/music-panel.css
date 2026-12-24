@@ -44,3 +44,5 @@
 .music-volume-pop { position:absolute; z-index:2; bottom:42px; left:0; width:180px; padding:10px 12px; border-radius:12px; border:1px solid var(--border-subtle,#2f3539); background:var(--surface-raised,#2a2f33); box-shadow:0 10px 26px #0008; }
 .music-volume-range { width:100%; accent-color:#7766ff; cursor:pointer; }
 .music-error { margin:0; font-size:11.5px; color:var(--status-error,#ff8c85); }
+/* 标题栏里音乐入口固定在通知铃铛左侧 */
+.desktop-window-actions .desktop-music-action{order:-1;}

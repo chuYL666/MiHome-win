@@ -912,11 +912,22 @@ export class App {
   }
 
   private accountAvatar(className:string):HTMLElement{
-    const avatar=element('span',className,this.accountProfile?.displayName?.slice(0,1)||'Mi');
+    // 标题栏头像只显示账号头像图片，拿不到资料/图片时用默认人像图标兜底，不显示昵称首字。
+    const fallback=():Node=>{
+      const initial=this.accountProfile?.displayName?.slice(0,1)||'Mi';
+      if(className!=='home-account-avatar'||!document.body.classList.contains('desktop-framed'))return document.createTextNode(initial);
+      const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
+      svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('class','account-avatar-fallback');svg.setAttribute('aria-hidden','true');svg.setAttribute('fill','currentColor');
+      svg.innerHTML='<circle cx="12" cy="8.2" r="4.2"/><path d="M3.6 21a8.4 8.4 0 0 1 16.8 0Z"/>';
+      return svg;
+    };
+    const avatar=element('span',className);
+    avatar.append(fallback());
+    const applyFallback=()=>{avatar.replaceChildren(fallback());avatar.dataset.avatarLoaded='false';};
     if(this.accountProfile?.avatarUrl){
       const image=element('img');image.src=this.accountProfile.avatarUrl;image.alt='';image.referrerPolicy='no-referrer';
       image.addEventListener('load',()=>{avatar.dataset.avatarLoaded='true';});
-      image.addEventListener('error',()=>{image.remove();avatar.textContent=this.accountProfile?.displayName?.slice(0,1)||'Mi';avatar.dataset.avatarLoaded='false';});
+      image.addEventListener('error',()=>{image.remove();applyFallback();});
       avatar.replaceChildren(image);
     }
     return avatar;
@@ -1416,24 +1427,24 @@ export class App {
     main.inert=!!this.context;
     main.dataset.localPending=String(this.preferences.pendingCount);main.dataset.localPreferencesReady=String(!!this.preferences.view);
     const top = element('div', 'home-topbar');
-    const account = button('', 'home-account', () => { this.accountMenuOpen = !this.accountMenuOpen; this.homeMenuOpen=false;this.deviceMenu=undefined;this.render();if(this.accountMenuOpen)this.root.querySelector<HTMLButtonElement>('.account-menu button')?.focus({preventScroll:true}); });
-    account.setAttribute('aria-label', '小米账号');
-    account.setAttribute('aria-haspopup','menu');account.setAttribute('aria-expanded',String(this.accountMenuOpen));if(this.accountMenuOpen)account.setAttribute('aria-controls','account-actions-menu');
+    // 桌面端头像已挪到标题栏左侧：点它直接展开家庭切换，不再弹账号菜单（设置/小组件仍在标题栏按钮上）。
+    const titleHomeBar=!!document.querySelector('.desktop-title-home');
+    const account = button('', 'home-account', () => {
+      if(titleHomeBar){this.homeMenuOpen=!this.homeMenuOpen;this.accountMenuOpen=false;this.deviceMenu=undefined;this.render();if(this.homeMenuOpen)this.root.querySelector<HTMLButtonElement>('.home-menu .chosen,.home-menu button')?.focus({preventScroll:true});return;}
+      this.accountMenuOpen=!this.accountMenuOpen;this.homeMenuOpen=false;this.deviceMenu=undefined;this.render();if(this.accountMenuOpen)this.root.querySelector<HTMLButtonElement>('.account-menu button')?.focus({preventScroll:true});
+    });
+    account.setAttribute('aria-label',titleHomeBar?'切换家庭':'小米账号');
+    account.setAttribute('aria-haspopup','menu');
+    if(titleHomeBar){account.setAttribute('aria-expanded',String(this.homeMenuOpen));if(this.homeMenuOpen)account.setAttribute('aria-controls','home-switcher-menu');}
+    else{account.setAttribute('aria-expanded',String(this.accountMenuOpen));if(this.accountMenuOpen)account.setAttribute('aria-controls','account-actions-menu');}
     if(this.profileError)account.setAttribute('aria-description','账号资料暂时不可用');
     account.append(this.accountAvatar('home-account-avatar'));
     const picker = button(this.currentHome()?.name ?? (this.homesLoading ? '正在加载家庭' : '我的家庭'), 'home-title', () => { this.homeMenuOpen = !this.homeMenuOpen; this.render();if(this.homeMenuOpen)this.root.querySelector<HTMLButtonElement>('.home-menu .chosen,.home-menu button')?.focus({preventScroll:true}); });
     picker.append(officialIcon('home:dropdown'));picker.setAttribute('aria-haspopup','menu'); picker.setAttribute('aria-expanded', String(this.homeMenuOpen));if(this.homeMenuOpen)picker.setAttribute('aria-controls','home-switcher-menu');
     for(const [trigger,selector]of [[picker,'.home-menu'],[account,'.account-menu']]as const)trigger.addEventListener('keydown',event=>{if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();event.stopPropagation();if(trigger.getAttribute('aria-expanded')!=='true')trigger.click();this.root.querySelector<HTMLButtonElement>(`${selector} .chosen,${selector} button`)?.focus({preventScroll:true});}});
-    // The wall lives in its own window, so this is the shortest way back to it
-    // from the household page without leaving the room.
-    const monitorEntry = button('', 'home-monitor', () => { void this.beginMonitor(); });
-    monitorEntry.append(officialIcon('grid'));
-    monitorEntry.setAttribute('aria-label','打开监控窗口');
-    monitorEntry.setAttribute('aria-description',this.monitorRunning?'切换到已打开的监控窗口':'在独立窗口中查看多路监控画面');
-    monitorEntry.classList.toggle('is-open',this.monitorRunning);
-    monitorEntry.hidden=!this.session?.loggedIn;
+    // 欢迎语右侧只保留头像（已挪到标题栏）；九宫格监控入口按需求去掉。
     const actions = element('div', 'home-actions');
-    actions.append(monitorEntry,account);
+    actions.append(account);
     // 家庭名右边是问候语和日期时钟：秒数每秒走一格，但只换这几段文字，不整页重绘。
     const greeting = element('div', 'home-greeting');
     // 第三行：农历 + 当前电脑所在地区的实时天气（取不到天气就只留农历）。
@@ -1455,14 +1466,14 @@ export class App {
     const rooms = element('nav', 'room-tabs'); rooms.setAttribute('aria-label', '房间');
     rooms.append(button('场景',`room-tab${this.roomId==='@scenes'?' active':''}`,()=>{this.roomId='@scenes';this.render();void this.scenes.load();void this.scenes.loadEnvironment(this.sceneDevices());}));
     rooms.append(button('全屋', `room-tab${this.roomId === '*' ? ' active' : ''}`, () => { this.roomId = '*'; this.render(); }));
+    // 第三方智能（海尔智家、美的美居等）紧跟「全屋」之后，和房间标签放在同一排，不用横向滚动就能看到。
+    rooms.append(button('第三方智能', `room-tab${this.roomId === '@third-party' ? ' active' : ''}`, () => { this.roomId = '@third-party'; this.thirdPartyDeviceId=undefined; this.thirdPartyProvider=undefined; void this.loadHaier(true); void this.loadMidea(true); this.render(); }));
     for (const room of orderedRooms(this.currentHome()?.rooms ?? [], this.snapshot?.order)) rooms.append(button(room.name, `room-tab${this.roomId === room.id ? ' active' : ''}`, () => { this.roomId = room.id; this.render(); }));
     if (devices.some(device => !device.roomId || !this.currentHome()?.rooms.some(room => room.id === device.roomId))) rooms.append(button('未分配', `room-tab${this.roomId === '?' ? ' active' : ''}`, () => { this.roomId = '?'; this.render(); }));
     // 共享设备作为独立标签放在房间栏末尾，和房间标签同款样式。
     // 点进去只看别人共享过来的设备，全屋视图仍会把它们并进网格一起显示。
     const sharedCount=this.sharedMap().size;
     if(sharedCount)rooms.append(button('共享设备', `room-tab${this.roomId === '@shared' ? ' active' : ''}`, () => { this.roomId = '@shared'; this.render(); }));
-    // 第三方智能（海尔智家等）固定放在房间栏最后，和共享设备并列。
-    rooms.append(button('第三方智能', `room-tab${this.roomId === '@third-party' ? ' active' : ''}`, () => { this.roomId = '@third-party'; this.thirdPartyDeviceId=undefined; void this.loadHaier(true); void this.loadMidea(true); this.render(); }));
     bindScrollStrip(rooms);main.append(rooms);
     const content = element('div', 'home-content');
     content.tabIndex=0;content.setAttribute('aria-label',this.roomId==='@scenes'?'家庭场景':'设备列表');

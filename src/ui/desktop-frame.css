@@ -32,6 +32,7 @@
 .desktop-title-home .home-account{display:grid;place-items:center;flex:none;width:28px;height:28px;max-width:none;padding:0;border-radius:50%;background:#ffffff1c;color:var(--text-primary,#edf0f2);}
 .desktop-title-home .home-account:hover{background:var(--surface-hover,#353c41);}
 .desktop-title-home .home-account-avatar{width:28px;height:28px;background:transparent;font-size:11px;}
+.desktop-title-home .home-account-avatar svg{width:17px;height:17px;opacity:.92;}
 .desktop-title-home .home-title{display:inline-flex;align-items:center;gap:5px;flex:0 1 auto;min-width:0;max-width:220px;height:28px;padding:0 10px 0 9px;border-radius:14px;background:#ffffff14;color:var(--text-primary,#edf0f2);font-size:13px;font-weight:500;line-height:1;white-space:nowrap;}
 .desktop-title-home .home-title:hover{background:var(--surface-hover,#353c41);}
 .desktop-title-home .home-title .icon{width:11px;height:11px;flex:none;fill:currentColor;opacity:.72;}
@@ -39,3 +40,8 @@
 /* 家庭/账号菜单挂在标题栏按钮下方（原来挂在内容区顶栏下面）。 */
 .desktop-framed .home-menu{position:fixed;z-index:230;top:calc(var(--desktop-title-height) + 4px);left:104px;}
 .desktop-framed .account-menu{position:fixed;z-index:230;top:calc(var(--desktop-title-height) + 4px);right:10px;}
+
+/* 桌面标题栏模式：首页右上只留问候语，右边缘与下方卡片对齐 */
+.desktop-framed .home-actions{display:none;}
+.desktop-framed .home-topbar{height:auto;min-height:80px;gap:0;padding:24px 0 0 8px;}
+.desktop-framed .home-greeting{margin-right:0;}
