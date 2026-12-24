@@ -72,6 +72,8 @@ cbc = { version = "0.1.2", features = ["alloc"] }
 md-5 = "0.10"
 chrono = { version = "=0.4.45", default-features = false, features = ["clock", "std"] }
 tauri-plugin-notification = { version = "2.8.1", optional = true }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3.6.3", features = ["apple-native"] }

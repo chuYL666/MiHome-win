@@ -16,6 +16,8 @@ pub mod camera_decode;
 mod appliance_alert;
 #[cfg(feature = "desktop")]
 mod camera_alert;
+mod haier;
+mod midea;
 pub mod capabilities;
 pub mod ceiling_fan;
 pub mod cloud;
@@ -1489,6 +1491,8 @@ mod desktop {
                 crate::app_runtime::Runtime::install(app.handle())
                     .map_err(|e| std::io::Error::other(e.message))?;
                 crate::camera_alert::install(app.handle());
+                crate::haier::install(app.handle());
+                crate::midea::install(app.handle());
                 crate::desktop_widgets::Widgets::install(app.handle())
                     .map_err(|e| std::io::Error::other(e.message))?;
                 crate::app_update::Updates::install(app.handle())
@@ -1631,6 +1635,16 @@ mod desktop {
                 crate::camera_alert::camera_alert_inbox_mark_read,
                 crate::camera_alert::camera_alert_inbox_dismiss,
                 crate::camera_alert::camera_alert_inbox_clear,
+                crate::haier::haier_snapshot,
+                crate::haier::haier_login,
+                crate::haier::haier_logout,
+                crate::haier::haier_refresh,
+                crate::haier::haier_set,
+                crate::midea::midea_snapshot,
+                crate::midea::midea_login,
+                crate::midea::midea_logout,
+                crate::midea::midea_refresh,
+                crate::midea::midea_set,
                 crate::appliance_alert::appliance_alert_notify,
                 vacuum,
                 vacuum_map,

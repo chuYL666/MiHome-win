@@ -1,0 +1,62 @@
+.third-party-room { display:flex; flex-direction:column; gap:16px; padding:4px 8px 24px; color:var(--text-primary,#edf0f2); }
+.third-party-heading h2 { margin:0; font-size:20px; font-weight:600; }
+.third-party-heading p { margin:6px 0 0; font-size:12.5px; color:var(--text-secondary,#adb5bb); }
+.third-party-loading, .third-party-empty { margin:8px 0; font-size:13px; color:var(--text-secondary,#adb5bb); }
+.third-party-error { margin:0; font-size:12.5px; color:var(--status-error,#ff8c85); }
+
+.third-party-login { display:flex; flex-direction:column; gap:12px; max-width:420px; padding:20px; border-radius:16px; border:1px solid var(--border-subtle,#363c40); background:var(--surface-card,#202427); }
+.third-party-login-title { display:flex; align-items:center; gap:8px; font-size:16px; font-weight:600; }
+.third-party-brand-dot { width:10px; height:10px; border-radius:50%; background:linear-gradient(135deg,#2f7cf6,#38b6ff); }
+.third-party-hint { margin:0; font-size:12px; line-height:1.7; color:var(--text-secondary,#adb5bb); }
+.third-party-field { display:flex; flex-direction:column; gap:6px; font-size:12px; color:var(--text-secondary,#adb5bb); }
+.third-party-input { height:38px; padding:0 12px; border-radius:10px; border:1px solid var(--border-subtle,#363c40); background:var(--surface-input,#191d20); color:var(--text-primary,#edf0f2); font-size:14px; }
+.third-party-input:focus-visible { outline:2px solid var(--focus-ring,#50c0df); outline-offset:1px; }
+.third-party-submit { align-self:flex-start; padding:8px 22px; }
+
+.third-party-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:10px; font-size:12.5px; color:var(--text-secondary,#adb5bb); }
+.third-party-account { font-weight:600; color:var(--text-primary,#edf0f2); }
+.third-party-gateway { display:inline-flex; align-items:center; gap:6px; }
+.third-party-gateway::before { content:''; width:7px; height:7px; border-radius:50%; background:#8a939b; }
+.third-party-gateway.is-online::before { background:#3fd08b; }
+.third-party-toolbar-actions { display:flex; gap:6px; margin-left:auto; }
+
+.third-party-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:12px; }
+.third-party-card { display:flex; flex-direction:column; align-items:stretch; gap:6px; padding:14px; text-align:left; border-radius:14px; border:1px solid var(--border-subtle,#363c40); background:var(--surface-card,#202427); color:var(--text-primary,#edf0f2); cursor:pointer; }
+.third-party-card:hover { background:var(--surface-hover,#2c3338); }
+.third-party-card.is-offline { opacity:.62; }
+.third-party-card-top { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.third-party-card-name { font-size:14.5px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.third-party-card-model { font-size:11.5px; color:var(--text-muted,#8a939b); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.third-party-card-summary { font-size:12px; color:var(--text-secondary,#adb5bb); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.third-party-status { flex:none; display:inline-flex; align-items:center; gap:5px; font-size:11px; font-weight:500; color:var(--text-muted,#8a939b); }
+.third-party-status::before { content:''; width:6px; height:6px; border-radius:50%; background:#8a939b; }
+.third-party-status.is-online { color:#69d5ab; }
+.third-party-status.is-online::before { background:#3fd08b; }
+
+.third-party-device-page { display:flex; flex-direction:column; gap:14px; padding:4px 8px 24px; color:var(--text-primary,#edf0f2); }
+.third-party-back { align-self:flex-start; border:0; border-radius:8px; padding:5px 10px; background:transparent; color:var(--text-secondary,#adb5bb); font-size:12.5px; cursor:pointer; }
+.third-party-back:hover { background:var(--surface-hover,#2c3338); color:var(--text-primary,#edf0f2); }
+.third-party-device-head { display:flex; flex-direction:column; gap:8px; }
+.third-party-device-title { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+.third-party-device-title h2 { margin:0; font-size:20px; font-weight:600; }
+.third-party-device-model { font-size:12px; color:var(--text-muted,#8a939b); }
+.third-party-section { display:flex; flex-direction:column; gap:2px; padding:8px 14px; border-radius:14px; border:1px solid var(--border-subtle,#363c40); background:var(--surface-card,#202427); }
+.third-party-section h3 { margin:6px 0 4px; font-size:12px; font-weight:600; letter-spacing:.5px; color:var(--text-muted,#8a939b); }
+.third-party-attr { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:46px; padding:6px 0; border-top:1px solid var(--border-subtle,#363c40); }
+.third-party-section h3 + .third-party-attr { border-top:0; }
+.third-party-attr-label { font-size:13.5px; color:var(--text-primary,#edf0f2); }
+.third-party-attr-value { font-size:13.5px; color:var(--text-secondary,#adb5bb); }
+.third-party-switch { position:relative; display:inline-flex; align-items:center; gap:6px; min-width:64px; height:28px; padding:0 10px 0 32px; border:0; border-radius:14px; background:var(--surface-hover,#333a3f); color:var(--text-secondary,#adb5bb); font-size:12px; cursor:pointer; }
+.third-party-switch-thumb { position:absolute; left:4px; top:5px; width:18px; height:18px; border-radius:50%; background:#c3cad0; transition:left .15s ease,background .15s ease; }
+.third-party-switch.is-on { background:#2f7cf6; color:#fff; }
+.third-party-switch.is-on .third-party-switch-thumb { left:40px; background:#fff; }
+.third-party-switch:disabled { opacity:.5; cursor:default; }
+.third-party-select, .third-party-number { height:34px; padding:0 10px; border-radius:9px; border:1px solid var(--border-subtle,#363c40); background:var(--surface-input,#191d20); color:var(--text-primary,#edf0f2); font-size:13px; }
+.third-party-select { min-width:150px; max-width:60%; }
+.third-party-number { width:96px; }
+.third-party-number-row { display:inline-flex; align-items:center; gap:6px; }
+.third-party-select:disabled, .third-party-number:disabled { opacity:.55; }
+/* 第三方智能：多品牌分区（海尔智家 / 美的美居） */
+.third-party-provider { display:flex; flex-direction:column; gap:12px; }
+.third-party-provider + .third-party-provider { padding-top:18px; border-top:1px solid var(--border-subtle,#363c40); }
+.third-party-brand-dot.is-midea { background:linear-gradient(135deg,#e23c3c,#ff8a5c); }

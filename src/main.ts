@@ -57,6 +57,9 @@ import { capabilityCategory,resolveDeviceCapabilities,hasCapabilityCategory,vali
 import { renderCategoryPage } from './ui/category-page';
 import {speakerPage} from './ui/speaker-page';
 import {mountMusicPanel} from './ui/music-panel';
+import {haierLogin as haierLoginApi,haierLogout as haierLogoutApi,haierRefresh as haierRefreshApi,haierSet as haierSetApi,haierSnapshot as haierSnapshotApi,listenHaierChanged,type HaierSnapshot} from './haier';
+import {thirdPartyRoom,thirdPartyDevicePage,mideaDevicePage} from './ui/third-party-panel';
+import {mideaLogin as mideaLoginApi,mideaLogout as mideaLogoutApi,mideaRefresh as mideaRefreshApi,mideaSet as mideaSetApi,mideaSnapshot as mideaSnapshotApi,listenMideaChanged,type MideaSnapshot} from './midea';
 import {audioBindings,audioDetailEligible,playbackBinding,speakerMetadataSupported,speakerPlayback,speakerStatusLabel,SpeakerState,type SpeakerPlayer} from './speaker';
 import {BathHeaterState,bathHeaterModel} from './bath-heater';
 import {bathHeaterPage} from './ui/bath-heater-page';
@@ -653,6 +656,19 @@ export class App {
   private musicReports=new Map<string,SpeakerPlayer>();
   private musicLoading=false;
   private musicError?:string;
+  // 第三方智能（海尔智家）：账号快照、登录/控制忙态与当前打开的设备详情。
+  private haier?:HaierSnapshot;
+  private haierLoading=false;
+  private haierBusy=false;
+  private haierError?:string;
+  private thirdPartyDeviceId?:string;
+  private thirdPartyProvider?:'haier'|'midea';
+  // 第三方智能 · 美的美居：账号快照、登录/控制忙态与局域网轮询。
+  private midea?:MideaSnapshot;
+  private mideaLoading=false;
+  private mideaBusy=false;
+  private mideaError?:string;
+  private mideaTimer?:ReturnType<typeof setInterval>;
   // 路由器网速常显：首页每 6 秒只读 device_list 一个接口，失败保留上次读数。
   private routerCards=new Map<string,{at:number;down:number|null;up:number|null}>();
   private routerFailures=new Map<string,number>();
@@ -763,7 +779,7 @@ export class App {
     const applicationRead=isTauri()?this.application.load():undefined;
     window.addEventListener('pagehide',()=>{
       this.disposed=true;this.disposeCardPresentations();this.lifetime.abort();++this.loginEpoch;++this.homeEpoch;
-      for(const timer of [this.loginTimer,this.homeRefreshTimer,this.panelRefreshTimer,this.stateTimer,this.idleHeartbeat,this.startupRetry,this.uiResourcesRefreshTimer,this.updateCheckBoot,this.updateCheckTimer,this.speakerCardTimer,this.musicTimer,this.routerCardTimer,this.scaleCardTimer,this.dashboardTimer,this.dashboardHistoryTimer,this.gridTimer,this.dashboardHistoryRetry,this.greetingTimer,this.weatherTimer])clearTimeout(timer);
+      for(const timer of [this.loginTimer,this.homeRefreshTimer,this.panelRefreshTimer,this.stateTimer,this.idleHeartbeat,this.startupRetry,this.uiResourcesRefreshTimer,this.updateCheckBoot,this.updateCheckTimer,this.speakerCardTimer,this.musicTimer,this.mideaTimer,this.routerCardTimer,this.scaleCardTimer,this.dashboardTimer,this.dashboardHistoryTimer,this.gridTimer,this.dashboardHistoryRetry,this.greetingTimer,this.weatherTimer])clearTimeout(timer);
       this.clearPanel();this.resetLocalView();this.devicePreviewCache.clear();disposeHistoryCharts();
     },{once:true});
     if(isTauri()){
@@ -793,6 +809,8 @@ export class App {
         listen('app-update-check',()=>{void this.runUpdateCheck(true);}),
         listenResourceState('main',state=>this.acceptResourceState(state)),
         listen<import('./application-settings').AppUpdateStatus>('desktop-update-state',event=>{this.application.acceptUpdate(event.payload,this.settingsOpen);}),
+        listenHaierChanged(()=>{void this.loadHaier(false);}),
+        listenMideaChanged(()=>{void this.loadMidea(false);}),
       ]);
       const cleanup=()=>{for(const result of registered)if(result.status==='fulfilled')result.value();};
       if(this.disposed){cleanup();return;}
@@ -802,6 +820,9 @@ export class App {
       void showAppUpdateResult();
       this.scheduleUpdateCheck();
       this.startSpeakerCardPolling();
+      void this.loadHaier(true);
+      void this.loadMidea(true);
+      this.mideaTimer=setInterval(()=>{if(this.roomId==='@third-party'&&this.midea?.loggedIn&&!this.mideaBusy&&!this.disposed)void this.refreshMideaQuiet();},20000);
       this.mountMusicPanel();
       this.musicTimer=setInterval(()=>{void this.pollMusic();},10000);
       void this.pollMusic();
@@ -1440,11 +1461,13 @@ export class App {
     // 点进去只看别人共享过来的设备，全屋视图仍会把它们并进网格一起显示。
     const sharedCount=this.sharedMap().size;
     if(sharedCount)rooms.append(button('共享设备', `room-tab${this.roomId === '@shared' ? ' active' : ''}`, () => { this.roomId = '@shared'; this.render(); }));
+    // 第三方智能（海尔智家等）固定放在房间栏最后，和共享设备并列。
+    rooms.append(button('第三方智能', `room-tab${this.roomId === '@third-party' ? ' active' : ''}`, () => { this.roomId = '@third-party'; this.thirdPartyDeviceId=undefined; void this.loadHaier(true); void this.loadMidea(true); this.render(); }));
     bindScrollStrip(rooms);main.append(rooms);
     const content = element('div', 'home-content');
     content.tabIndex=0;content.setAttribute('aria-label',this.roomId==='@scenes'?'家庭场景':'设备列表');
-    if(this.snapshot&&this.preferences.view&&!this.homeContentLoading)content.append(this.renderSceneShortcuts());
-    if(this.roomId!=='@scenes'&&this.snapshot&&!this.homeContentLoading){const board=this.dashboardView();if(board)content.append(board);}
+    if(this.roomId!=='@third-party'&&this.snapshot&&this.preferences.view&&!this.homeContentLoading)content.append(this.renderSceneShortcuts());
+    if(this.roomId!=='@scenes'&&this.roomId!=='@third-party'&&this.snapshot&&!this.homeContentLoading){const board=this.dashboardView();if(board)content.append(board);}
     if (this.sessionNotice) {
       const box = notice({ tone: 'error', title: '登录已失效', message: this.sessionNotice.message }); box.append(button('重新登录', 'button button-small button-secondary', () => { void this.logout(); })); content.append(box);
     }
@@ -1461,6 +1484,7 @@ export class App {
       const empty = emptyState('暂无可访问的家庭', '请确认米家 App 中同一账号的家庭和共享权限。', 'home'); empty.append(button('重新获取', 'button button-secondary', () => { void this.loadHomes(); }, 'refresh')); content.append(empty);
     } else if (!this.snapshot && this.homeError) content.append(emptyState('暂时无法获取设备', '请重试或切换家庭。'));
     else if (!this.preferences.view && this.snapshot) content.append(emptyState('本地设置未读取','读取设置后显示设备。'));
+    else if(this.roomId==='@third-party')content.append(this.renderThirdParty());
     else if(this.roomId==='@scenes')content.append(this.renderHomeScenes());
     else if (!this.filteredDevices().length && !this.monitorCardActive()) content.append(emptyState('暂无设备','可切换房间，或在设置中查看隐藏的设备。',null));
     else {
@@ -1477,6 +1501,131 @@ export class App {
     return main;
   }
 
+  /** 第三方智能 · 海尔智家：读取快照、登录/退出、刷新与控制。 */
+  private async loadHaier(force=false):Promise<void>{
+    if(!isTauri()||this.haierLoading||this.disposed)return;
+    this.haierLoading=true;
+    try{
+      const next=await haierSnapshotApi();
+      const changed=JSON.stringify(next)!==JSON.stringify(this.haier);
+      this.haier=next;
+      if(changed&&this.roomId==='@third-party'&&!this.context&&!this.settingsOpen&&!this.accountOpen&&!this.arrangement)this.render();
+    }catch{/* 第三方设备读取失败不影响米家首页。 */}
+    finally{this.haierLoading=false;}
+    if(force&&this.roomId==='@third-party'&&!this.haier&&!this.context)this.render();
+  }
+  private async haierLogin(phone:string,password:string):Promise<void>{
+    if(this.haierBusy)return;
+    if(!phone||!password){this.haierError='请输入海尔账号手机号和密码。';this.render();return;}
+    this.haierBusy=true;this.haierError=undefined;this.render();
+    try{this.haier=await haierLoginApi(phone,password);if(this.haier.error)this.haierError=this.haier.error;}
+    catch(error){this.haierError=normalizeError(error).message;}
+    finally{this.haierBusy=false;this.render();}
+  }
+  private async haierLogout():Promise<void>{
+    if(this.haierBusy)return;
+    this.haierBusy=true;this.haierError=undefined;this.thirdPartyDeviceId=undefined;this.render();
+    try{this.haier=await haierLogoutApi();}
+    catch(error){this.haierError=normalizeError(error).message;}
+    finally{this.haierBusy=false;this.render();}
+  }
+  private haierRefresh():void{
+    if(this.haierBusy)return;
+    this.haierBusy=true;this.haierError=undefined;this.render();
+    void haierRefreshApi().then(next=>{this.haier=next;if(next.error)this.haierError=next.error;})
+      .catch(error=>{this.haierError=normalizeError(error).message;})
+      .finally(()=>{this.haierBusy=false;this.render();});
+  }
+  private async haierControl(deviceId:string,values:Record<string,unknown>):Promise<void>{
+    if(this.haierBusy)return;
+    this.haierBusy=true;this.haierError=undefined;this.render();
+    try{
+      await haierSetApi(deviceId,values);
+      // 网关下发后稍等一下再拉一次快照，让界面拿到设备确认后的状态。
+      await new Promise(resolve=>setTimeout(resolve,700));
+      this.haier=await haierRefreshApi();if(this.haier.error)this.haierError=this.haier.error;
+    }catch(error){this.haierError=normalizeError(error).message;}
+    finally{this.haierBusy=false;this.render();}
+  }
+  private thirdPartyHost(){
+    return {
+      snapshot:()=>this.haier,loading:()=>this.haierLoading,busy:()=>this.haierBusy,error:()=>this.haierError,
+      login:(phone:string,password:string)=>this.haierLogin(phone,password),
+      logout:()=>this.haierLogout(),refresh:()=>this.haierRefresh(),
+      control:(deviceId:string,values:Record<string,unknown>)=>this.haierControl(deviceId,values),
+      openDevice:(id:string)=>{this.thirdPartyDeviceId=id;this.thirdPartyProvider='haier';this.render();},
+      closeDevice:()=>{this.thirdPartyDeviceId=undefined;this.thirdPartyProvider=undefined;this.render();},
+    };
+  }
+  /** 第三方智能 · 美的美居：读取快照、登录/退出、刷新与控制。 */
+  private async loadMidea(force=false):Promise<void>{
+    if(!isTauri()||this.mideaLoading||this.disposed)return;
+    this.mideaLoading=true;
+    try{
+      const next=await mideaSnapshotApi();
+      const changed=JSON.stringify(next)!==JSON.stringify(this.midea);
+      this.midea=next;
+      if(changed&&this.roomId==='@third-party'&&!this.context&&!this.settingsOpen&&!this.accountOpen&&!this.arrangement)this.render();
+    }catch{/* 美的设备读取失败不影响米家首页。 */}
+    finally{this.mideaLoading=false;}
+    if(force&&this.roomId==='@third-party'&&!this.midea&&!this.context)this.render();
+  }
+  private async mideaLogin(username:string,password:string):Promise<void>{
+    if(this.mideaBusy)return;
+    if(!username||!password){this.mideaError='请输入美的美居账号和密码。';this.render();return;}
+    this.mideaBusy=true;this.mideaError=undefined;this.render();
+    try{this.midea=await mideaLoginApi(username,password);if(this.midea.error&&!this.midea.devices.some(d=>d.online))this.mideaError=this.midea.error;}
+    catch(error){this.mideaError=normalizeError(error).message;}
+    finally{this.mideaBusy=false;this.render();}
+  }
+  private async mideaLogout():Promise<void>{
+    if(this.mideaBusy)return;
+    this.mideaBusy=true;this.mideaError=undefined;
+    if(this.thirdPartyProvider==='midea'){this.thirdPartyDeviceId=undefined;this.thirdPartyProvider=undefined;}
+    this.render();
+    try{this.midea=await mideaLogoutApi();}
+    catch(error){this.mideaError=normalizeError(error).message;}
+    finally{this.mideaBusy=false;this.render();}
+  }
+  private mideaRefresh():void{
+    if(this.mideaBusy)return;
+    this.mideaBusy=true;this.mideaError=undefined;this.render();
+    void mideaRefreshApi().then(next=>{this.midea=next;if(next.error&&!next.devices.some(d=>d.online))this.mideaError=next.error;})
+      .catch(error=>{this.mideaError=normalizeError(error).message;})
+      .finally(()=>{this.mideaBusy=false;this.render();});
+  }
+  /** 美的页面停留时的静默刷新：不显示忙态，避免打断操作。 */
+  private async refreshMideaQuiet():Promise<void>{
+    if(!isTauri()||this.mideaBusy)return;
+    try{const next=await mideaRefreshApi();this.midea=next;}
+    catch{/* 静默轮询失败不打扰界面。 */}
+  }
+  private async mideaControl(deviceId:string,values:Record<string,unknown>):Promise<void>{
+    if(this.mideaBusy)return;
+    this.mideaBusy=true;this.mideaError=undefined;this.render();
+    try{
+      const result=await mideaSetApi(deviceId,values);
+      if(result)this.midea=result;else this.midea=await mideaSnapshotApi();
+    }catch(error){this.mideaError=normalizeError(error).message;}
+    finally{this.mideaBusy=false;this.render();}
+  }
+  private mideaHost(){
+    return {
+      snapshot:()=>this.midea,loading:()=>this.mideaLoading,busy:()=>this.mideaBusy,error:()=>this.mideaError,
+      login:(username:string,password:string)=>this.mideaLogin(username,password),
+      logout:()=>this.mideaLogout(),refresh:()=>this.mideaRefresh(),
+      control:(deviceId:string,values:Record<string,unknown>)=>this.mideaControl(deviceId,values),
+      openDevice:(id:string)=>{this.thirdPartyDeviceId=id;this.thirdPartyProvider='midea';this.render();},
+      closeDevice:()=>{this.thirdPartyDeviceId=undefined;this.thirdPartyProvider=undefined;this.render();},
+    };
+  }
+  private renderThirdParty():HTMLElement{
+    if(this.thirdPartyDeviceId){
+      if(this.thirdPartyProvider==='midea')return mideaDevicePage(this.mideaHost(),this.thirdPartyDeviceId);
+      return thirdPartyDevicePage(this.thirdPartyHost(),this.thirdPartyDeviceId);
+    }
+    return thirdPartyRoom(this.thirdPartyHost(),this.mideaHost());
+  }
   private renderAccount(): HTMLElement {
     const box = element('section', 'account-dialog'); box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', '小米账号');
     const close = button('', 'icon-button', () => leave(box,()=>{this.accountOpen = false; this.render();}), 'close');
