@@ -181,7 +181,7 @@ function controlRow(host: ControlHost, deviceId: string, online: boolean, attrib
   const row = element('div', 'third-party-attr');
   if (attribute.kind === 'switch') {
     const on = haierSwitchOn(attribute.value);
-    const toggle = element('button', `third-party-switch${on ? ' is-on' : ''}`, element('span', 'third-party-switch-thumb'), element('span', 'third-party-switch-label', on ? '开' : '关'));
+    const toggle = element('button', `third-party-switch${on ? ' is-on' : ''}`);
     toggle.type = 'button'; toggle.setAttribute('role', 'switch'); toggle.setAttribute('aria-checked', String(on)); toggle.disabled = disabled;
     toggle.setAttribute('aria-label', attribute.desc);
     toggle.addEventListener('click', () => { void host.control(deviceId, {[attribute.name]: !on}); });
@@ -239,7 +239,76 @@ function controlRow(host: ControlHost, deviceId: string, online: boolean, attrib
   return row;
 }
 
-/** 海尔设备详情页：属性读数 + 可写属性的开关/模式/数字控制。 */
+/** 海尔设备详情页：把主要功能（电源、温度、预约/定时）做成图形交互，次要读数收进网格卡片。 */
+function heroCard(host: ControlHost, deviceId: string, online: boolean, power?: HaierAttribute, currentTemp?: HaierAttribute): HTMLElement {
+  const on = power ? haierSwitchOn(power.value) : false;
+  const raw = currentTemp ? Number(currentTemp.value) : NaN;
+  const showTemp = currentTemp && Number.isFinite(raw);
+  const toggle = element('button', `third-party-power${on ? ' is-on' : ''}`, element('span', 'third-party-power-dot'), element('span', 'third-party-power-label', on ? '已开机' : '已关机'));
+  toggle.type = 'button'; toggle.setAttribute('role', 'switch'); toggle.setAttribute('aria-checked', String(on));
+  toggle.disabled = !online || host.busy();
+  if (power) toggle.addEventListener('click', () => { void host.control(deviceId, {[power.name]: !on}); });
+  const temp = showTemp
+    ? element('div', 'third-party-hero-temp', element('strong', '', String(Math.round(raw))), element('span', '', currentTemp!.desc))
+    : element('div', 'third-party-hero-temp', element('strong', '', '--'), element('span', '', '暂无温度'));
+  return element('div', 'third-party-hero', temp, toggle);
+}
+
+function tempDial(host: ControlHost, deviceId: string, online: boolean, attribute: HaierAttribute): HTMLElement {
+  const disabled = !online || host.busy();
+  const step = typeof attribute.step === 'number' ? attribute.step : 1;
+  const current = Number(attribute.value);
+  const value = Number.isFinite(current) ? Math.round(current) : 0;
+  const min = typeof attribute.min === 'number' ? attribute.min : value - 20;
+  const max = typeof attribute.max === 'number' ? attribute.max : value + 20;
+  const minus = element('button', 'third-party-dial-btn', '−'); minus.type = 'button'; minus.disabled = disabled;
+  const plus = element('button', 'third-party-dial-btn', '＋'); plus.type = 'button'; plus.disabled = disabled;
+  const readout = element('strong', 'third-party-dial-value', String(value));
+  const set = (next: number) => { void host.control(deviceId, {[attribute.name]: Math.min(max, Math.max(min, next))}); };
+  minus.addEventListener('click', () => set(value - step));
+  plus.addEventListener('click', () => set(value + step));
+  return element('div', 'third-party-dial',
+    element('div', 'third-party-dial-head', element('span', '', attribute.desc)),
+    element('div', 'third-party-dial-body', minus, element('div', 'third-party-dial-readout', readout, element('span', '', '°C')), plus),
+    element('div', 'third-party-dial-range', element('span', '', `${min}°`), element('span', '', `${max}°`)));
+}
+
+function actionChips(host: ControlHost, deviceId: string, online: boolean, attributes: HaierAttribute[]): HTMLElement {
+  const disabled = !online || host.busy();
+  const box = element('div', 'third-party-chips');
+  for (const attribute of attributes) {
+    if (attribute.kind === 'button') {
+      const chip = element('button', 'third-party-chip', attribute.desc);
+      chip.type = 'button'; chip.disabled = disabled;
+      chip.addEventListener('click', () => { void host.control(deviceId, {[attribute.name]: attribute.options[0]?.value ?? true}); });
+      box.append(chip);
+    } else if (attribute.kind === 'select') {
+      const current = haierValueText(attribute);
+      const chip = element('button', `third-party-chip${attribute.options.length ? ' has-options' : ''}`,
+        element('span', 'third-party-chip-label', attribute.desc), element('span', 'third-party-chip-value', current));
+      chip.type = 'button'; chip.disabled = disabled;
+      chip.addEventListener('click', () => {
+        const opts = attribute.options; if (!opts.length) return;
+        const idx = opts.findIndex(option => String(option.value) === String(attribute.value));
+        const next = opts[(idx + 1) % opts.length];
+        void host.control(deviceId, {[attribute.name]: next.value});
+      });
+      box.append(chip);
+    }
+  }
+  return box;
+}
+
+function readingGrid(readings: HaierAttribute[]): HTMLElement {
+  const grid = element('div', 'third-party-reading-grid');
+  for (const reading of readings) {
+    grid.append(element('div', 'third-party-reading-cell',
+      element('span', 'third-party-reading-label', reading.desc),
+      element('strong', 'third-party-reading-value', haierValueText(reading))));
+  }
+  return grid;
+}
+
 export function thirdPartyDevicePage(host: ThirdPartyHost, deviceId: string): HTMLElement {
   const page = element('section', 'third-party-device-page');
   const snapshot = host.snapshot();
@@ -258,23 +327,29 @@ export function thirdPartyDevicePage(host: ThirdPartyHost, deviceId: string): HT
   const failure = host.error() ?? snapshot?.error ?? undefined;
   if (failure) page.append(element('p', 'third-party-error', failure));
 
-  const controls = device.attributes.filter(attribute => ['switch', 'select', 'number', 'button'].includes(attribute.kind));
-  const readings = device.attributes.filter(attribute => ['sensor', 'other'].includes(attribute.kind));
-  if (controls.length) {
-    const box = element('div', 'third-party-section');
-    box.append(element('h3', '', '控制'));
-    for (const attribute of controls) box.append(controlRow(host, device.id, device.online, attribute));
-    page.append(box);
-  }
-  if (readings.length) {
-    const box = element('div', 'third-party-section');
-    box.append(element('h3', '', '状态'));
-    for (const attribute of readings) {
-      box.append(element('div', 'third-party-attr third-party-reading', element('span', 'third-party-attr-label', attribute.desc), element('span', 'third-party-attr-value', haierValueText(attribute))));
-    }
-    page.append(box);
-  }
-  if (!controls.length && !readings.length) page.append(element('p', 'third-party-empty', '这台设备暂时没有可显示的属性。'));
+  const attrs = device.attributes;
+  const key = (a: HaierAttribute) => `${a.name} ${a.desc}`.toLowerCase();
+  const isTemp = (a: HaierAttribute) => /温度|水温|temp/.test(key(a));
+  const isPower = (a: HaierAttribute) => a.kind === 'switch' && /电源|开关|power/.test(key(a));
+  const isSchedule = (a: HaierAttribute) => /预约|定时|时间|schedule|timer/.test(key(a));
+
+  const power = attrs.find(isPower) ?? attrs.find(a => a.kind === 'switch');
+  const currentTemp = attrs.find(a => (a.kind === 'sensor' || a.kind === 'other') && isTemp(a) && !a.writable)
+    ?? attrs.find(a => (a.kind === 'sensor' || a.kind === 'other') && isTemp(a));
+  const targetTemp = attrs.find(a => a.kind === 'number' && isTemp(a) && a.writable)
+    ?? attrs.find(a => a.kind === 'number' && isTemp(a));
+  const chips = attrs.filter(a => (a.kind === 'button' || a.kind === 'select') && (isSchedule(a) || a.kind === 'button'));
+  const otherSwitches = attrs.filter(a => a.kind === 'switch' && a !== power);
+  const otherNumbers = attrs.filter(a => a.kind === 'number' && a !== targetTemp);
+  const otherReadings = attrs.filter(a => (a.kind === 'sensor' || a.kind === 'other') && a !== currentTemp);
+
+  page.append(heroCard(host, device.id, device.online, power, currentTemp));
+  if (targetTemp) page.append(tempDial(host, device.id, device.online, targetTemp));
+  if (chips.length) page.append(actionChips(host, device.id, device.online, chips));
+  for (const attribute of otherSwitches) page.append(controlRow(host, device.id, device.online, attribute));
+  for (const attribute of otherNumbers) page.append(controlRow(host, device.id, device.online, attribute));
+  if (otherReadings.length) page.append(readingGrid(otherReadings));
+  if (!attrs.length) page.append(element('p', 'third-party-empty', '这台设备暂时没有可显示的属性。'));
   return page;
 }
 

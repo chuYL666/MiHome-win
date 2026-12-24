@@ -1,5 +1,6 @@
 import {speakerPlayback, speakerProgress, type SpeakerPlayer} from '../speaker';
 import {element} from './dom';
+import {dropdownSelect} from './dropdown';
 import './music-panel.css';
 
 export interface MusicDeviceView { did: string; name: string; room: string; online: boolean; }
@@ -95,16 +96,13 @@ export function mountMusicPanel(container: HTMLElement, options: MusicPanelOptio
 
     // 头部：音乐徽标 + 在线状态 + 设备下拉
     const statusDot = element('span', `music-status-dot${selected.online ? ' is-online' : ''}`);
-    const select = document.createElement('select');
-    select.className = 'music-device-select'; select.setAttribute('aria-label', '选择播放器');
-    for (const device of view.devices) {
-      const option = document.createElement('option');
-      option.value = device.did;
-      option.textContent = device.room ? `${device.name} · ${device.room}` : device.name;
-      option.selected = device.did === selected.did;
-      select.append(option);
-    }
-    select.addEventListener('change', () => { options.select(select.value); });
+    const select = dropdownSelect({
+      label: '选择播放器',
+      className: 'music-device-select',
+      value: selected.did,
+      options: view.devices.map(device => ({ value: device.did, label: device.room ? `${device.name} · ${device.room}` : device.name })),
+      change: value => options.select(value),
+    });
     const head = element('header', 'music-head',
       element('span', 'music-badge', svgIcon('music')),
       element('span', 'music-status', statusDot, element('span', '', selected.online ? '在线' : '离线')),

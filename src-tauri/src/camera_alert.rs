@@ -47,7 +47,7 @@ pub struct AlertTarget {
     pub name: String,
     pub home_id: String,
     pub generation: u64,
-    /// 是否同时弹系统气泡。消息中心（铃铛）不看这个开关，所有新报警都会记一条。
+    /// 这台摄像头的报警通知开关：关着就既不进消息中心（铃铛未读），也不弹系统气泡。
     #[serde(default = "default_true")]
     pub notify: bool,
 }
@@ -131,6 +131,19 @@ impl Inbox {
         self.persist(&[]);
         Vec::new()
     }
+    /// 只保留这些摄像头（已打开通知开关）的记录，关掉开关的摄像头留下的旧消息一并清掉。
+    fn retain_dids(&self, keep: &HashSet<String>) -> Vec<InboxItem> {
+        let mut items = self.items.lock().unwrap();
+        let before = items.len();
+        items.retain(|item| keep.contains(&item.did));
+        let changed = items.len() != before;
+        let copy = items.clone();
+        drop(items);
+        if changed {
+            self.persist(&copy);
+        }
+        copy
+    }
 }
 
 #[derive(Default)]
@@ -175,6 +188,15 @@ impl Watcher {
         let dids: HashSet<String> = targets.iter().map(|target| target.did.clone()).collect();
         s.seen.retain(|did, _| dids.contains(did));
         drop(dids);
+        // 没开通知开关的摄像头不进消息中心：把它的旧记录从收件箱里清掉。
+        let enabled: HashSet<String> = targets
+            .iter()
+            .filter(|target| target.notify)
+            .map(|target| target.did.clone())
+            .collect();
+        if !targets.is_empty() {
+            let _ = self.inbox.retain_dids(&enabled);
+        }
         s.scope = scope;
         s.duration = duration;
         s.targets = targets;
@@ -261,6 +283,10 @@ async fn poll(app: &AppHandle, watcher: &Arc<Watcher>) {
     };
     let state = app.state::<crate::state::AppState>();
     for target in targets {
+        // 没开通知开关的摄像头不轮询、不进消息中心、不弹气泡。
+        if !target.notify {
+            continue;
+        }
         if watcher.state.lock().unwrap().epoch != epoch {
             return;
         }
@@ -311,7 +337,7 @@ async fn poll(app: &AppHandle, watcher: &Arc<Watcher>) {
             alerts
         };
         for event in alerts {
-            // 所有摄像头的看家报警都进消息中心；系统气泡才看用户自己的开关。
+            // 只有开了通知开关的摄像头才走到这里：记进消息中心并弹气泡。
             let items = watcher.inbox.record(InboxItem {
                 id: format!("{}:{}:{}", target.did, date, event.id),
                 did: target.did.clone(),
@@ -325,9 +351,6 @@ async fn poll(app: &AppHandle, watcher: &Arc<Watcher>) {
                 recorded_at: unix_now(),
             });
             let _ = app.emit(INBOX_EVENT, &items);
-            if !target.notify {
-                continue;
-            }
             let title = format!("{} 报警", target.name);
             let body = format!("{} {} · 点击查看录像", event.kind, clock(event.time));
             let _ = show_toast(
@@ -363,10 +386,11 @@ fn clock(seconds: u64) -> String {
         .unwrap_or_default()
 }
 
-/// 前端把当前家庭的报警配置同步给后台轮询。只包含开关已打开的摄像头；
-/// targets 为空表示停止后台轮询（退出登录或没有打开任何摄像头的气泡开关）。
+/// 前端把当前家庭的报警配置同步给后台轮询。targets 带每台摄像头的通知开关（notify）；
+/// targets 为空表示停止后台轮询（退出登录或当前家庭没有看家摄像头）。
 #[tauri::command]
 pub fn camera_alert_configure(
+    app: AppHandle,
     watcher: tauri::State<'_, Arc<Watcher>>,
     scope: String,
     duration: u32,
@@ -383,6 +407,8 @@ pub fn camera_alert_configure(
         })
         .collect();
     watcher.configure(scope, duration, targets);
+    // 关掉通知开关的摄像头，其旧消息已在 configure 里清出收件箱：把最新列表推给界面刷新未读角标。
+    let _ = app.emit(INBOX_EVENT, &watcher.inbox.snapshot());
     Ok(())
 }
 
@@ -514,5 +540,33 @@ mod tests {
         // 2026-12-16 15:30:00 UTC = 2026-12-16 23:30 UTC+8
         assert_eq!(camera_date(1_797_435_000), "2026-12-16");
         assert_eq!(clock(1_797_435_000), "23:30");
+    }
+
+    fn inbox_item(did: &str, id: &str) -> InboxItem {
+        InboxItem {
+            id: id.to_string(),
+            did: did.to_string(),
+            name: did.to_string(),
+            home_id: "home".to_string(),
+            date: "2026-12-24".to_string(),
+            event_id: "event".to_string(),
+            kind: "画面变动".to_string(),
+            time: 1,
+            read: false,
+            recorded_at: 1,
+        }
+    }
+
+    #[test]
+    fn inbox_drops_records_of_cameras_with_notifications_off() {
+        // 只开了「二楼」一台的通知：其他摄像头留下的旧记录不该继续算进未读。
+        let inbox = Inbox {
+            path: None,
+            items: Mutex::new(vec![inbox_item("cam-upstairs", "a:1"), inbox_item("cam-yard", "b:1")]),
+        };
+        let keep: HashSet<String> = ["cam-upstairs".to_string()].into_iter().collect();
+        let left = inbox.retain_dids(&keep);
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].did, "cam-upstairs");
     }
 }

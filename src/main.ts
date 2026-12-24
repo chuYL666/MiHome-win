@@ -847,7 +847,7 @@ export class App {
       const target=event.target;if(!(target instanceof Element))return;
       if(this.deviceMenu&&!target.closest('.device-context-menu')){this.closeDeviceMenu();return;}
       if(this.accountMenuOpen&&!target.closest('.account-menu,.home-account')){this.accountMenuOpen=false;this.render();return;}
-      if(this.homeMenuOpen&&!target.closest('.home-menu,.home-title')){this.homeMenuOpen=false;this.render();return;}
+      if(this.homeMenuOpen&&!target.closest('.home-menu,.home-title,.home-account')){this.homeMenuOpen=false;this.render();return;}
       if(this.context&&target.classList.contains('device-stage')&&!this.controlBusy)this.closePanel();
     },{signal:this.lifetime.signal});
     document.addEventListener('keydown', event => {
@@ -869,7 +869,7 @@ export class App {
         else if(this.drag.active||this.sceneDrag.active){this.drag.cancel();this.sceneDrag.cancel();this.render();}
         else if(this.deviceMenu){this.closeDeviceMenu();}
         else if(this.accountMenuOpen){this.accountMenuOpen=false;this.render();this.root.querySelector<HTMLButtonElement>('.home-account')?.focus();}
-        else if(this.homeMenuOpen){this.homeMenuOpen=false;this.render();}
+        else if(this.homeMenuOpen){this.homeMenuOpen=false;this.render();(document.querySelector<HTMLButtonElement>('.desktop-title-home .home-account')??this.root.querySelector<HTMLButtonElement>('.home-title'))?.focus({preventScroll:true});}
         else if(this.accountOpen&&!this.logoutBusy){this.accountOpen=false;this.render();}
         else if(this.settingsOpen){this.settingsOpen=false;this.render();}
         else if(this.fryerView.picker){this.fryerView.picker=undefined;this.render(true);}
@@ -1443,7 +1443,9 @@ export class App {
     if(titleHomeBar)account.append(officialIcon('home:dropdown'));
     const picker = button(this.currentHome()?.name ?? (this.homesLoading ? '正在加载家庭' : '我的家庭'), 'home-title', () => { this.homeMenuOpen = !this.homeMenuOpen; this.render();if(this.homeMenuOpen)this.root.querySelector<HTMLButtonElement>('.home-menu .chosen,.home-menu button')?.focus({preventScroll:true}); });
     picker.append(officialIcon('home:dropdown'));picker.setAttribute('aria-haspopup','menu'); picker.setAttribute('aria-expanded', String(this.homeMenuOpen));if(this.homeMenuOpen)picker.setAttribute('aria-controls','home-switcher-menu');
-    for(const [trigger,selector]of [[picker,'.home-menu'],[account,'.account-menu']]as const)trigger.addEventListener('keydown',event=>{if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();event.stopPropagation();if(trigger.getAttribute('aria-expanded')!=='true')trigger.click();this.root.querySelector<HTMLButtonElement>(`${selector} .chosen,${selector} button`)?.focus({preventScroll:true});}});
+    // 桌面端家庭名已合并到标题栏头像胶囊里，首页顶栏不再重复显示家庭名。
+    if(titleHomeBar) picker.hidden = true;
+    for(const [trigger,selector]of [[picker,'.home-menu'],[account,titleHomeBar?'.home-menu':'.account-menu']]as const)trigger.addEventListener('keydown',event=>{if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();event.stopPropagation();if(trigger.getAttribute('aria-expanded')!=='true')trigger.click();this.root.querySelector<HTMLButtonElement>(`${selector} .chosen,${selector} button`)?.focus({preventScroll:true});}});
     // 欢迎语右侧只保留头像（已挪到标题栏）；九宫格监控入口按需求去掉。
     const actions = element('div', 'home-actions');
     actions.append(account);
@@ -1464,7 +1466,13 @@ export class App {
     const titleHome=document.querySelector<HTMLElement>('.desktop-title-home');
     if(titleHome){titleHome.hidden=false;titleHome.append(account);}
     if(this.accountMenuOpen)main.append(dropdownMenu({label:'账号菜单',className:'account-menu',id:'account-actions-menu',items:[{value:'widgets',label:'桌面小组件',className:'account-menu-item',focusKey:'account-menu-widgets'},{value:'settings',label:'设置',className:'account-menu-item',focusKey:'account-menu-settings'},{value:'profile',label:'个人信息',className:'account-menu-item',focusKey:'account-menu-profile'}],choose:value=>{this.accountMenuOpen=false;if(value==='widgets'){void this.showWidgetGallery();}else if(value==='settings'){this.settingsView=createSettingsViewState();this.monitorSettingsReturn=undefined;this.settingsOpen=true;}else this.accountOpen=true;this.render();},dismiss:()=>{this.accountMenuOpen=false;this.render();this.root.querySelector<HTMLButtonElement>('.home-account')?.focus({preventScroll:true});}}));
-    if(this.homeMenuOpen)main.append(dropdownMenu({label:'切换家庭',className:'home-menu',id:'home-switcher-menu',selection:true,items:this.homes.map(home=>({value:home.id,label:`${home.name}${home.shared?' · 共享':''}`,selected:home.id===this.selectedHomeId,className:'home-choice',focusKey:`home-choice-${home.id}`})),choose:value=>{this.homeMenuOpen=false;void this.selectHome(value,true);},dismiss:()=>{this.homeMenuOpen=false;this.render();this.root.querySelector<HTMLButtonElement>('.home-title')?.focus({preventScroll:true});}}));
+    if(this.homeMenuOpen){
+      // 家庭列表还没回来或加载失败时也给一条可点的项，避免下拉框打开是空的（下拉失败也能重试）。
+      const homeChoices=this.homes.length
+        ? this.homes.map(home=>({value:home.id,label:`${home.name}${home.shared?' · 共享':''}`,selected:home.id===this.selectedHomeId,className:'home-choice',focusKey:`home-choice-${home.id}`}))
+        : [{value:'@retry',label:this.homesLoading?'正在加载家庭…':this.homeError?'家庭列表加载失败，点击重试':'暂无可用家庭',className:'home-choice',focusKey:'home-choice-retry'}];
+      main.append(dropdownMenu({label:'切换家庭',className:'home-menu',id:'home-switcher-menu',selection:true,items:homeChoices,choose:value=>{if(value==='@retry'){void this.loadHomes();return;}this.homeMenuOpen=false;void this.selectHome(value,true);},dismiss:()=>{this.homeMenuOpen=false;this.render();(document.querySelector<HTMLButtonElement>('.desktop-title-home .home-account')??this.root.querySelector<HTMLButtonElement>('.home-title'))?.focus({preventScroll:true});}}));
+    }
     const rooms = element('nav', 'room-tabs'); rooms.setAttribute('aria-label', '房间');
     rooms.append(button('场景',`room-tab${this.roomId==='@scenes'?' active':''}`,()=>{this.roomId='@scenes';this.render();void this.scenes.load();void this.scenes.loadEnvironment(this.sceneDevices());}));
     rooms.append(button('全屋', `room-tab${this.roomId === '*' ? ' active' : ''}`, () => { this.roomId = '*'; this.render(); }));
@@ -2017,13 +2025,13 @@ export class App {
    this.syncCameraAlertWatcher();
    this.render();
   }
-  /** 把当前家庭开着气泡的摄像头和停留时长同步给 Rust 后台轮询。 */
+  /** 把当前家庭的看家摄像头（带各自的通知开关）和气泡停留时长同步给 Rust 后台轮询。 */
   private syncCameraAlertWatcher():void{
    if(!isTauri())return;
    const snapshot=this.snapshot;
    if(!snapshot||!this.session?.loggedIn){void clearCameraAlertWatcher();return;}
    const scope=cameraAlertsKey(this.session.userId,snapshot.homeId)??'';
-   // 所有看家摄像头都交给后台：消息中心（标题栏铃铛）记录全部报警，系统气泡才看每台自己的开关。
+   // 看家摄像头交给后台轮询，每台带自己的通知开关：没开通知的既不进消息中心（铃铛未读），也不弹气泡。
    const targets=this.cameraAlertTargets()
     .map(target=>({did:target.did,name:target.name,homeId:target.context.homeId,generation:target.context.generation,
       notify:cameraAlertSwitchOn(this.cameraAlertSwitches,target.did)}));

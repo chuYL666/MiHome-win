@@ -26,14 +26,16 @@
 
 /* 标题栏左上角：头像 + 家庭名胶囊（从首页顶栏挪过来）。 */
 .desktop-title-drag{flex:none;padding-right:4px;}
+/* 桌面端家庭名已合并进标题栏头像，首页顶栏那个 .home-title 虽然 hidden 了，但作者样式里的 display:inline-flex 会盖掉 [hidden]，这里显式隐藏。 */
+.desktop-framed .home-title[hidden]{display:none;}
 .desktop-title-spacer{flex:1;min-width:12px;padding:0;}
 .desktop-title-home{display:flex;align-items:center;gap:6px;flex:none;min-width:0;max-width:46vw;}
 .desktop-title-home[hidden]{display:none;}
-.desktop-title-home .home-account{display:inline-flex;align-items:center;gap:4px;flex:none;height:28px;max-width:none;padding:0 8px 0 0;border-radius:16px;background:#ffffff14;color:var(--text-primary,#edf0f2);}
-.desktop-title-home .home-account:hover{background:var(--surface-hover,#353c41);}
-.desktop-title-home .home-account > .icon{width:11px;height:11px;flex:none;fill:currentColor;opacity:.72;}
-.desktop-title-home .home-account-avatar{width:28px;height:28px;background:transparent;font-size:11px;}
-.desktop-title-home .home-account-avatar svg{width:17px;height:17px;opacity:.92;}
+.desktop-title-home .home-account{display:inline-flex;align-items:center;gap:2px;flex:none;height:auto;max-width:none;padding:0;border-radius:0;background:transparent;color:var(--text-primary,#edf0f2);}
+.desktop-title-home .home-account:hover{background:transparent;}
+.desktop-title-home .home-account > .icon{width:9px;height:9px;flex:none;fill:currentColor;opacity:.72;}
+.desktop-title-home .home-account-avatar{width:22px;height:22px;background:transparent;font-size:11px;}
+.desktop-title-home .home-account-avatar svg{width:14px;height:14px;opacity:.92;}
 .desktop-title-home .home-title{display:inline-flex;align-items:center;gap:5px;flex:0 1 auto;min-width:0;max-width:220px;height:28px;padding:0 10px 0 9px;border-radius:14px;background:#ffffff14;color:var(--text-primary,#edf0f2);font-size:13px;font-weight:500;line-height:1;white-space:nowrap;}
 .desktop-title-home .home-title:hover{background:var(--surface-hover,#353c41);}
 .desktop-title-home .home-title .icon{width:11px;height:11px;flex:none;fill:currentColor;opacity:.72;}

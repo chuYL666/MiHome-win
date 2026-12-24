@@ -46,10 +46,10 @@
 .third-party-section h3 + .third-party-attr { border-top:0; }
 .third-party-attr-label { font-size:13.5px; color:var(--text-primary,#edf0f2); }
 .third-party-attr-value { font-size:13.5px; color:var(--text-secondary,#adb5bb); }
-.third-party-switch { position:relative; display:inline-flex; align-items:center; gap:6px; min-width:64px; height:28px; padding:0 10px 0 32px; border:0; border-radius:14px; background:var(--surface-hover,#333a3f); color:var(--text-secondary,#adb5bb); font-size:12px; cursor:pointer; }
-.third-party-switch-thumb { position:absolute; left:4px; top:5px; width:18px; height:18px; border-radius:50%; background:#c3cad0; transition:left .15s ease,background .15s ease; }
-.third-party-switch.is-on { background:#2f7cf6; color:#fff; }
-.third-party-switch.is-on .third-party-switch-thumb { left:40px; background:#fff; }
+.third-party-switch { position:relative; flex:none; width:44px; height:24px; padding:0; border:0; border-radius:12px; background:var(--surface-disabled,#3a4146); transition:background .15s ease; cursor:pointer; }
+.third-party-switch::after { content:''; position:absolute; left:3px; top:3px; width:18px; height:18px; border-radius:50%; background:var(--control-thumb,#fff); transition:transform .15s ease; }
+.third-party-switch.is-on { background:#2f7cf6; }
+.third-party-switch.is-on::after { transform:translateX(20px); }
 .third-party-switch:disabled { opacity:.5; cursor:default; }
 .third-party-select, .third-party-number { height:34px; padding:0 10px; border-radius:9px; border:1px solid var(--border-subtle,#363c40); background:var(--surface-input,#191d20); color:var(--text-primary,#edf0f2); font-size:13px; }
 .third-party-select { min-width:150px; max-width:60%; }
@@ -60,3 +60,38 @@
 .third-party-provider { display:flex; flex-direction:column; gap:12px; }
 .third-party-provider + .third-party-provider { padding-top:18px; border-top:1px solid var(--border-subtle,#363c40); }
 .third-party-brand-dot.is-midea { background:linear-gradient(135deg,#e23c3c,#ff8a5c); }
+
+/* 海尔设备详情页图形化：主卡片 + 大电源键 + 温度拨盘 + 功能胶囊 + 读数网格 */
+.third-party-hero { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:20px; border-radius:18px; border:1px solid var(--border-subtle,#363c40); background:linear-gradient(135deg,#202a33,#1c2228); }
+.third-party-hero-temp { display:flex; flex-direction:column; gap:2px; min-width:0; }
+.third-party-hero-temp strong { font-size:44px; font-weight:700; line-height:1; color:var(--text-primary,#edf0f2); }
+.third-party-hero-temp span { font-size:12px; color:var(--text-muted,#8a939b); }
+.third-party-power { display:flex; flex-direction:column; align-items:center; gap:8px; flex:none; border:0; background:transparent; cursor:pointer; }
+.third-party-power-dot { width:52px; height:52px; border-radius:50%; background:var(--surface-hover,#333a3f); box-shadow:inset 0 0 0 2px #3a4248; transition:background .18s ease, box-shadow .18s ease; }
+.third-party-power.is-on .third-party-power-dot { background:linear-gradient(135deg,#2f7cf6,#38b6ff); box-shadow:0 6px 18px #2f7cf655; }
+.third-party-power-label { font-size:12px; color:var(--text-secondary,#adb5bb); }
+.third-party-power.is-on .third-party-power-label { color:#69d5ab; }
+.third-party-power:disabled { opacity:.5; cursor:default; }
+
+.third-party-dial { display:flex; flex-direction:column; gap:10px; padding:16px; border-radius:18px; border:1px solid var(--border-subtle,#363c40); background:var(--surface-card,#202427); }
+.third-party-dial-head { font-size:13px; color:var(--text-secondary,#adb5bb); }
+.third-party-dial-body { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.third-party-dial-btn { width:44px; height:44px; border:0; border-radius:50%; background:var(--surface-hover,#333a3f); color:var(--text-primary,#edf0f2); font-size:22px; line-height:1; cursor:pointer; }
+.third-party-dial-btn:hover:not(:disabled) { background:#2f7cf6; color:#fff; }
+.third-party-dial-btn:disabled { opacity:.4; cursor:default; }
+.third-party-dial-readout { display:flex; align-items:baseline; gap:4px; }
+.third-party-dial-value { font-size:32px; font-weight:700; color:var(--text-primary,#edf0f2); }
+.third-party-dial-readout span { font-size:14px; color:var(--text-muted,#8a939b); }
+.third-party-dial-range { display:flex; justify-content:space-between; font-size:11px; color:var(--text-muted,#8a939b); }
+
+.third-party-chips { display:flex; flex-wrap:wrap; gap:8px; }
+.third-party-chip { display:inline-flex; flex-direction:column; align-items:flex-start; gap:2px; min-width:96px; padding:10px 14px; border:1px solid var(--border-subtle,#363c40); border-radius:12px; background:var(--surface-card,#202427); color:var(--text-primary,#edf0f2); text-align:left; cursor:pointer; }
+.third-party-chip:hover:not(:disabled) { background:var(--surface-hover,#2c3338); }
+.third-party-chip:disabled { opacity:.5; cursor:default; }
+.third-party-chip-label { font-size:11px; color:var(--text-muted,#8a939b); }
+.third-party-chip-value { font-size:13px; font-weight:600; }
+
+.third-party-reading-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(110px,1fr)); gap:8px; }
+.third-party-reading-cell { display:flex; flex-direction:column; gap:3px; padding:10px 12px; border-radius:12px; border:1px solid var(--border-subtle,#363c40); background:var(--surface-card,#202427); }
+.third-party-reading-label { font-size:11px; color:var(--text-muted,#8a939b); }
+.third-party-reading-value { font-size:15px; font-weight:600; color:var(--text-primary,#edf0f2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
