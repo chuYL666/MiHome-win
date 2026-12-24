@@ -29,8 +29,9 @@
 .desktop-title-spacer{flex:1;min-width:12px;padding:0;}
 .desktop-title-home{display:flex;align-items:center;gap:6px;flex:none;min-width:0;max-width:46vw;}
 .desktop-title-home[hidden]{display:none;}
-.desktop-title-home .home-account{display:grid;place-items:center;flex:none;width:28px;height:28px;max-width:none;padding:0;border-radius:50%;background:#ffffff1c;color:var(--text-primary,#edf0f2);}
+.desktop-title-home .home-account{display:inline-flex;align-items:center;gap:4px;flex:none;height:28px;max-width:none;padding:0 8px 0 0;border-radius:16px;background:#ffffff14;color:var(--text-primary,#edf0f2);}
 .desktop-title-home .home-account:hover{background:var(--surface-hover,#353c41);}
+.desktop-title-home .home-account > .icon{width:11px;height:11px;flex:none;fill:currentColor;opacity:.72;}
 .desktop-title-home .home-account-avatar{width:28px;height:28px;background:transparent;font-size:11px;}
 .desktop-title-home .home-account-avatar svg{width:17px;height:17px;opacity:.92;}
 .desktop-title-home .home-title{display:inline-flex;align-items:center;gap:5px;flex:0 1 auto;min-width:0;max-width:220px;height:28px;padding:0 10px 0 9px;border-radius:14px;background:#ffffff14;color:var(--text-primary,#edf0f2);font-size:13px;font-weight:500;line-height:1;white-space:nowrap;}
@@ -38,10 +39,13 @@
 .desktop-title-home .home-title .icon{width:11px;height:11px;flex:none;fill:currentColor;opacity:.72;}
 .desktop-title-home .home-title > span{min-width:0;overflow:hidden;text-overflow:ellipsis;}
 /* 家庭/账号菜单挂在标题栏按钮下方（原来挂在内容区顶栏下面）。 */
-.desktop-framed .home-menu{position:fixed;z-index:230;top:calc(var(--desktop-title-height) + 4px);left:104px;}
+.desktop-framed .home-menu{position:fixed;z-index:230;top:calc(var(--desktop-title-height) + 4px);left:72px;}
 .desktop-framed .account-menu{position:fixed;z-index:230;top:calc(var(--desktop-title-height) + 4px);right:10px;}
 
-/* 桌面标题栏模式：首页右上只留问候语，右边缘与下方卡片对齐 */
+/* 桌面标题栏模式：头像和家庭名挪到标题栏后，问候语放回左上角原来家庭名的位置，三行左对齐 */
 .desktop-framed .home-actions{display:none;}
-.desktop-framed .home-topbar{height:auto;min-height:80px;gap:0;padding:24px 0 0 8px;}
-.desktop-framed .home-greeting{margin-right:0;}
+.desktop-framed .home-topbar{height:auto;min-height:80px;gap:0;padding:22px 0 0 8px;}
+.desktop-framed .home-greeting{margin-left:0;margin-right:auto;text-align:left;}
+.desktop-framed .home-greeting-hello{justify-content:flex-start;}
+.desktop-framed .home-greeting-clock{justify-content:flex-start;}
+.desktop-framed .home-greeting-extra{justify-content:flex-start;}
