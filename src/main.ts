@@ -804,6 +804,8 @@ export class App {
     document.addEventListener('click',event=>{if(this.startupIntent==='pending'&&this.session?.loggedIn&&(event.target as Element)?.closest('.home-topbar,.room-tabs,.settings-page,.device-card'))this.startupIntent='cancelled';},{capture:true,signal:this.lifetime.signal});
     document.addEventListener('click',()=>{this.motionFromInteraction=true;queueMicrotask(()=>{this.motionFromInteraction=false;});},{capture:true,signal:this.lifetime.signal});
     window.addEventListener('monitor-exit',()=>this.exitMonitor(),{signal:this.lifetime.signal});
+    window.addEventListener('desktop-open-settings',()=>{void this.desktopAction('settings');},{signal:this.lifetime.signal});
+    window.addEventListener('desktop-open-widgets',()=>{void this.desktopAction('widgets');},{signal:this.lifetime.signal});
     window.addEventListener('desktop-window-state',event=>{this.monitorMinimized=!!(event as CustomEvent<{minimized:boolean}>).detail?.minimized;this.syncWindowPolling();},{signal:this.lifetime.signal});
     document.addEventListener('visibilitychange',()=>this.syncWindowPolling(),{signal:this.lifetime.signal});
     document.addEventListener('keydown',event=>{if(event.key!=='Escape')return;if(this.cameraPlayer?.stage.isConnected&&this.cameraPlayer.dismissPopup()){event.preventDefault();event.stopImmediatePropagation();}},{capture:true,signal:this.lifetime.signal});

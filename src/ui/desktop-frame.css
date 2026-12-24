@@ -13,6 +13,8 @@
 .desktop-window-button:hover{background:var(--surface-hover,#e5e5e5);}
 .desktop-window-close:hover{background:#e84141;color:var(--on-color,white);}
 .desktop-window-button:focus-visible{outline:2px solid var(--focus-ring,#50c0df);outline-offset:-4px;}
+.desktop-title-action{width:40px;}
+.desktop-title-action+.desktop-window-button:not(.desktop-title-action){margin-left:6px;}
 .desktop-framed>#app{position:absolute;inset:var(--desktop-title-height) 0 0;}
 .desktop-framed .app-shell{width:100%;height:100%;}
 .desktop-framed :is(.login-screen,.account-art){height:calc(100dvh - var(--desktop-title-height));min-height:0;}
