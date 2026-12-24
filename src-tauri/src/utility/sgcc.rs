@@ -305,7 +305,7 @@ fn is_gateway_timeout(code: &str, message: &str) -> bool {
 
 fn classify(code: &str, message: &str, fallback: &str) -> AppError {
     if code == "RK001" {
-        return transient("国家电网登录被限流（RK001），请稍后再试或明天再试");
+        return transient("国家电网今日登录尝试次数已达上限（RK001），电脑端与手机 App 的每日额度是分开的，请明天再试");
     }
     if is_gateway_timeout(code, message) {
         return transient("国家电网接口响应超时，请稍后重试");
@@ -661,7 +661,7 @@ pub(super) async fn login(client: &reqwest::Client, account: &str, password: &st
     // 95598 网页通道按登录标识计日额度：RK001 / 11401 常伴随「网络连接超时（RK001）」，当天重试无用。
     if code == "RK001" || code == "11401" || result_code == "RK001" || message.contains("RK001") {
         return Err(transient(
-            "国家电网登录今日尝试次数已达上限（RK001），请明天再试；也可先在官方网上国网 App 登录一次后再试",
+            "国家电网今日登录尝试次数已达上限（RK001），电脑端与手机 App 的每日额度是分开的，请明天再试",
         ));
     }
     if code == "RK007" || code == "RK008" || code == "RK1003" {

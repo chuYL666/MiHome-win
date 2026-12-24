@@ -29,3 +29,7 @@ playwright-report/
 
 *.dpapi
 app-settings-v1.json
+
+# Android 签名密钥库（敏感，勿提交）
+*.jks
+keystore/

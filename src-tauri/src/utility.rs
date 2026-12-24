@@ -989,8 +989,28 @@ pub async fn utility_csg_login(phone: String, code: String) -> Result<Value> {
 /// 国网账号密码登录：自动保存该账号下绑定的全部户号并各拉一次数据。密码会用系统凭据库加密保存，用于登录态失效后自动重登。
 #[tauri::command]
 pub async fn utility_sgcc_login(account: String, password: String) -> Result<Value> {
-    let client = sgcc::client()?;
     let account = account.trim().to_string();
+    // 国网登录接口有每日次数上限（RK001）：当天额度用尽进入冷却后，手动再点登录也不再打接口，
+    // 直接复用上次的限流提示，避免反复尝试把额度进一步耗光，也让用户知道要等到次日额度重置。
+    // 仅拦截 RK001 这类「当日额度耗尽」的冷却；密码错误等其它冷却仍放行，让用户能立即重试。
+    {
+        let _guard = STORE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let store = load_store();
+        if let Some(existing) = store
+            .accounts
+            .iter()
+            .find(|item| item.provider == "sgcc" && item.phone == account)
+        {
+            if now_secs() < existing.relogin_after {
+                if let Some(last) = &existing.last_error {
+                    if last.contains("RK001") || last.contains("今日登录尝试次数已达上限") {
+                        return Err(transient(last.clone()));
+                    }
+                }
+            }
+        }
+    }
+    let client = sgcc::client()?;
     let mut session = sgcc::login(&client, &account, &password).await?;
     let users = sgcc::discover_accounts(&client, &mut session).await?;
     if users.is_empty() {

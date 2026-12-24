@@ -993,7 +993,7 @@ struct Inner {
     error: Option<String>,
 }
 
-struct MideaState {
+pub struct MideaState {
     inner: Mutex<Inner>,
     view: StdMutex<Value>,
 }
