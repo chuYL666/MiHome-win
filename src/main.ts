@@ -56,6 +56,7 @@ import {dailyActionLabel,dailyPanel,desktopActionShortcut} from './daily-scope';
 import { capabilityCategory,resolveDeviceCapabilities,hasCapabilityCategory,validChoices } from './device-capabilities';
 import { renderCategoryPage } from './ui/category-page';
 import {speakerPage} from './ui/speaker-page';
+import {mountMusicPanel} from './ui/music-panel';
 import {audioBindings,audioDetailEligible,playbackBinding,speakerMetadataSupported,speakerPlayback,speakerStatusLabel,SpeakerState,type SpeakerPlayer} from './speaker';
 import {BathHeaterState,bathHeaterModel} from './bath-heater';
 import {bathHeaterPage} from './ui/bath-heater-page';
@@ -550,6 +551,7 @@ export class App {
   private cameraAlertSeen:CameraAlertSeen={};
   private cameraAlertScope='';
   private cameraAlertClicks?:Promise<(()=>void)|undefined>;
+  private cameraInboxClickBound=false;
   private pendingCameraAlarm?:{did:string;date:string;eventId:string};
   private cameraAlerts=new CameraAlertCenter({
    targets:()=>this.cameraAlertTargets(),
@@ -644,6 +646,13 @@ export class App {
   // 连续三次取不到详情就停止轮询该设备，避免对不支持 ubus 的音箱反复发请求。
   private speakerFailures=new Map<string,number>();
   private speakerCardTimer?:ReturnType<typeof setInterval>;
+  // 标题栏音乐入口：只盯当前选中音箱的播放详情，面板打开/操作后立刻刷新。
+  private musicPanel?:ReturnType<typeof mountMusicPanel>;
+  private musicSpeakerDid?:string;
+  private musicTimer?:ReturnType<typeof setInterval>;
+  private musicReports=new Map<string,SpeakerPlayer>();
+  private musicLoading=false;
+  private musicError?:string;
   // 路由器网速常显：首页每 6 秒只读 device_list 一个接口，失败保留上次读数。
   private routerCards=new Map<string,{at:number;down:number|null;up:number|null}>();
   private routerFailures=new Map<string,number>();
@@ -754,7 +763,7 @@ export class App {
     const applicationRead=isTauri()?this.application.load():undefined;
     window.addEventListener('pagehide',()=>{
       this.disposed=true;this.disposeCardPresentations();this.lifetime.abort();++this.loginEpoch;++this.homeEpoch;
-      for(const timer of [this.loginTimer,this.homeRefreshTimer,this.panelRefreshTimer,this.stateTimer,this.idleHeartbeat,this.startupRetry,this.uiResourcesRefreshTimer,this.updateCheckBoot,this.updateCheckTimer,this.speakerCardTimer,this.routerCardTimer,this.scaleCardTimer,this.dashboardTimer,this.dashboardHistoryTimer,this.gridTimer,this.dashboardHistoryRetry,this.greetingTimer,this.weatherTimer])clearTimeout(timer);
+      for(const timer of [this.loginTimer,this.homeRefreshTimer,this.panelRefreshTimer,this.stateTimer,this.idleHeartbeat,this.startupRetry,this.uiResourcesRefreshTimer,this.updateCheckBoot,this.updateCheckTimer,this.speakerCardTimer,this.musicTimer,this.routerCardTimer,this.scaleCardTimer,this.dashboardTimer,this.dashboardHistoryTimer,this.gridTimer,this.dashboardHistoryRetry,this.greetingTimer,this.weatherTimer])clearTimeout(timer);
       this.clearPanel();this.resetLocalView();this.devicePreviewCache.clear();disposeHistoryCharts();
     },{once:true});
     if(isTauri()){
@@ -793,6 +802,9 @@ export class App {
       void showAppUpdateResult();
       this.scheduleUpdateCheck();
       this.startSpeakerCardPolling();
+      this.mountMusicPanel();
+      this.musicTimer=setInterval(()=>{void this.pollMusic();},10000);
+      void this.pollMusic();
       this.startRouterCardPolling();
       this.startScaleCardPolling();
       this.startGreetingClock();
@@ -970,6 +982,9 @@ export class App {
       const nextStage=createDeviceStage();if(nextStage!==previousStage)previousStage.replaceWith(nextStage);
     }else{
     this.root.replaceChildren();
+    // 标题栏左上角的家庭 pill 由首页渲染重新填充：先清空，避免在设置页/设备页里留下旧按钮。
+    const titleHome=document.querySelector<HTMLElement>('.desktop-title-home');
+    if(titleHome){titleHome.replaceChildren();titleHome.hidden=true;}
     if (this.starting) { this.root.append(deviceLoading(undefined,'米家',true)); return; }
     if (!this.session?.loggedIn) {this.root.append(this.settingsOpen?this.renderWorkspace():this.renderLogin());if(this.settingsOpen)restoreSettingsView(this.root,this.settingsView); return; }
     const showDevice=!!this.context&&!this.deviceOpening.hidden;
@@ -1411,6 +1426,9 @@ export class App {
       element('p', 'home-greeting-extra', element('span', 'home-greeting-lunar', lunarText()), weatherSep, weather),
     );
     top.append(picker,greeting,actions);main.append(top);
+    // 桌面端：头像和家庭名挪到标题栏左上角（logo 旁边），和参考布局一致。
+    const titleHome=document.querySelector<HTMLElement>('.desktop-title-home');
+    if(titleHome){titleHome.hidden=false;titleHome.append(account,picker);}
     if(this.accountMenuOpen)main.append(dropdownMenu({label:'账号菜单',className:'account-menu',id:'account-actions-menu',items:[{value:'widgets',label:'桌面小组件',className:'account-menu-item',focusKey:'account-menu-widgets'},{value:'settings',label:'设置',className:'account-menu-item',focusKey:'account-menu-settings'},{value:'profile',label:'个人信息',className:'account-menu-item',focusKey:'account-menu-profile'}],choose:value=>{this.accountMenuOpen=false;if(value==='widgets'){void this.showWidgetGallery();}else if(value==='settings'){this.settingsView=createSettingsViewState();this.monitorSettingsReturn=undefined;this.settingsOpen=true;}else this.accountOpen=true;this.render();},dismiss:()=>{this.accountMenuOpen=false;this.render();this.root.querySelector<HTMLButtonElement>('.home-account')?.focus({preventScroll:true});}}));
     if(this.homeMenuOpen)main.append(dropdownMenu({label:'切换家庭',className:'home-menu',id:'home-switcher-menu',selection:true,items:this.homes.map(home=>({value:home.id,label:`${home.name}${home.shared?' · 共享':''}`,selected:home.id===this.selectedHomeId,className:'home-choice',focusKey:`home-choice-${home.id}`})),choose:value=>{this.homeMenuOpen=false;void this.selectHome(value,true);},dismiss:()=>{this.homeMenuOpen=false;this.render();this.root.querySelector<HTMLButtonElement>('.home-title')?.focus({preventScroll:true});}}));
     const rooms = element('nav', 'room-tabs'); rooms.setAttribute('aria-label', '房间');
@@ -1843,9 +1861,10 @@ export class App {
    const snapshot=this.snapshot;
    if(!snapshot||!this.session?.loggedIn){void clearCameraAlertWatcher();return;}
    const scope=cameraAlertsKey(this.session.userId,snapshot.homeId)??'';
+   // 所有看家摄像头都交给后台：消息中心（标题栏铃铛）记录全部报警，系统气泡才看每台自己的开关。
    const targets=this.cameraAlertTargets()
-    .filter(target=>cameraAlertSwitchOn(this.cameraAlertSwitches,target.did))
-    .map(target=>({did:target.did,name:target.name,homeId:target.context.homeId,generation:target.context.generation}));
+    .map(target=>({did:target.did,name:target.name,homeId:target.context.homeId,generation:target.context.generation,
+      notify:cameraAlertSwitchOn(this.cameraAlertSwitches,target.did)}));
    void configureCameraAlertWatcher(scope,this.cameraAlertDuration,targets);
   }
   /** 登录并选中家庭后开始盯看家助手事件；退出登录就停。 */
@@ -1862,6 +1881,14 @@ export class App {
    if(!this.cameraAlertClicks){
     // 点击监听要一直挂着：系统只在气泡还挂在屏幕上的那几秒里回报点击。
     this.cameraAlertClicks=listenCameraAlertClicks((did,date,eventId)=>{void this.openCameraAlarm(did,date,eventId);}).catch(()=>undefined);
+   }
+   if(!this.cameraInboxClickBound){
+    // 标题栏消息面板里点某条报警：和点系统气泡走同一条跳转，直接播放那段录像。
+    this.cameraInboxClickBound=true;
+    window.addEventListener('camera-alert-open',event=>{
+     const {did,date,eventId}=(event as CustomEvent<{did?:string;date?:string;eventId?:string}>).detail??{};
+     if(typeof did==='string'&&typeof date==='string'&&typeof eventId==='string'&&did&&date&&eventId)void this.openCameraAlarm(did,date,eventId);
+    },{signal:this.lifetime.signal});
    }
   }
   private stopCameraAlerts():void{
@@ -2578,6 +2605,95 @@ export class App {
       if(target&&target.textContent!==caption)target.textContent=caption;
       const playback=this.speakerPlaybackFor(device);
       if(playback&&playback!=='unknown')card.dataset.playback=playback;else delete card.dataset.playback;
+    }
+  }
+  private readMusicSpeaker():string|undefined{
+    try{return localStorage.getItem('mijia.music-speaker.v1')??undefined;}catch{return undefined;}
+  }
+  private writeMusicSpeaker(did:string):void{
+    try{localStorage.setItem('mijia.music-speaker.v1',did);}catch{/* 存不下也不影响这次使用。 */}
+  }
+  /** 当前家庭里能用播放器协议控制的音箱。 */
+  private speakerDevices():Device[]{
+    const snapshot=this.snapshot;
+    if(!snapshot||!this.session?.loggedIn)return [];
+    return snapshot.devices.filter(device=>speakerMetadataSupported(device.model));
+  }
+  private musicDevice(did:string|undefined):Device|undefined{
+    return did?this.speakerDevices().find(device=>device.did===did):undefined;
+  }
+  private musicContext(device?:Device):DeviceContext|undefined{
+    const snapshot=this.snapshot,target=device??this.musicDevice(this.musicSpeakerDid);
+    if(!snapshot||!this.session?.loggedIn||!target)return;
+    return {homeId:snapshot.homeId,generation:snapshot.generation,did:target.did};
+  }
+  private musicView():{devices:{did:string;name:string;room:string;online:boolean}[];selectedDid?:string;player?:SpeakerPlayer;error?:string}{
+    const devices=this.speakerDevices().map(device=>({
+      did:device.did,name:device.name||device.model,
+      room:this.currentHome()?.rooms.find(room=>room.id===device.roomId)?.name??'',online:device.online,
+    }));
+    if(devices.length&&(!this.musicSpeakerDid||!devices.some(device=>device.did===this.musicSpeakerDid))){
+      const saved=this.readMusicSpeaker();
+      this.musicSpeakerDid=devices.find(device=>device.did===saved)?.did??devices.find(device=>device.online)?.did??devices[0].did;
+    }
+    return {devices,selectedDid:this.musicSpeakerDid,player:this.musicSpeakerDid?this.musicReports.get(this.musicSpeakerDid):undefined,error:this.musicError};
+  }
+  private mountMusicPanel():void{
+    if(this.musicPanel||!isTauri())return;
+    const container=document.querySelector<HTMLElement>('.desktop-window-actions');
+    if(!container)return;
+    this.musicPanel=mountMusicPanel(container,{
+      view:()=>this.musicView(),
+      select:did=>{this.musicSpeakerDid=did;this.writeMusicSpeaker(did);this.musicError=undefined;void this.pollMusic(true);},
+      control:(action,value)=>{void this.musicControl(action,value);},
+      openChanged:open=>{if(open)void this.pollMusic(true);},
+    });
+    // 音乐胶囊放在标题栏右侧按钮组的最前面（铃铛左侧）。
+    const bell=container.querySelector('.desktop-bell-action');
+    if(bell)container.insertBefore(this.musicPanel.button,bell);
+  }
+  private async pollMusic(force=false):Promise<void>{
+    if(!this.musicPanel||this.disposed)return;
+    this.musicView();
+    const context=this.musicContext();
+    if(!context)return;
+    if(!force&&(document.visibilityState==='hidden'||this.workPaused))return;
+    if(this.musicLoading&&!force)return;
+    this.musicLoading=true;
+    try{
+      const player=await this.transport.speakerPlayer(context);
+      this.musicReports.set(context.did,player);this.musicError=undefined;
+    }catch(error){
+      if(!this.musicReports.has(context.did))this.musicError=normalizeError(error).message;
+    }finally{
+      this.musicLoading=false;this.musicPanel?.update();this.patchSpeakerCards();
+    }
+  }
+  /** 标题栏音乐面板的操作：切换播放/暂停、上一首/下一首、调音量。 */
+  private async musicControl(action:'toggle'|'previous'|'next'|'volume',value?:number):Promise<void>{
+    const device=this.musicDevice(this.musicSpeakerDid),context=this.musicContext(device);
+    if(!device||!context)return;
+    this.musicError=undefined;
+    try{
+      if(action==='volume'){
+        if(typeof value!=='number'||!Number.isInteger(value)||value<0||value>100)return;
+        await this.transport.changeSpeaker(context,{operation:'volume',value});
+      }else if(action==='previous'||action==='next'){
+        await this.transport.changeSpeaker(context,{operation:action});
+      }else{
+        const player=this.musicReports.get(device.did);
+        if(!player)return;
+        const panel=await this.transport.devicePanel(context);
+        const bindings=audioBindings(device,panel);
+        const track=player.status===1?bindings.pause:bindings.play;
+        if(!track)throw new Error('这台音箱不支持播放控制。');
+        await this.transport.runAction(context,track.action.siid,track.action.aiid,[]);
+      }
+      this.musicPanel?.update();
+      await new Promise(resolve=>setTimeout(resolve,500));
+      await this.pollMusic(true);
+    }catch(error){
+      this.musicError=normalizeError(error).message;this.musicPanel?.update();
     }
   }
   /** 首页停留时每 20 秒读一次音箱详情，离开首页/隐藏窗口即跳过。 */

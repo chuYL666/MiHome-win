@@ -2,7 +2,7 @@ import {invoke} from '@tauri-apps/api/core';
 import {listen} from '@tauri-apps/api/event';
 import type {CameraAlert,CameraAlertDuration} from './camera-alerts';
 
-export interface CameraAlertWatcherTarget{did:string;name:string;homeId:string;generation:number}
+export interface CameraAlertWatcherTarget{did:string;name:string;homeId:string;generation:number;notify:boolean}
 
 /** 把当前家庭的报警开关同步给 Rust 后台轮询：主窗口隐藏/关闭到托盘后仍能弹通知。 */
 export async function configureCameraAlertWatcher(scope:string,duration:CameraAlertDuration,targets:CameraAlertWatcherTarget[]):Promise<void>{

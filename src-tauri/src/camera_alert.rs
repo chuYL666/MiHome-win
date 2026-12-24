@@ -10,10 +10,11 @@
 //! 前端定时器不再运行；后台 worker 仍在运行，所以隐藏主界面也能继续发现新报警。
 //! 前端只负责把当前家庭的报警开关和停留时长同步过来。
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
     collections::{HashMap, HashSet},
+    path::PathBuf,
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -28,6 +29,16 @@ const SEEN_LIMIT: usize = 60;
 const POLL_INTERVAL: Duration = Duration::from_secs(60);
 /// 配置变化后稍等一下再查，合并连续开关操作；首轮只建立基线，不会弹旧报警。
 const FIRST_POLL_DELAY: Duration = Duration::from_millis(1200);
+/// 消息中心（铃铛）里有新消息或状态变化时发给前端的全量列表事件。
+const INBOX_EVENT: &str = "camera-alert-inbox";
+/// 消息中心最多保留的条数，老的先顶掉。
+const INBOX_LIMIT: usize = 100;
+/// 消息中心落盘文件名，和设置文件放在同一个应用数据目录。
+const INBOX_FILE: &str = "camera-alert-inbox-v1.json";
+
+fn default_true() -> bool {
+    true
+}
 
 #[derive(Clone, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -36,6 +47,90 @@ pub struct AlertTarget {
     pub name: String,
     pub home_id: String,
     pub generation: u64,
+    /// 是否同时弹系统气泡。消息中心（铃铛）不看这个开关，所有新报警都会记一条。
+    #[serde(default = "default_true")]
+    pub notify: bool,
+}
+
+/// 消息中心里的一条摄像头报警。
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct InboxItem {
+    pub id: String,
+    pub did: String,
+    pub name: String,
+    pub home_id: String,
+    pub date: String,
+    pub event_id: String,
+    pub kind: String,
+    pub time: u64,
+    pub read: bool,
+    pub recorded_at: u64,
+}
+
+/// 报警消息盒子：新报警先记在这里并落盘，标题栏铃铛和气泡读的是同一份记录。
+pub struct Inbox {
+    path: Option<PathBuf>,
+    items: Mutex<Vec<InboxItem>>,
+}
+
+impl Inbox {
+    fn open() -> Arc<Self> {
+        let path = crate::app_settings::directory().ok().map(|dir| dir.join(INBOX_FILE));
+        let items = path.as_ref().and_then(|path| std::fs::read(path).ok()).and_then(|bytes| serde_json::from_slice::<Vec<InboxItem>>(&bytes).ok()).unwrap_or_default();
+        Arc::new(Self { path, items: Mutex::new(items.into_iter().take(INBOX_LIMIT).collect()) })
+    }
+    fn persist(&self, items: &[InboxItem]) {
+        let Some(path) = &self.path else { return; };
+        if let Ok(bytes) = serde_json::to_vec(items) {
+            let _ = crate::app_settings::atomic_write(path, &bytes);
+        }
+    }
+    fn snapshot(&self) -> Vec<InboxItem> {
+        self.items.lock().unwrap().clone()
+    }
+    fn record(&self, item: InboxItem) -> Vec<InboxItem> {
+        let mut items = self.items.lock().unwrap();
+        if let Some(index) = items.iter().position(|old| old.id == item.id) {
+            // 同一事件重复上报：保留原来的已读状态，只刷新名字和类型。
+            items[index].name = item.name;
+            items[index].kind = item.kind;
+        } else {
+            items.insert(0, item);
+        }
+        items.truncate(INBOX_LIMIT);
+        let copy = items.clone();
+        drop(items);
+        self.persist(&copy);
+        copy
+    }
+    fn mark_read(&self, ids: &[String]) -> Vec<InboxItem> {
+        let mut items = self.items.lock().unwrap();
+        for item in items.iter_mut() {
+            if ids.is_empty() || ids.iter().any(|id| id == &item.id) {
+                item.read = true;
+            }
+        }
+        let copy = items.clone();
+        drop(items);
+        self.persist(&copy);
+        copy
+    }
+    fn dismiss(&self, ids: &[String]) -> Vec<InboxItem> {
+        let mut items = self.items.lock().unwrap();
+        items.retain(|item| !ids.iter().any(|id| id == &item.id));
+        let copy = items.clone();
+        drop(items);
+        self.persist(&copy);
+        copy
+    }
+    fn clear(&self) -> Vec<InboxItem> {
+        let mut items = self.items.lock().unwrap();
+        items.clear();
+        drop(items);
+        self.persist(&[]);
+        Vec::new()
+    }
 }
 
 #[derive(Default)]
@@ -52,6 +147,7 @@ struct Watch {
 pub struct Watcher {
     state: Mutex<Watch>,
     wake: Notify,
+    inbox: Arc<Inbox>,
 }
 
 impl Watcher {
@@ -96,9 +192,12 @@ impl Watcher {
 }
 
 pub fn install(app: &AppHandle) {
+    let inbox = Inbox::open();
+    app.manage(inbox.clone());
     let watcher = Arc::new(Watcher {
         state: Mutex::new(Watch::default()),
         wake: Notify::new(),
+        inbox,
     });
     app.manage(watcher.clone());
     let app = app.clone();
@@ -212,6 +311,23 @@ async fn poll(app: &AppHandle, watcher: &Arc<Watcher>) {
             alerts
         };
         for event in alerts {
+            // 所有摄像头的看家报警都进消息中心；系统气泡才看用户自己的开关。
+            let items = watcher.inbox.record(InboxItem {
+                id: format!("{}:{}:{}", target.did, date, event.id),
+                did: target.did.clone(),
+                name: target.name.clone(),
+                home_id: target.home_id.clone(),
+                date: date.clone(),
+                event_id: event.id.clone(),
+                kind: event.kind.clone(),
+                time: event.time,
+                read: false,
+                recorded_at: unix_now(),
+            });
+            let _ = app.emit(INBOX_EVENT, &items);
+            if !target.notify {
+                continue;
+            }
             let title = format!("{} 报警", target.name);
             let body = format!("{} {} · 点击查看录像", event.kind, clock(event.time));
             let _ = show_toast(
@@ -268,6 +384,52 @@ pub fn camera_alert_configure(
         .collect();
     watcher.configure(scope, duration, targets);
     Ok(())
+}
+
+/// 消息中心当前的全部记录（新的在前）。
+#[tauri::command]
+pub fn camera_alert_inbox_list(
+    app: AppHandle,
+    inbox: tauri::State<'_, Arc<Inbox>>,
+) -> Vec<InboxItem> {
+    let items = inbox.snapshot();
+    let _ = app.emit(INBOX_EVENT, &items);
+    items
+}
+
+/// 标记已读：ids 为空表示全部已读。
+#[tauri::command]
+pub fn camera_alert_inbox_mark_read(
+    app: AppHandle,
+    inbox: tauri::State<'_, Arc<Inbox>>,
+    ids: Vec<String>,
+) -> Vec<InboxItem> {
+    let items = inbox.mark_read(&ids);
+    let _ = app.emit(INBOX_EVENT, &items);
+    items
+}
+
+/// 删除指定消息（用户点每条消息上的 ×）。
+#[tauri::command]
+pub fn camera_alert_inbox_dismiss(
+    app: AppHandle,
+    inbox: tauri::State<'_, Arc<Inbox>>,
+    ids: Vec<String>,
+) -> Vec<InboxItem> {
+    let items = inbox.dismiss(&ids);
+    let _ = app.emit(INBOX_EVENT, &items);
+    items
+}
+
+/// 清空全部消息。
+#[tauri::command]
+pub fn camera_alert_inbox_clear(
+    app: AppHandle,
+    inbox: tauri::State<'_, Arc<Inbox>>,
+) -> Vec<InboxItem> {
+    let items = inbox.clear();
+    let _ = app.emit(INBOX_EVENT, &items);
+    items
 }
 
 /// 弹一条摄像头报警气泡。点击通知或其中的「查看录像」按钮，都会恢复并显示主窗口，

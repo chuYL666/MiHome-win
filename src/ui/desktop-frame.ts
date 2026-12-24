@@ -5,6 +5,7 @@ import {element} from './dom';
 import './desktop-frame.css';
 import {nativeFullscreen,setNativeFullscreen} from '../desktop-fullscreen';
 import {showThemedWindow,toggleAppearance} from '../appearance';
+import {mountAlertInbox} from './alert-inbox-panel';
 
 export interface DesktopWindow {
   minimize():Promise<void>;
@@ -72,6 +73,9 @@ export function mountDesktopFrame(native:DesktopWindow):HTMLElement {
   const bar=element('header','desktop-titlebar');
   const appIcon=element('img','icon');appIcon.src=appIconUrl;appIcon.alt='';appIcon.draggable=false;appIcon.dataset.iconName='desktop:app';appIcon.dataset.iconSource='project-brand';
   const drag=element('div','desktop-title-drag',appIcon,element('span','','MiHome'));
+  // 左上角家庭 pill 的插槽：首页渲染时把头像和家庭名挪进来（参考控制中心的标题栏布局）。
+  const homeSlot=element('div','desktop-title-home');
+  const spacer=element('div','desktop-title-drag desktop-title-spacer');
   const actions=element('div','desktop-window-actions');
   const monitorActions=element('div','desktop-monitor-actions');
   const exit=element('button','desktop-monitor-action','退出监控');exit.type='button';exit.addEventListener('click',()=>window.dispatchEvent(new Event('monitor-exit')));
@@ -93,7 +97,8 @@ export function mountDesktopFrame(native:DesktopWindow):HTMLElement {
   }
   monitorActions.append(exit,fullscreen);
   const run=(operation:()=>Promise<void>)=>{void operation().catch(error=>console.warn('Window action failed',error));};
-  // 标题栏功能按钮：深浅色切换（深色显示月亮、浅色显示太阳）、桌面小组件、设置。
+  // 标题栏功能按钮：消息（铃铛，汇总所有监控报警）、深浅色切换（深色显示月亮、浅色显示太阳）、桌面小组件、设置。
+  mountAlertInbox(actions);
   const titleAction=(className:string,label:string,glyph:TitleActionIcon,operation:()=>void)=>{
     const node=element('button',`desktop-window-button desktop-title-action ${className}`,titleActionIcon(glyph));
     node.type='button';node.setAttribute('aria-label',label);node.title=label;
@@ -126,12 +131,16 @@ export function mountDesktopFrame(native:DesktopWindow):HTMLElement {
     maximize.setAttribute('aria-label',maximized?'还原':'最大化');maximize.setAttribute('aria-description',maximized?'还原':'最大化');
     maximize.setAttribute('aria-pressed',String(maximized));
   };
-  drag.addEventListener('mousedown',event=>{
+  const beginDrag=(event:MouseEvent)=>{
     if(event.button!==0)return;
+    // 家庭 pill 里的按钮自己要响应点击，不能当拖拽区。
+    if(event.target instanceof Element&&event.target.closest('button'))return;
     run(()=>event.detail===2?native.toggleMaximize():native.startDragging());
-  });
+  };
+  drag.addEventListener('mousedown',beginDrag);
+  spacer.addEventListener('mousedown',beginDrag);
   run(update);run(async()=>{const release=await native.onResized(()=>run(update));if(disposed)release();else unlisten=release;});
-  bar.append(drag,monitorActions,actions);document.body.prepend(bar);return bar;
+  bar.append(drag,homeSlot,spacer,monitorActions,actions);document.body.prepend(bar);return bar;
 }
 
 export function setupDesktopFrame():void {
