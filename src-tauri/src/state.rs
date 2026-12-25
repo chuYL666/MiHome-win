@@ -1783,33 +1783,10 @@ impl AppState {
         self.fill_track_meta(&cloud, &mut report).await;
         Ok(report)
     }
-    /// 读取当前曲目的歌词。先复用 speaker_player（拿到已补齐的曲名/歌手/时长），
-    /// 再按 audio_id 缓存到公开歌词库查询；没有歌词时返回 None，不伪造内容。
-    pub async fn speaker_lyrics(
-        &self,
-        home_id: String,
-        generation: u64,
-        did: String,
-    ) -> Result<Option<crate::speaker_meta::Lyrics>> {
-        let player = self.speaker_player(home_id, generation, did).await?;
-        if !player.has_song {
-            return Ok(None);
-        }
-        let Some(title) = player.title.as_deref() else {
-            return Ok(None);
-        };
-        crate::speaker_meta::lyrics(
-            player.audio_id.as_deref(),
-            title,
-            player.artist.as_deref(),
-            player.duration,
-        )
-        .await
-    }
-    /// 曲目信息补齐：播放/暂停且没有标题时触发一次内容接口查询，
+    /// 曲目信息补齐：只在「正在播放且没有标题」时触发一次内容接口查询，
     /// 结果按 audio_id 在后端缓存，首页 20 秒轮询不会重复请求。
     async fn fill_track_meta(&self, cloud: &std::sync::Arc<Cloud>, player: &mut crate::speaker::Player) {
-        if !matches!(player.status, Some(1) | Some(2)) || player.title.is_some() {
+        if player.status != Some(1) || player.title.is_some() {
             return;
         }
         let Some(audio_id) = player.audio_id.clone() else {

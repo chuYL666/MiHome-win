@@ -107,13 +107,3 @@ it('accepts a new output target after a transient status read failure without re
  let offlineRead=false;const commands:unknown[]=[];const state=new SpeakerState({read:async()=>{if(offlineRead)throw{kind:'network',message:'超时'};return {...data};},change:async(_c,c)=>{commands.push(c);}},()=>{},()=>{});
  state.bind(context,'a');await state.read();offlineRead=true;await state.read();expect(state.error?.kind).toBe('network');void state.mute();expect(state.report?.volume).toBe(0);await flush();expect(commands).toEqual([{operation:'volume',value:0}]);state.close();
 });
-it('highlights the latest synced lyric line for the current playback position',async()=>{
- const {activeLyricIndex}=await import('./speaker');
- const lyrics={synced:true,lines:[{timeMs:0,text:'a'},{timeMs:2250,text:'b'},{timeMs:62500,text:'c'}]};
- expect(activeLyricIndex(lyrics,-1)).toBe(-1);
- expect(activeLyricIndex(lyrics,0)).toBe(0);
- expect(activeLyricIndex(lyrics,3000)).toBe(1);
- expect(activeLyricIndex(lyrics,90000)).toBe(2);
- expect(activeLyricIndex({...lyrics,synced:false},3000)).toBe(-1);
- expect(activeLyricIndex(lyrics,undefined)).toBe(-1);
-});

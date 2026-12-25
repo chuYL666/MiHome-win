@@ -1,12 +1,11 @@
-import {activeLyricIndex, speakerPlayback, speakerProgress, type SpeakerPlayer, type SpeakerLyrics} from '../speaker';
+import {speakerPlayback, speakerProgress, type SpeakerPlayer} from '../speaker';
 import {element} from './dom';
 import {dropdownSelect} from './dropdown';
 import {titlebarIcon} from './titlebar-icon';
 import './music-panel.css';
 
 export interface MusicDeviceView { did: string; name: string; room: string; online: boolean; }
-export interface MusicLyricsView { key?: string; loading: boolean; report?: SpeakerLyrics | null; error?: string; }
-export interface MusicView { devices: MusicDeviceView[]; selectedDid?: string; player?: SpeakerPlayer; lyrics?: MusicLyricsView; error?: string; }
+export interface MusicView { devices: MusicDeviceView[]; selectedDid?: string; player?: SpeakerPlayer; error?: string; }
 export interface MusicPanelOptions {
   view: () => MusicView;
   select: (did: string) => void;
@@ -44,7 +43,6 @@ function svgIcon(kind: 'music' | 'previous' | 'next' | 'play' | 'pause' | 'volum
  */
 export function mountMusicPanel(container: HTMLElement, options: MusicPanelOptions): MusicPanelHandle {
   let open = false, sliding = false, pendingVolume: number | undefined, ticker: ReturnType<typeof setInterval> | undefined;
-  let lyricScroll = 0, lyricKey = '', lyricActive = -2;
 
   // 标题栏只保留音乐图标，文字放到悬停提示和无障碍标签里。
   // 播放中图标旁冒音符做区分；暂停/未播放时只显示静态图标。
@@ -165,49 +163,8 @@ export function mountMusicPanel(container: HTMLElement, options: MusicPanelOptio
     next.disabled = disabled; next.addEventListener('click', () => options.control('next'));
     const foot = element('footer', 'music-foot', volButton, prev, toggle, next);
 
-    // 歌词区：与曲目/进度同屏，同步歌词按当前进度高亮并跟随滚动。
-    const oldList = panel.querySelector<HTMLElement>('.music-lyrics-list');
-    if (oldList) lyricScroll = oldList.scrollTop;
-    const lyricsBox = element('div', 'music-lyrics');
-    const lyricsView = view.lyrics;
-    if (!hasSong) {
-      lyricsBox.append(element('p', 'music-lyrics-empty', '播放歌曲后显示歌词'));
-    } else if (lyricsView?.loading) {
-      lyricsBox.append(element('p', 'music-lyrics-empty', '歌词加载中…'));
-    } else if (lyricsView?.error) {
-      lyricsBox.append(element('p', 'music-lyrics-empty', '歌词暂时不可用'));
-    } else if (!lyricsView?.report?.lines?.length) {
-      lyricsBox.append(element('p', 'music-lyrics-empty', '暂无歌词'));
-    } else {
-      const report = lyricsView.report;
-      const active = activeLyricIndex(report, player?.position);
-      const list = element('div', 'music-lyrics-list');
-      report.lines.forEach((line, index) => {
-        const row = element('p', `music-lyric-line${index === active ? ' is-current' : ''}`, line.text);
-        row.dataset.index = String(index);
-        if (index === active) row.setAttribute('aria-current', 'true');
-        list.append(row);
-      });
-      lyricsBox.append(list);
-    }
-
-    panel.replaceChildren(head, card, lyricsBox, foot);
+    panel.replaceChildren(head, card, foot);
     if (view.error) panel.append(element('p', 'music-error', view.error));
-
-    const newList = panel.querySelector<HTMLElement>('.music-lyrics-list');
-    if (newList) {
-      newList.addEventListener('scroll', () => { lyricScroll = newList.scrollTop; });
-      const active = activeLyricIndex(lyricsView?.report, player?.position);
-      const currentKey = player?.audioId || `${player?.title ?? ''}|${player?.artist ?? ''}`;
-      const currentRow = newList.querySelector<HTMLElement>('.music-lyric-line.is-current');
-      if (currentRow && (currentKey !== lyricKey || active !== lyricActive)) {
-        newList.scrollTop = Math.max(0, currentRow.offsetTop - newList.clientHeight / 2 + currentRow.clientHeight / 2);
-      } else {
-        newList.scrollTop = lyricScroll;
-      }
-      lyricKey = currentKey;
-      lyricActive = active;
-    }
   };
 
   const syncTicker = () => {
@@ -222,7 +179,6 @@ export function mountMusicPanel(container: HTMLElement, options: MusicPanelOptio
   };
   const show = () => {
     open = true; panel.hidden = false;
-    lyricScroll = 0; lyricKey = ''; lyricActive = -2;
     button.setAttribute('aria-expanded', 'true'); button.classList.add('is-open');
     render(); syncTicker(); options.openChanged?.(true);
   };

@@ -9,18 +9,6 @@ export interface SpeakerPlayer {
  title:string|null;artist:string|null;cover:string|null;
  position:number|null;duration:number|null;volume:number|null;
 }
-export interface SpeakerLyricLine { timeMs:number|null; text:string; }
-export interface SpeakerLyrics { synced:boolean; lines:SpeakerLyricLine[]; }
-/** 当前进度对应的歌词行；未同步、无歌词或进度未知时返回 -1。 */
-export function activeLyricIndex(lyrics:SpeakerLyrics|null|undefined,positionMs:number|null|undefined):number {
- if(!lyrics?.synced||typeof positionMs!=='number'||!Number.isFinite(positionMs)||positionMs<0)return -1;
- let active=-1;
- for(let index=0;index<lyrics.lines.length;index++){
-  const time=lyrics.lines[index].timeMs;
-  if(typeof time==='number'&&Number.isFinite(time)&&time<=positionMs)active=index;
- }
- return active;
-}
 /** 小爱音箱全系共用 ubus `mediaplayer`，型号不同只影响能否取到详情，
  *  取不到就按未知处理，不会伪造曲目。 */
 export function speakerMetadataSupported(model:string):boolean{return /^xiaomi\.wifispeaker\./.test(model)}

@@ -1276,15 +1276,6 @@ mod desktop {
         state.speaker_player(home_id, generation, did).await
     }
     #[tauri::command]
-    async fn speaker_lyrics(
-        state: tauri::State<'_, AppState>,
-        home_id: String,
-        generation: u64,
-        did: String,
-    ) -> Result<Option<crate::speaker_meta::Lyrics>> {
-        state.speaker_lyrics(home_id, generation, did).await
-    }
-    #[tauri::command]
     async fn change_speaker(
         state: tauri::State<'_, AppState>,
         home_id: String,
@@ -1779,7 +1770,6 @@ mod desktop {
                 sensor_history,
                 outlet_energy,
                 speaker_player,
-                speaker_lyrics,
                 change_speaker,
                 bath_heater,
                 change_bath_heater,

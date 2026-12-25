@@ -68,7 +68,7 @@ import {narwalAdd as narwalAddApi,narwalControl as narwalControlApi,narwalRefres
 import {panasonicTvAdd as panasonicTvAddApi,panasonicTvControl as panasonicTvControlApi,panasonicTvRefresh as panasonicTvRefreshApi,panasonicTvRemove as panasonicTvRemoveApi,panasonicTvSnapshot as panasonicTvSnapshotApi,listenPanasonicTvChanged,type PanasonicTvSnapshot,type PanasonicTvAction} from './panasonic-tv';
 import {ezvizLogin as ezvizLoginApi,ezvizLogout as ezvizLogoutApi,ezvizRefresh as ezvizRefreshApi,ezvizSendCode as ezvizSendCodeApi,ezvizSnapshot as ezvizSnapshotApi,listenEzvizChanged,type EzvizSnapshot} from './ezviz';
 import {mideaLogin as mideaLoginApi,mideaLogout as mideaLogoutApi,mideaRefresh as mideaRefreshApi,mideaSet as mideaSetApi,mideaSnapshot as mideaSnapshotApi,listenMideaChanged,type MideaSnapshot} from './midea';
-import {audioBindings,audioDetailEligible,playbackBinding,speakerMetadataSupported,speakerPlayback,speakerStatusLabel,SpeakerState,type SpeakerPlayer,type SpeakerLyrics} from './speaker';
+import {audioBindings,audioDetailEligible,playbackBinding,speakerMetadataSupported,speakerPlayback,speakerStatusLabel,SpeakerState,type SpeakerPlayer} from './speaker';
 import {BathHeaterState,bathHeaterModel} from './bath-heater';
 import {bathHeaterPage} from './ui/bath-heater-page';
 import {bathroomBattery,bathroomCategory,bathroomTemperature,type BathroomCommand} from './bathroom';
@@ -663,7 +663,6 @@ export class App {
   private musicSpeakerDid?:string;
   private musicTimer?:ReturnType<typeof setInterval>;
   private musicReports=new Map<string,SpeakerPlayer>();
-  private musicLyrics=new Map<string,{key:string;loading:boolean;report?:SpeakerLyrics|null;error?:string;at:number}>();
   private musicLoading=false;
   private musicError?:string;
   // 第三方智能（海尔智家）：账号快照、登录/控制忙态与当前打开的设备详情。
@@ -1526,9 +1525,8 @@ export class App {
       element('p', 'home-greeting-extra', element('span', 'home-greeting-lunar', lunarText()), weatherSep, weather),
     );
     top.append(picker,greeting,actions);main.append(top);
-    // 桌面端：头像和家庭名挪到标题栏左上角（logo 旁边），和参考布局一致。
-    const titleHome=document.querySelector<HTMLElement>('.desktop-title-home');
-    if(titleHome){titleHome.hidden=false;titleHome.append(account);}
+    // 桌面端：头像放在首页欢迎语右侧（紧跟问候语，不再放到标题栏）。
+    if(titleHomeBar){account.classList.add('home-greeting-account');greeting.insertAdjacentElement('afterend',account);}
     if(this.accountMenuOpen)main.append(dropdownMenu({label:'账号菜单',className:'account-menu',id:'account-actions-menu',items:[{value:'widgets',label:'桌面小组件',className:'account-menu-item',focusKey:'account-menu-widgets'},{value:'settings',label:'设置',className:'account-menu-item',focusKey:'account-menu-settings'},{value:'profile',label:'个人信息',className:'account-menu-item',focusKey:'account-menu-profile'}],choose:value=>{this.accountMenuOpen=false;if(value==='widgets'){void this.showWidgetGallery();}else if(value==='settings'){this.settingsView=createSettingsViewState();this.monitorSettingsReturn=undefined;this.settingsOpen=true;}else this.accountOpen=true;this.render();},dismiss:()=>{this.accountMenuOpen=false;this.render();this.root.querySelector<HTMLButtonElement>('.home-account')?.focus({preventScroll:true});}}));
     if(this.homeMenuOpen){
       // 家庭列表还没回来或加载失败时也给一条可点的项，避免下拉框打开是空的（下拉失败也能重试）。
@@ -1549,6 +1547,11 @@ export class App {
       const firstAccount=homeMenu.querySelector('.dropdown-item.home-menu-account');
       if(firstAccount)homeMenu.insertBefore(element('div','dropdown-divider'),firstAccount);
       main.append(homeMenu);
+      if(titleHomeBar&&account.classList.contains('home-greeting-account')){
+        const rect=account.getBoundingClientRect(),menuWidth=homeMenu.offsetWidth||220;
+        homeMenu.style.left=`${Math.max(8,Math.min(window.innerWidth-menuWidth-8,rect.right-menuWidth))}px`;
+        homeMenu.style.top=`${Math.round(rect.bottom+4)}px`;
+      }
     }
     const rooms = element('nav', 'room-tabs'); rooms.setAttribute('aria-label', '房间');
     rooms.append(button('场景',`room-tab${this.roomId==='@scenes'?' active':''}`,()=>{this.roomId='@scenes';this.render();void this.scenes.load();void this.scenes.loadEnvironment(this.sceneDevices());}));
@@ -3250,7 +3253,7 @@ export class App {
     if(!snapshot||!this.session?.loggedIn||!target)return;
     return {homeId:snapshot.homeId,generation:snapshot.generation,did:target.did};
   }
-  private musicView():{devices:{did:string;name:string;room:string;online:boolean}[];selectedDid?:string;player?:SpeakerPlayer;lyrics?:{key?:string;loading:boolean;report?:SpeakerLyrics|null;error?:string;at?:number};error?:string}{
+  private musicView():{devices:{did:string;name:string;room:string;online:boolean}[];selectedDid?:string;player?:SpeakerPlayer;error?:string}{
     const devices=this.speakerDevices().map(device=>({
       did:device.did,name:device.name||device.model,
       room:this.currentHome()?.rooms.find(room=>room.id===device.roomId)?.name??'',online:device.online,
@@ -3259,7 +3262,7 @@ export class App {
       const saved=this.readMusicSpeaker();
       this.musicSpeakerDid=devices.find(device=>device.did===saved)?.did??devices.find(device=>device.online)?.did??devices[0].did;
     }
-    return {devices,selectedDid:this.musicSpeakerDid,player:this.musicSpeakerDid?this.musicReports.get(this.musicSpeakerDid):undefined,lyrics:this.musicSpeakerDid?this.musicLyrics.get(this.musicSpeakerDid):undefined,error:this.musicError};
+    return {devices,selectedDid:this.musicSpeakerDid,player:this.musicSpeakerDid?this.musicReports.get(this.musicSpeakerDid):undefined,error:this.musicError};
   }
   private mountMusicPanel():void{
     if(this.musicPanel||!isTauri())return;
@@ -3298,32 +3301,11 @@ export class App {
     try{
       const player=await this.transport.speakerPlayer(context);
       this.musicReports.set(context.did,player);this.musicError=undefined;
-      this.ensureMusicLyrics(context.did,player);
     }catch(error){
       if(!this.musicReports.has(context.did))this.musicError=normalizeError(error).message;
     }finally{
       this.musicLoading=false;this.musicPanel?.update();this.patchSpeakerCards();
     }
-  }
-  /** 曲目变化时按需拉取一次歌词；同一首歌不重复请求，失败也不影响播放控制。 */
-  private ensureMusicLyrics(did:string,player:SpeakerPlayer):void{
-    const key=player.hasSong?`${player.audioId??''}|${player.title??''}|${player.artist??''}`:'';
-    if(!key||key==='||')return;
-    const existing=this.musicLyrics.get(did);
-    if(existing?.key===key&&(!existing.error||Date.now()-existing.at<30000))return;
-    const context=this.musicContext(this.musicDevice(did));
-    if(!context)return;
-    this.musicLyrics.set(did,{key,loading:true,at:Date.now()});
-    this.musicPanel?.update();
-    void this.transport.speakerLyrics(context).then(report=>{
-      if(this.musicLyrics.get(did)?.key!==key)return;
-      this.musicLyrics.set(did,{key,loading:false,report,at:Date.now()});
-      this.musicPanel?.update();
-    }).catch(error=>{
-      if(this.musicLyrics.get(did)?.key!==key)return;
-      this.musicLyrics.set(did,{key,loading:false,error:normalizeError(error).message,at:Date.now()});
-      this.musicPanel?.update();
-    });
   }
   /** 标题栏音乐面板的操作：切换播放/暂停、上一首/下一首、调音量。 */
   private async musicControl(action:'toggle'|'previous'|'next'|'volume',value?:number):Promise<void>{

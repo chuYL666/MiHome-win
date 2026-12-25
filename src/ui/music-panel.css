@@ -64,15 +64,3 @@
   72% { opacity:.8; }
   100% { opacity:0; transform:translate(calc(-50% + 5px),-14px) scale(1); }
 }
-@media (prefers-reduced-motion: reduce) {
-  .music-notes .music-note { animation:none; opacity:.75; }
-  .music-notes .music-note:nth-child(2), .music-notes .music-note:nth-child(3) { display:none; }
-}
-
-/* 音乐面板歌词区 */
-.music-lyrics { position:relative; height:156px; padding:6px; border-radius:14px; border:1px solid var(--border-subtle,#2f3539); background:var(--surface-card,#1c2125); overflow:hidden; }
-.music-lyrics-list { position:relative; height:100%; padding:24px 0; box-sizing:border-box; overflow-y:auto; scrollbar-width:none; text-align:center; }
-.music-lyrics-list::-webkit-scrollbar { display:none; }
-.music-lyric-line { margin:0; padding:5px 8px; border-radius:8px; color:var(--text-muted,#8a939b); font-size:12.5px; line-height:1.55; transition:color .2s ease, transform .2s ease; }
-.music-lyric-line.is-current { color:var(--text-primary,#edf0f2); font-weight:600; transform:scale(1.03); }
-.music-lyrics-empty { display:grid; place-items:center; height:100%; margin:0; font-size:12px; color:var(--text-muted,#8a939b); text-align:center; }
