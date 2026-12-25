@@ -16,6 +16,7 @@ pub mod camera_decode;
 mod appliance_alert;
 #[cfg(feature = "desktop")]
 mod camera_alert;
+mod daikin;
 mod ezviz;
 mod haier;
 mod lan_camera;
@@ -1493,6 +1494,7 @@ mod desktop {
                 crate::app_runtime::Runtime::install(app.handle())
                     .map_err(|e| std::io::Error::other(e.message))?;
                 crate::camera_alert::install(app.handle());
+                crate::daikin::install(app.handle());
                 crate::ezviz::install(app.handle());
                 crate::lan_camera::install(app.handle());
                 crate::haier::install(app.handle());
@@ -1644,6 +1646,12 @@ mod desktop {
                 crate::lan_camera::lan_camera_remove,
                 crate::lan_camera::lan_camera_probe,
                 crate::lan_camera::lan_camera_discover,
+                crate::daikin::daikin_snapshot,
+                crate::daikin::daikin_refresh,
+                crate::daikin::daikin_discover,
+                crate::daikin::daikin_add,
+                crate::daikin::daikin_remove,
+                crate::daikin::daikin_control,
                 crate::ezviz::ezviz_snapshot,
                 crate::ezviz::ezviz_login,
                 crate::ezviz::ezviz_send_code,

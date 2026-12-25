@@ -184,3 +184,11 @@ button.third-party-tile:active:not(:disabled) { transform:scale(.98); }
 .third-party-discovered-row { display:flex; align-items:center; gap:10px; min-height:32px; font-size:12.5px; }
 .third-party-discovered-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .third-party-discovered-address { color:var(--text-muted,#8a939b); font-size:11.5px; }
+
+/* 第三方智能：大金空调局域网直连 */
+.third-party-brand-dot.is-daikin { background:linear-gradient(135deg,#2f7cf6,#6fd3ff); }
+.third-party-daikin-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.third-party-daikin-name { grid-column:1 / -1; }
+.third-party-daikin-controls { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-top:6px; }
+.third-party-daikin-temp { min-width:46px; text-align:center; font-size:16px; font-weight:700; color:var(--text-primary,#edf0f2); font-variant-numeric:tabular-nums; }
+.third-party-round { min-width:30px; padding:0 6px; font-size:16px; line-height:1; }

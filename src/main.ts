@@ -60,6 +60,7 @@ import {mountMusicPanel} from './ui/music-panel';
 import {haierLogin as haierLoginApi,haierLogout as haierLogoutApi,haierRefresh as haierRefreshApi,haierSet as haierSetApi,haierSnapshot as haierSnapshotApi,listenHaierChanged,type HaierSnapshot} from './haier';
 import {thirdPartyRoom,thirdPartyDevicePage,mideaDevicePage,ezvizDevicePage} from './ui/third-party-panel';
 import {lanCameraDiscover as lanCameraDiscoverApi,lanCameraProbe as lanCameraProbeApi,lanCameraRemove as lanCameraRemoveApi,lanCameraSave as lanCameraSaveApi,lanCameraSnapshot as lanCameraSnapshotApi,listenLanCameraChanged,type DiscoveredCamera,type LanCameraSnapshot} from './lan-camera';
+import {daikinAdd as daikinAddApi,daikinControl as daikinControlApi,daikinDiscover as daikinDiscoverApi,daikinRefresh as daikinRefreshApi,daikinRemove as daikinRemoveApi,daikinSnapshot as daikinSnapshotApi,listenDaikinChanged,type DaikinSnapshot,type DiscoveredDaikin} from './daikin';
 import {ezvizLogin as ezvizLoginApi,ezvizLogout as ezvizLogoutApi,ezvizRefresh as ezvizRefreshApi,ezvizSendCode as ezvizSendCodeApi,ezvizSnapshot as ezvizSnapshotApi,listenEzvizChanged,type EzvizSnapshot} from './ezviz';
 import {mideaLogin as mideaLoginApi,mideaLogout as mideaLogoutApi,mideaRefresh as mideaRefreshApi,mideaSet as mideaSetApi,mideaSnapshot as mideaSnapshotApi,listenMideaChanged,type MideaSnapshot} from './midea';
 import {audioBindings,audioDetailEligible,playbackBinding,speakerMetadataSupported,speakerPlayback,speakerStatusLabel,SpeakerState,type SpeakerPlayer} from './speaker';
@@ -682,6 +683,12 @@ export class App {
   private lanCameraBusy=false;
   private lanCameraError?:string;
   private lanCameraDiscovered:DiscoveredCamera[]=[];
+  // 第三方智能 · 大金空调局域网直连。
+  private daikin?:DaikinSnapshot;
+  private daikinLoading=false;
+  private daikinBusy=false;
+  private daikinError?:string;
+  private daikinDiscovered:DiscoveredDaikin[]=[];
   // 路由器网速常显：首页每 6 秒只读 device_list 一个接口，失败保留上次读数。
   private routerCards=new Map<string,{at:number;down:number|null;up:number|null}>();
   private routerFailures=new Map<string,number>();
@@ -826,6 +833,7 @@ export class App {
         listenMideaChanged(()=>{void this.loadMidea(false);}),
         listenEzvizChanged(()=>{void this.loadEzviz(false);}),
         listenLanCameraChanged(()=>{void this.loadLanCameras(false);}),
+        listenDaikinChanged(()=>{void this.loadDaikin(false);}),
       ]);
       const cleanup=()=>{for(const result of registered)if(result.status==='fulfilled')result.value();};
       if(this.disposed){cleanup();return;}
@@ -839,6 +847,7 @@ export class App {
       void this.loadMidea(true);
       void this.loadEzviz(true);
       void this.loadLanCameras(true);
+      void this.loadDaikin(true);
       this.mideaTimer=setInterval(()=>{if(this.roomId==='@third-party'&&this.midea?.loggedIn&&!this.mideaBusy&&!this.disposed)void this.refreshMideaQuiet();},20000);
       this.mountMusicPanel();
       this.musicTimer=setInterval(()=>{void this.pollMusic();},10000);
@@ -1507,7 +1516,7 @@ export class App {
     rooms.append(button('场景',`room-tab${this.roomId==='@scenes'?' active':''}`,()=>{this.roomId='@scenes';this.render();void this.scenes.load();void this.scenes.loadEnvironment(this.sceneDevices());}));
     rooms.append(button('全屋', `room-tab${this.roomId === '*' ? ' active' : ''}`, () => { this.roomId = '*'; this.render(); }));
     // 第三方智能（海尔智家、美的美居等）紧跟「全屋」之后，和房间标签放在同一排，不用横向滚动就能看到。
-    rooms.append(button('第三方智能', `room-tab${this.roomId === '@third-party' ? ' active' : ''}`, () => { this.roomId = '@third-party'; this.thirdPartyDeviceId=undefined; this.thirdPartyProvider=undefined; void this.loadHaier(true); void this.loadMidea(true); void this.loadEzviz(true); void this.loadLanCameras(true); this.render(); }));
+    rooms.append(button('第三方智能', `room-tab${this.roomId === '@third-party' ? ' active' : ''}`, () => { this.roomId = '@third-party'; this.thirdPartyDeviceId=undefined; this.thirdPartyProvider=undefined; void this.loadHaier(true); void this.loadMidea(true); void this.loadEzviz(true); void this.loadLanCameras(true); void this.loadDaikin(true); this.render(); }));
     for (const room of orderedRooms(this.currentHome()?.rooms ?? [], this.snapshot?.order)) rooms.append(button(room.name, `room-tab${this.roomId === room.id ? ' active' : ''}`, () => { this.roomId = room.id; this.render(); }));
     if (devices.some(device => !device.roomId || !this.currentHome()?.rooms.some(room => room.id === device.roomId))) rooms.append(button('未分配', `room-tab${this.roomId === '?' ? ' active' : ''}`, () => { this.roomId = '?'; this.render(); }));
     // 共享设备作为独立标签放在房间栏末尾，和房间标签同款样式。
@@ -1716,6 +1725,63 @@ export class App {
       discover:()=>this.lanCameraDiscover(),
     };
   }
+  /** 第三方智能 · 大金空调：局域网直连的状态读取与控制。 */
+  private async loadDaikin(force=false):Promise<void>{
+    if(!isTauri()||this.daikinLoading||this.disposed)return;
+    this.daikinLoading=true;
+    try{
+      const next=await daikinSnapshotApi();
+      const changed=JSON.stringify(next)!==JSON.stringify(this.daikin);
+      this.daikin=next;
+      if(changed&&this.roomId==='@third-party'&&!this.context&&!this.settingsOpen&&!this.accountOpen&&!this.arrangement)this.render();
+    }catch{/* 大金空调读取失败不影响米家首页。 */}
+    finally{this.daikinLoading=false;}
+    if(force&&this.roomId==='@third-party'&&!this.daikin&&!this.context)this.render();
+  }
+  private async daikinRefresh():Promise<void>{
+    if(this.daikinBusy)return;
+    this.daikinBusy=true;this.daikinError=undefined;this.render();
+    try{const next=await daikinRefreshApi();this.daikin=next;if(next.error)this.daikinError=next.error;}
+    catch(error){this.daikinError=normalizeError(error).message;}
+    finally{this.daikinBusy=false;this.render();}
+  }
+  private async daikinDiscover():Promise<void>{
+    if(this.daikinBusy)return;
+    this.daikinBusy=true;this.daikinError=undefined;this.render();
+    try{this.daikinDiscovered=await daikinDiscoverApi();if(!this.daikinDiscovered.length)this.daikinError='未发现局域网内的大金空调，可手动填写 IP 添加。';}
+    catch(error){this.daikinError=normalizeError(error).message;}
+    finally{this.daikinBusy=false;this.render();}
+  }
+  private async daikinAdd(host:string,name:string,port?:number):Promise<void>{
+    if(this.daikinBusy)return;
+    if(!host.trim()){this.daikinError='请输入大金空调的 IP 地址。';this.render();return;}
+    this.daikinBusy=true;this.daikinError=undefined;this.render();
+    try{this.daikin=await daikinAddApi({host:host.trim(),name:name.trim(),port});this.daikinDiscovered=[];if(this.daikin.error)this.daikinError=this.daikin.error;}
+    catch(error){this.daikinError=normalizeError(error).message;}
+    finally{this.daikinBusy=false;this.render();}
+  }
+  private async daikinRemove(id:string):Promise<void>{
+    if(this.daikinBusy)return;
+    this.daikinBusy=true;this.daikinError=undefined;this.render();
+    try{this.daikin=await daikinRemoveApi(id);if(this.daikin.error)this.daikinError=this.daikin.error;}
+    catch(error){this.daikinError=normalizeError(error).message;}
+    finally{this.daikinBusy=false;this.render();}
+  }
+  private async daikinControl(id:string,patch:{power?:boolean;mode?:string;target?:number}):Promise<void>{
+    if(this.daikinBusy)return;
+    this.daikinBusy=true;this.daikinError=undefined;this.render();
+    try{this.daikin=await daikinControlApi(id,patch);if(this.daikin.error)this.daikinError=this.daikin.error;}
+    catch(error){this.daikinError=normalizeError(error).message;}
+    finally{this.daikinBusy=false;this.render();}
+  }
+  private daikinHost(){
+    return {
+      snapshot:()=>this.daikin,loading:()=>this.daikinLoading,busy:()=>this.daikinBusy,error:()=>this.daikinError,
+      discovered:()=>this.daikinDiscovered,refresh:()=>this.daikinRefresh(),discover:()=>this.daikinDiscover(),
+      add:(host:string,name:string,port?:number)=>this.daikinAdd(host,name,port),
+      remove:(id:string)=>this.daikinRemove(id),control:(id:string,patch:{power?:boolean;mode?:string;target?:number})=>this.daikinControl(id,patch),
+    };
+  }
   /** 第三方智能 · 美的美居：读取快照、登录/退出、刷新与控制。 */
   private async loadMidea(force=false):Promise<void>{
     if(!isTauri()||this.mideaLoading||this.disposed)return;
@@ -1784,7 +1850,7 @@ export class App {
       if(this.thirdPartyProvider==='ezviz')return ezvizDevicePage(this.ezvizHost(),this.thirdPartyDeviceId);
       return thirdPartyDevicePage(this.thirdPartyHost(),this.thirdPartyDeviceId);
     }
-    return thirdPartyRoom(this.thirdPartyHost(),this.mideaHost(),this.ezvizHost(),this.lanCameraHost());
+    return thirdPartyRoom(this.thirdPartyHost(),this.mideaHost(),this.ezvizHost(),this.lanCameraHost(),this.daikinHost());
   }
   private renderAccount(): HTMLElement {
     const box = element('section', 'account-dialog'); box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', '小米账号');
