@@ -193,3 +193,9 @@ button.third-party-tile:active:not(:disabled) { transform:scale(.98); }
 
 /* 第三方智能：格力空调局域网直连 */
 .third-party-brand-dot.is-gree { background:linear-gradient(135deg,#00a878,#7be2b6); }
+
+.third-party-brand-dot.is-tcl { background:linear-gradient(135deg,#e2231a,#ff7a59); }
+
+.third-party-brand-dot.is-narwal { background:linear-gradient(135deg,#7b5cff,#4fb7ff); }
+
+.third-party-brand-dot.is-panasonic { background:linear-gradient(135deg,#0b5fd7,#5aa7ff); }

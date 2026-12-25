@@ -4,6 +4,9 @@ import type {EzvizSnapshot} from '../ezviz';
 import type {DiscoveredCamera, LanCameraSnapshot} from '../lan-camera';
 import type {DaikinSnapshot, DiscoveredDaikin} from '../daikin';
 import type {GreeSnapshot, DiscoveredGree} from '../gree';
+import type {TclAcSnapshot, DiscoveredTclAc} from '../tcl-ac';
+import type {NarwalSnapshot} from '../narwal';
+import type {PanasonicTvSnapshot, PanasonicTvAction} from '../panasonic-tv';
 import {element} from './dom';
 import {icon, type IconName} from '../icons';
 import './third-party.css';
@@ -73,6 +76,41 @@ export interface GreeHost {
   control: (id: string, patch: {power?: boolean; mode?: string; target?: number}) => Promise<void>;
 }
 
+export interface TclAcHost {
+  snapshot: () => TclAcSnapshot | undefined;
+  loading: () => boolean;
+  busy: () => boolean;
+  error: () => string | undefined;
+  discovered: () => DiscoveredTclAc[];
+  refresh: () => Promise<void>;
+  discover: () => Promise<void>;
+  add: (host: string, name: string, port?: number) => Promise<void>;
+  remove: (id: string) => Promise<void>;
+  control: (id: string, patch: {power?: boolean; mode?: string; target?: number}) => Promise<void>;
+}
+
+export interface NarwalHost {
+  snapshot: () => NarwalSnapshot | undefined;
+  loading: () => boolean;
+  busy: () => boolean;
+  error: () => string | undefined;
+  refresh: () => Promise<void>;
+  add: (host: string, name: string, port?: number) => Promise<void>;
+  remove: (id: string) => Promise<void>;
+  control: (id: string, action: 'start' | 'pause' | 'resume' | 'dock' | 'locate' | 'stop') => Promise<void>;
+}
+
+export interface PanasonicTvHost {
+  snapshot: () => PanasonicTvSnapshot | undefined;
+  loading: () => boolean;
+  busy: () => boolean;
+  error: () => string | undefined;
+  refresh: () => Promise<void>;
+  add: (host: string, name: string, port?: number) => Promise<void>;
+  remove: (id: string) => Promise<void>;
+  control: (id: string, action: PanasonicTvAction, value?: number) => Promise<void>;
+}
+
 export interface EzvizHost {
   snapshot: () => EzvizSnapshot | undefined;
   loading: () => boolean;
@@ -135,9 +173,9 @@ function mideaSummary(device: MideaDevice): string {
 }
 
 /** 「第三方智能」房间页：海尔智家 + 美的美居 + 萤石云（放在房间栏末尾，和共享设备并列）。 */
-export function thirdPartyRoom(host: ThirdPartyHost, midea?: MideaHost, ezviz?: EzvizHost, lanCamera?: LanCameraHost, daikin?: DaikinHost, gree?: GreeHost): HTMLElement {
+export function thirdPartyRoom(host: ThirdPartyHost, midea?: MideaHost, ezviz?: EzvizHost, lanCamera?: LanCameraHost, daikin?: DaikinHost, gree?: GreeHost, tclAc?: TclAcHost, narwal?: NarwalHost, panasonicTv?: PanasonicTvHost): HTMLElement {
   const room = element('section', 'third-party-room');
-  const brands = ['海尔智家', ...(midea ? ['美的美居'] : []), ...(ezviz ? ['萤石 EZVIZ'] : []), ...(lanCamera ? ['萤石/海康局域网摄像头'] : []), ...(daikin ? ['大金空调'] : []), ...(gree ? ['格力空调'] : [])].join('、');
+  const brands = ['海尔智家', ...(midea ? ['美的美居'] : []), ...(ezviz ? ['萤石 EZVIZ'] : []), ...(lanCamera ? ['萤石/海康局域网摄像头'] : []), ...(daikin ? ['大金空调'] : []), ...(gree ? ['格力空调'] : []), ...(tclAc ? ['TCL 空调'] : []), ...(narwal ? ['云鲸扫地机器人'] : []), ...(panasonicTv ? ['松下电视'] : [])].join('、');
   room.append(
     element('header', 'third-party-heading',
       element('div', 'third-party-heading-text',
@@ -150,6 +188,9 @@ export function thirdPartyRoom(host: ThirdPartyHost, midea?: MideaHost, ezviz?: 
   if (lanCamera) room.append(lanCameraSection(lanCamera));
   if (daikin) room.append(daikinSection(daikin));
   if (gree) room.append(greeSection(gree));
+  if (tclAc) room.append(tclAcSection(tclAc));
+  if (narwal) room.append(narwalSection(narwal));
+  if (panasonicTv) room.append(panasonicTvSection(panasonicTv));
   return room;
 }
 
@@ -653,6 +694,324 @@ function greeSection(host: GreeHost): HTMLElement {
       element('div', 'third-party-card-body',
         element('span', 'third-party-card-top', element('strong', 'third-party-card-name', device.name), onlineBadge(device.online)),
         element('span', 'third-party-card-model', `格力空调 · ${device.host}`),
+        element('span', 'third-party-card-summary', summary),
+        controls,
+        element('span', 'third-party-lan-actions', remove))));
+  }
+  section.append(grid);
+  return section;
+}
+
+let tclAcFormOpen = false;
+const tclAcModes = ['cool', 'heat', 'auto', 'dry', 'fan'];
+
+/** TCL 空调（局域网 UDP 10075 · 传统 XML 协议）。 */
+function tclAcSection(host: TclAcHost): HTMLElement {
+  const section = element('section', 'third-party-provider third-party-tcl-ac');
+  const snapshot = host.snapshot();
+  const state = snapshot ?? {devices: [], error: null};
+  const failure = host.error() ?? state.error ?? undefined;
+
+  const hostInput = document.createElement('input'); hostInput.type = 'text'; hostInput.placeholder = '空调 IP（如 192.168.1.70）'; hostInput.className = 'third-party-input';
+  const portInput = document.createElement('input'); portInput.type = 'number'; portInput.min = '1'; portInput.max = '65535'; portInput.value = '10075'; portInput.placeholder = '10075'; portInput.className = 'third-party-input';
+  const nameInput = document.createElement('input'); nameInput.type = 'text'; nameInput.placeholder = '名称（可选，如 客厅空调）'; nameInput.className = 'third-party-input';
+  const submit = element('button', 'button button-primary third-party-submit', host.busy() ? '正在添加…' : '添加空调'); submit.type = 'submit'; submit.disabled = host.busy();
+  const form = element('form', 'third-party-login third-party-daikin-form',
+    element('p', 'third-party-hint', '添加与电脑在同一 Wi-Fi 下的 TCL Wi-Fi 空调（传统 UDP 协议机型，端口 10075/10074）。直接走局域网控制，不需要 TCL 账号；采用 TCL+ 云端专用协议的新机型暂不支持。'),
+    element('div', 'third-party-daikin-fields',
+      element('label', 'third-party-field', element('span', '', 'IP 地址'), hostInput),
+      element('label', 'third-party-field', element('span', '', '端口'), portInput),
+      element('label', 'third-party-field third-party-daikin-name', element('span', '', '名称'), nameInput)),
+    submit);
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    if (host.busy()) return;
+    const targetHost = hostInput.value.trim();
+    if (!targetHost) return;
+    tclAcFormOpen = false;
+    void host.add(targetHost, nameInput.value.trim(), Number(portInput.value) || 10075);
+  });
+  form.hidden = !tclAcFormOpen;
+  const toggle = element('button', 'third-party-login-toggle',
+    element('span', 'third-party-brand-dot is-tcl'),
+    element('span', 'third-party-login-brand', '添加 TCL 空调'),
+    element('span', 'third-party-login-action', tclAcFormOpen ? '收起' : '点击添加'),
+    icon('chevron'));
+  toggle.type = 'button';
+  toggle.setAttribute('aria-expanded', String(tclAcFormOpen));
+  toggle.setAttribute('aria-controls', 'tcl-ac-add-form');
+  form.id = 'tcl-ac-add-form';
+  const fold = element('section', `third-party-login-fold${tclAcFormOpen ? ' is-open' : ''}`, toggle, form);
+  toggle.addEventListener('click', () => {
+    const next = form.hidden;
+    tclAcFormOpen = next;
+    form.hidden = !next;
+    fold.classList.toggle('is-open', next);
+    toggle.setAttribute('aria-expanded', String(next));
+    const action = toggle.querySelector<HTMLElement>('.third-party-login-action');
+    if (action) action.textContent = next ? '收起' : '点击添加';
+    if (next) hostInput.focus({preventScroll: true});
+  });
+
+  const scanButton = element('button', 'button button-small button-secondary', host.busy() ? '正在扫描…' : '扫描局域网 TCL');
+  scanButton.type = 'button'; scanButton.disabled = host.busy();
+  scanButton.addEventListener('click', () => { void host.discover(); });
+  const refreshButton = element('button', 'button button-small button-secondary', '刷新状态');
+  refreshButton.type = 'button'; refreshButton.disabled = host.busy();
+  refreshButton.addEventListener('click', () => { void host.refresh(); });
+  section.append(
+    element('div', 'third-party-lan-head',
+      element('div', '', element('h3', 'third-party-lan-title', 'TCL 空调（局域网）'),
+        element('span', 'third-party-lan-subtitle', '局域网 UDP 10075 直连 · 需与电脑在同一 Wi-Fi')),
+      element('span', 'third-party-lan-actions', refreshButton, scanButton)),
+    fold);
+  if (failure) section.append(element('p', 'third-party-error', failure));
+
+  const discovered = host.discovered();
+  if (discovered.length) {
+    const list = element('div', 'third-party-discovered');
+    for (const item of discovered) {
+      const addButton = element('button', 'button button-small button-primary', host.busy() ? '添加中…' : '添加');
+      addButton.type = 'button'; addButton.disabled = host.busy();
+      addButton.addEventListener('click', () => { void host.add(item.host, item.name, item.port); });
+      list.append(element('div', 'third-party-discovered-row',
+        element('span', 'third-party-discovered-name', item.name || 'TCL 空调'),
+        element('span', 'third-party-discovered-address', `${item.host}:${item.port}`), addButton));
+    }
+    section.append(list);
+  }
+
+  if (!state.devices.length) {
+    section.append(element('p', 'third-party-empty', host.loading() ? '正在读取 TCL 空调…' : '还没有添加 TCL 空调，可点击「扫描局域网 TCL」自动发现，或手动填写 IP。'));
+    return section;
+  }
+  const grid = element('div', 'third-party-grid');
+  for (const device of state.devices) {
+    const summary = device.online
+      ? `${device.current != null ? `当前 ${device.current.toFixed(1)}℃ · ` : ''}${device.modeLabel || '—'}${device.target != null ? ` · 设定 ${device.target}℃` : ''}`
+      : device.error || '离线（请检查空调是否通电并连接 Wi-Fi）';
+    const controls = element('span', 'third-party-daikin-controls');
+    const power = element('button', `button button-small ${device.power && device.online ? 'button-primary' : 'button-secondary'}`, device.power ? '已开机' : '已关机');
+    power.type = 'button'; power.disabled = !device.online || host.busy();
+    power.addEventListener('click', () => { void host.control(device.id, {power: !device.power}); });
+    const cooler = element('button', 'button button-small button-secondary third-party-round', '−');
+    cooler.type = 'button'; cooler.disabled = !device.online || host.busy() || device.target == null;
+    cooler.setAttribute('aria-label', '降低温度');
+    cooler.addEventListener('click', () => { if (device.target != null) void host.control(device.id, {target: Math.max(16, Math.round(device.target) - 1)}); });
+    const warmer = element('button', 'button button-small button-secondary third-party-round', '＋');
+    warmer.type = 'button'; warmer.disabled = !device.online || host.busy() || device.target == null;
+    warmer.setAttribute('aria-label', '升高温度');
+    warmer.addEventListener('click', () => { if (device.target != null) void host.control(device.id, {target: Math.min(31, Math.round(device.target) + 1)}); });
+    const modeButton = element('button', 'button button-small button-secondary', `模式：${device.modeLabel || '—'}`);
+    modeButton.type = 'button'; modeButton.disabled = !device.online || host.busy();
+    modeButton.addEventListener('click', () => {
+      const index = tclAcModes.indexOf(device.mode);
+      const next = tclAcModes[(index + 1 + tclAcModes.length) % tclAcModes.length];
+      void host.control(device.id, {mode: next});
+    });
+    controls.append(power, cooler, element('span', 'third-party-daikin-temp', device.target != null ? `${Math.round(device.target)}℃` : '--'), warmer, modeButton);
+    const remove = element('button', 'button button-small button-quiet', '删除'); remove.type = 'button'; remove.disabled = host.busy();
+    remove.addEventListener('click', () => { void host.remove(device.id); });
+    grid.append(element('article', `third-party-card third-party-lan-card${device.online ? '' : ' is-offline'}`,
+      element('div', 'third-party-card-body',
+        element('span', 'third-party-card-top', element('strong', 'third-party-card-name', device.name), onlineBadge(device.online)),
+        element('span', 'third-party-card-model', `TCL 空调 · ${device.host}`),
+        element('span', 'third-party-card-summary', summary),
+        controls,
+        element('span', 'third-party-lan-actions', remove))));
+  }
+  section.append(grid);
+  return section;
+}
+
+let narwalFormOpen = false;
+
+/** 云鲸扫地机器人（局域网 WebSocket 9002 · 本地协议）。 */
+function narwalSection(host: NarwalHost): HTMLElement {
+  const section = element('section', 'third-party-provider third-party-narwal');
+  const snapshot = host.snapshot();
+  const state = snapshot ?? {devices: [], error: null};
+  const failure = host.error() ?? state.error ?? undefined;
+
+  const hostInput = document.createElement('input'); hostInput.type = 'text'; hostInput.placeholder = '机器人 IP（如 192.168.1.80）'; hostInput.className = 'third-party-input';
+  const portInput = document.createElement('input'); portInput.type = 'number'; portInput.min = '1'; portInput.max = '65535'; portInput.value = '9002'; portInput.placeholder = '9002'; portInput.className = 'third-party-input';
+  const nameInput = document.createElement('input'); nameInput.type = 'text'; nameInput.placeholder = '名称（可选，如 客厅扫地机）'; nameInput.className = 'third-party-input';
+  const submit = element('button', 'button button-primary third-party-submit', host.busy() ? '正在添加…' : '添加机器人'); submit.type = 'submit'; submit.disabled = host.busy();
+  const form = element('form', 'third-party-login third-party-daikin-form',
+    element('p', 'third-party-hint', '添加与电脑在同一 Wi-Fi 下、支持 9002 端口本地协议的云鲸机型（Flow / Flow 2 / Freo Z10 / X10 Pro / Freo 20 / JX 等）。不需要云鲸账号；同一时间只能有一个客户端连接，添加前请先关闭云鲸 App。'),
+    element('div', 'third-party-daikin-fields',
+      element('label', 'third-party-field', element('span', '', 'IP 地址'), hostInput),
+      element('label', 'third-party-field', element('span', '', '端口'), portInput),
+      element('label', 'third-party-field third-party-daikin-name', element('span', '', '名称'), nameInput)),
+    submit);
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    if (host.busy()) return;
+    const targetHost = hostInput.value.trim();
+    if (!targetHost) return;
+    narwalFormOpen = false;
+    void host.add(targetHost, nameInput.value.trim(), Number(portInput.value) || 9002);
+  });
+  form.hidden = !narwalFormOpen;
+  const toggle = element('button', 'third-party-login-toggle',
+    element('span', 'third-party-brand-dot is-narwal'),
+    element('span', 'third-party-login-brand', '添加云鲸扫地机器人'),
+    element('span', 'third-party-login-action', narwalFormOpen ? '收起' : '点击添加'),
+    icon('chevron'));
+  toggle.type = 'button';
+  toggle.setAttribute('aria-expanded', String(narwalFormOpen));
+  toggle.setAttribute('aria-controls', 'narwal-add-form');
+  form.id = 'narwal-add-form';
+  const fold = element('section', `third-party-login-fold${narwalFormOpen ? ' is-open' : ''}`, toggle, form);
+  toggle.addEventListener('click', () => {
+    const next = form.hidden;
+    narwalFormOpen = next;
+    form.hidden = !next;
+    fold.classList.toggle('is-open', next);
+    toggle.setAttribute('aria-expanded', String(next));
+    const action = toggle.querySelector<HTMLElement>('.third-party-login-action');
+    if (action) action.textContent = next ? '收起' : '点击添加';
+    if (next) hostInput.focus({preventScroll: true});
+  });
+
+  const refreshButton = element('button', 'button button-small button-secondary', host.busy() ? '正在读取…' : '刷新状态');
+  refreshButton.type = 'button'; refreshButton.disabled = host.busy();
+  refreshButton.addEventListener('click', () => { void host.refresh(); });
+  section.append(
+    element('div', 'third-party-lan-head',
+      element('div', '', element('h3', 'third-party-lan-title', '云鲸扫地机器人（局域网）'),
+        element('span', 'third-party-lan-subtitle', '局域网 WebSocket 9002 直连 · 需与电脑在同一 Wi-Fi')),
+      element('span', 'third-party-lan-actions', refreshButton)),
+    fold);
+  if (failure) section.append(element('p', 'third-party-error', failure));
+
+  if (!state.devices.length) {
+    section.append(element('p', 'third-party-empty', host.loading() ? '正在读取云鲸机器人…' : '还没有添加云鲸扫地机器人，可手动填写机器人 IP。'));
+    return section;
+  }
+  const grid = element('div', 'third-party-grid');
+  for (const device of state.devices) {
+    const minutes = device.elapsed != null ? `${Math.floor(device.elapsed / 60)} 分 ${device.elapsed % 60} 秒` : '';
+    const summary = device.online
+      ? `电量 ${device.battery != null ? `${device.battery}%` : '--'} · ${device.stateLabel || '待机'}${device.charging ? ' · 充电中' : ''}${device.area != null && device.area > 0 ? ` · 已扫 ${device.area}㎡` : ''}${minutes ? ` · ${minutes}` : ''}`
+      : device.error || '离线（请检查机器人是否通电并连接 Wi-Fi）';
+    const controls = element('span', 'third-party-daikin-controls');
+    const makeButton = (label: string, action: 'start' | 'pause' | 'resume' | 'dock' | 'locate', primary = false) => {
+      const button = element('button', `button button-small ${primary ? 'button-primary' : 'button-secondary'}`, label);
+      button.type = 'button'; button.disabled = !device.online || host.busy();
+      button.addEventListener('click', () => { void host.control(device.id, action); });
+      return button;
+    };
+    if (device.paused) controls.append(makeButton('继续', 'resume', true));
+    else if (device.state === 'cleaning' || device.state === 'mapping') controls.append(makeButton('暂停', 'pause', true));
+    else if (device.state === 'docked' || device.state === 'unknown') controls.append(makeButton('开始清扫', 'start', true));
+    if (device.state !== 'docked') controls.append(makeButton('回充', 'dock'));
+    controls.append(makeButton('定位', 'locate'));
+    const remove = element('button', 'button button-small button-quiet', '删除'); remove.type = 'button'; remove.disabled = host.busy();
+    remove.addEventListener('click', () => { void host.remove(device.id); });
+    grid.append(element('article', `third-party-card third-party-lan-card${device.online ? '' : ' is-offline'}`,
+      element('div', 'third-party-card-body',
+        element('span', 'third-party-card-top', element('strong', 'third-party-card-name', device.name), onlineBadge(device.online)),
+        element('span', 'third-party-card-model', `云鲸扫地机器人 · ${device.host}`),
+        element('span', 'third-party-card-summary', summary),
+        controls,
+        element('span', 'third-party-lan-actions', remove))));
+  }
+  section.append(grid);
+  return section;
+}
+
+let panasonicTvFormOpen = false;
+
+/** 松下电视（VIERA · 局域网 55000 SOAP 控制）。 */
+function panasonicTvSection(host: PanasonicTvHost): HTMLElement {
+  const section = element('section', 'third-party-provider third-party-panasonic-tv');
+  const snapshot = host.snapshot();
+  const state = snapshot ?? {devices: [], error: null};
+  const failure = host.error() ?? state.error ?? undefined;
+
+  const hostInput = document.createElement('input'); hostInput.type = 'text'; hostInput.placeholder = '电视 IP（如 192.168.1.90）'; hostInput.className = 'third-party-input';
+  const portInput = document.createElement('input'); portInput.type = 'number'; portInput.min = '1'; portInput.max = '65535'; portInput.value = '55000'; portInput.placeholder = '55000'; portInput.className = 'third-party-input';
+  const nameInput = document.createElement('input'); nameInput.type = 'text'; nameInput.placeholder = '名称（可选，如 客厅电视）'; nameInput.className = 'third-party-input';
+  const submit = element('button', 'button button-primary third-party-submit', host.busy() ? '正在添加…' : '添加电视'); submit.type = 'submit'; submit.disabled = host.busy();
+  const form = element('form', 'third-party-login third-party-daikin-form',
+    element('p', 'third-party-hint', '添加与电脑在同一 Wi-Fi 下、已开启电视「远程控制」的松下 VIERA 电视（55000 端口）。不需要松下账号；需要 PIN 配对加密的新款机型暂不支持。'),
+    element('div', 'third-party-daikin-fields',
+      element('label', 'third-party-field', element('span', '', 'IP 地址'), hostInput),
+      element('label', 'third-party-field', element('span', '', '端口'), portInput),
+      element('label', 'third-party-field third-party-daikin-name', element('span', '', '名称'), nameInput)),
+    submit);
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    if (host.busy()) return;
+    const targetHost = hostInput.value.trim();
+    if (!targetHost) return;
+    panasonicTvFormOpen = false;
+    void host.add(targetHost, nameInput.value.trim(), Number(portInput.value) || 55000);
+  });
+  form.hidden = !panasonicTvFormOpen;
+  const toggle = element('button', 'third-party-login-toggle',
+    element('span', 'third-party-brand-dot is-panasonic'),
+    element('span', 'third-party-login-brand', '添加松下电视'),
+    element('span', 'third-party-login-action', panasonicTvFormOpen ? '收起' : '点击添加'),
+    icon('chevron'));
+  toggle.type = 'button';
+  toggle.setAttribute('aria-expanded', String(panasonicTvFormOpen));
+  toggle.setAttribute('aria-controls', 'panasonic-tv-add-form');
+  form.id = 'panasonic-tv-add-form';
+  const fold = element('section', `third-party-login-fold${panasonicTvFormOpen ? ' is-open' : ''}`, toggle, form);
+  toggle.addEventListener('click', () => {
+    const next = form.hidden;
+    panasonicTvFormOpen = next;
+    form.hidden = !next;
+    fold.classList.toggle('is-open', next);
+    toggle.setAttribute('aria-expanded', String(next));
+    const action = toggle.querySelector<HTMLElement>('.third-party-login-action');
+    if (action) action.textContent = next ? '收起' : '点击添加';
+    if (next) hostInput.focus({preventScroll: true});
+  });
+
+  const refreshButton = element('button', 'button button-small button-secondary', host.busy() ? '正在读取…' : '刷新状态');
+  refreshButton.type = 'button'; refreshButton.disabled = host.busy();
+  refreshButton.addEventListener('click', () => { void host.refresh(); });
+  section.append(
+    element('div', 'third-party-lan-head',
+      element('div', '', element('h3', 'third-party-lan-title', '松下电视（局域网）'),
+        element('span', 'third-party-lan-subtitle', '局域网 55000 SOAP 控制 · 需与电脑在同一 Wi-Fi')),
+      element('span', 'third-party-lan-actions', refreshButton)),
+    fold);
+  if (failure) section.append(element('p', 'third-party-error', failure));
+
+  if (!state.devices.length) {
+    section.append(element('p', 'third-party-empty', host.loading() ? '正在读取松下电视…' : '还没有添加松下电视，可手动填写电视 IP。'));
+    return section;
+  }
+  const grid = element('div', 'third-party-grid');
+  for (const device of state.devices) {
+    const summary = device.online
+      ? `已开机 · 音量 ${device.volume != null ? `${device.volume}%` : '--'}${device.muted ? '（已静音）' : ''}`
+      : device.error || '离线（可能已关机，开机按钮会发送网络唤醒）';
+    const controls = element('span', 'third-party-daikin-controls');
+    const makeButton = (label: string, action: PanasonicTvAction, primary = false) => {
+      const button = element('button', `button button-small ${primary ? 'button-primary' : 'button-secondary'}`, label);
+      button.type = 'button'; button.disabled = host.busy() || (!device.online && action !== 'power' && action !== 'on');
+      button.addEventListener('click', () => { void host.control(device.id, action); });
+      return button;
+    };
+    controls.append(
+      device.online ? makeButton('关机', 'off', true) : makeButton('开机', 'on', true),
+      makeButton('音量−', 'volume_down'),
+      makeButton('音量＋', 'volume_up'),
+      makeButton(device.muted ? '取消静音' : '静音', 'mute'),
+      makeButton('主页', 'home'),
+      makeButton('返回', 'back'),
+      makeButton('信号源', 'input'));
+    const remove = element('button', 'button button-small button-quiet', '删除'); remove.type = 'button'; remove.disabled = host.busy();
+    remove.addEventListener('click', () => { void host.remove(device.id); });
+    grid.append(element('article', `third-party-card third-party-lan-card${device.online ? '' : ' is-offline'}`,
+      element('div', 'third-party-card-body',
+        element('span', 'third-party-card-top', element('strong', 'third-party-card-name', device.name), onlineBadge(device.online)),
+        element('span', 'third-party-card-model', `${device.model || '松下电视'} · ${device.host}`),
         element('span', 'third-party-card-summary', summary),
         controls,
         element('span', 'third-party-lan-actions', remove))));

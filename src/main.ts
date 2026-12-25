@@ -63,6 +63,9 @@ import {thirdPartyRoom,thirdPartyDevicePage,mideaDevicePage,ezvizDevicePage} fro
 import {lanCameraDiscover as lanCameraDiscoverApi,lanCameraProbe as lanCameraProbeApi,lanCameraRemove as lanCameraRemoveApi,lanCameraSave as lanCameraSaveApi,lanCameraSnapshot as lanCameraSnapshotApi,listenLanCameraChanged,type DiscoveredCamera,type LanCameraSnapshot} from './lan-camera';
 import {daikinAdd as daikinAddApi,daikinControl as daikinControlApi,daikinDiscover as daikinDiscoverApi,daikinRefresh as daikinRefreshApi,daikinRemove as daikinRemoveApi,daikinSnapshot as daikinSnapshotApi,listenDaikinChanged,type DaikinSnapshot,type DiscoveredDaikin} from './daikin';
 import {greeAdd as greeAddApi,greeControl as greeControlApi,greeDiscover as greeDiscoverApi,greeRefresh as greeRefreshApi,greeRemove as greeRemoveApi,greeSnapshot as greeSnapshotApi,listenGreeChanged,type GreeSnapshot,type DiscoveredGree} from './gree';
+import {tclAcAdd as tclAcAddApi,tclAcControl as tclAcControlApi,tclAcDiscover as tclAcDiscoverApi,tclAcRefresh as tclAcRefreshApi,tclAcRemove as tclAcRemoveApi,tclAcSnapshot as tclAcSnapshotApi,listenTclAcChanged,type TclAcSnapshot,type DiscoveredTclAc} from './tcl-ac';
+import {narwalAdd as narwalAddApi,narwalControl as narwalControlApi,narwalRefresh as narwalRefreshApi,narwalRemove as narwalRemoveApi,narwalSnapshot as narwalSnapshotApi,listenNarwalChanged,type NarwalSnapshot} from './narwal';
+import {panasonicTvAdd as panasonicTvAddApi,panasonicTvControl as panasonicTvControlApi,panasonicTvRefresh as panasonicTvRefreshApi,panasonicTvRemove as panasonicTvRemoveApi,panasonicTvSnapshot as panasonicTvSnapshotApi,listenPanasonicTvChanged,type PanasonicTvSnapshot,type PanasonicTvAction} from './panasonic-tv';
 import {ezvizLogin as ezvizLoginApi,ezvizLogout as ezvizLogoutApi,ezvizRefresh as ezvizRefreshApi,ezvizSendCode as ezvizSendCodeApi,ezvizSnapshot as ezvizSnapshotApi,listenEzvizChanged,type EzvizSnapshot} from './ezviz';
 import {mideaLogin as mideaLoginApi,mideaLogout as mideaLogoutApi,mideaRefresh as mideaRefreshApi,mideaSet as mideaSetApi,mideaSnapshot as mideaSnapshotApi,listenMideaChanged,type MideaSnapshot} from './midea';
 import {audioBindings,audioDetailEligible,playbackBinding,speakerMetadataSupported,speakerPlayback,speakerStatusLabel,SpeakerState,type SpeakerPlayer,type SpeakerLyrics} from './speaker';
@@ -699,6 +702,22 @@ export class App {
   private greeBusy=false;
   private greeError?:string;
   private greeDiscovered:DiscoveredGree[]=[];
+  // 第三方智能 · TCL 空调局域网直连。
+  private tclAc?:TclAcSnapshot;
+  private tclAcLoading=false;
+  private tclAcBusy=false;
+  private tclAcError?:string;
+  private tclAcDiscovered:DiscoveredTclAc[]=[];
+  // 第三方智能 · 云鲸扫地机器人局域网接入。
+  private narwal?:NarwalSnapshot;
+  private narwalLoading=false;
+  private narwalBusy=false;
+  private narwalError?:string;
+  // 第三方智能 · 松下电视（VIERA）局域网接入。
+  private panasonicTv?:PanasonicTvSnapshot;
+  private panasonicTvLoading=false;
+  private panasonicTvBusy=false;
+  private panasonicTvError?:string;
   // 路由器网速常显：首页每 6 秒只读 device_list 一个接口，失败保留上次读数。
   private routerCards=new Map<string,{at:number;down:number|null;up:number|null}>();
   private routerFailures=new Map<string,number>();
@@ -845,6 +864,9 @@ export class App {
         listenLanCameraChanged(()=>{void this.loadLanCameras(false);}),
         listenDaikinChanged(()=>{void this.loadDaikin(false);}),
         listenGreeChanged(()=>{void this.loadGree(false);}),
+        listenTclAcChanged(()=>{void this.loadTclAc(false);}),
+        listenNarwalChanged(()=>{void this.loadNarwal(false);}),
+        listenPanasonicTvChanged(()=>{void this.loadPanasonicTv(false);}),
       ]);
       const cleanup=()=>{for(const result of registered)if(result.status==='fulfilled')result.value();};
       if(this.disposed){cleanup();return;}
@@ -860,6 +882,9 @@ export class App {
       void this.loadLanCameras(true);
       void this.loadDaikin(true);
       void this.loadGree(true);
+      void this.loadTclAc(true);
+      void this.loadNarwal(true);
+      void this.loadPanasonicTv(true);
       this.mideaTimer=setInterval(()=>{if(this.roomId==='@third-party'&&this.midea?.loggedIn&&!this.mideaBusy&&!this.disposed)void this.refreshMideaQuiet();},20000);
       this.mountMusicPanel();
       this.mountTitlebarRefresh();
@@ -1529,7 +1554,7 @@ export class App {
     rooms.append(button('场景',`room-tab${this.roomId==='@scenes'?' active':''}`,()=>{this.roomId='@scenes';this.render();void this.scenes.load();void this.scenes.loadEnvironment(this.sceneDevices());}));
     rooms.append(button('全屋', `room-tab${this.roomId === '*' ? ' active' : ''}`, () => { this.roomId = '*'; this.render(); }));
     // 第三方智能（海尔智家、美的美居等）紧跟「全屋」之后，和房间标签放在同一排，不用横向滚动就能看到。
-    rooms.append(button('第三方智能', `room-tab${this.roomId === '@third-party' ? ' active' : ''}`, () => { this.roomId = '@third-party'; this.thirdPartyDeviceId=undefined; this.thirdPartyProvider=undefined; void this.loadHaier(true); void this.loadMidea(true); void this.loadEzviz(true); void this.loadLanCameras(true); void this.loadDaikin(true); void this.loadGree(true); this.render(); }));
+    rooms.append(button('第三方智能', `room-tab${this.roomId === '@third-party' ? ' active' : ''}`, () => { this.roomId = '@third-party'; this.thirdPartyDeviceId=undefined; this.thirdPartyProvider=undefined; void this.loadHaier(true); void this.loadMidea(true); void this.loadEzviz(true); void this.loadLanCameras(true); void this.loadDaikin(true); void this.loadGree(true); void this.loadTclAc(true); void this.loadNarwal(true); void this.loadPanasonicTv(true); this.render(); }));
     for (const room of orderedRooms(this.currentHome()?.rooms ?? [], this.snapshot?.order)) rooms.append(button(room.name, `room-tab${this.roomId === room.id ? ' active' : ''}`, () => { this.roomId = room.id; this.render(); }));
     if (devices.some(device => !device.roomId || !this.currentHome()?.rooms.some(room => room.id === device.roomId))) rooms.append(button('未分配', `room-tab${this.roomId === '?' ? ' active' : ''}`, () => { this.roomId = '?'; this.render(); }));
     // 共享设备作为独立标签放在房间栏末尾，和房间标签同款样式。
@@ -1852,6 +1877,159 @@ export class App {
       remove:(id:string)=>this.greeRemove(id),control:(id:string,patch:{power?:boolean;mode?:string;target?:number})=>this.greeControl(id,patch),
     };
   }
+  /** 第三方智能 · TCL 空调：局域网传统 UDP 协议的状态读取与控制。 */
+  private async loadTclAc(force=false):Promise<void>{
+    if(!isTauri()||this.tclAcLoading||this.disposed)return;
+    this.tclAcLoading=true;
+    try{
+      const next=await tclAcSnapshotApi();
+      const changed=JSON.stringify(next)!==JSON.stringify(this.tclAc);
+      this.tclAc=next;
+      if(changed&&this.roomId==='@third-party'&&!this.context&&!this.settingsOpen&&!this.accountOpen&&!this.arrangement)this.render();
+    }catch{/* TCL 空调读取失败不影响米家首页。 */}
+    finally{this.tclAcLoading=false;}
+    if(force&&this.roomId==='@third-party'&&!this.tclAc&&!this.context)this.render();
+  }
+  private async tclAcRefresh():Promise<void>{
+    if(this.tclAcBusy)return;
+    this.tclAcBusy=true;this.tclAcError=undefined;this.render();
+    try{const next=await tclAcRefreshApi();this.tclAc=next;if(next.error)this.tclAcError=next.error;}
+    catch(error){this.tclAcError=normalizeError(error).message;}
+    finally{this.tclAcBusy=false;this.render();}
+  }
+  private async tclAcDiscover():Promise<void>{
+    if(this.tclAcBusy)return;
+    this.tclAcBusy=true;this.tclAcError=undefined;this.render();
+    try{this.tclAcDiscovered=await tclAcDiscoverApi();if(!this.tclAcDiscovered.length)this.tclAcError='未发现局域网内的 TCL 空调，可手动填写 IP 添加。';}
+    catch(error){this.tclAcError=normalizeError(error).message;}
+    finally{this.tclAcBusy=false;this.render();}
+  }
+  private async tclAcAdd(host:string,name:string,port?:number):Promise<void>{
+    if(this.tclAcBusy)return;
+    if(!host.trim()){this.tclAcError='请输入 TCL 空调的 IP 地址。';this.render();return;}
+    this.tclAcBusy=true;this.tclAcError=undefined;this.render();
+    try{this.tclAc=await tclAcAddApi({host:host.trim(),name:name.trim(),port});this.tclAcDiscovered=[];if(this.tclAc.error)this.tclAcError=this.tclAc.error;}
+    catch(error){this.tclAcError=normalizeError(error).message;}
+    finally{this.tclAcBusy=false;this.render();}
+  }
+  private async tclAcRemove(id:string):Promise<void>{
+    if(this.tclAcBusy)return;
+    this.tclAcBusy=true;this.tclAcError=undefined;this.render();
+    try{this.tclAc=await tclAcRemoveApi(id);if(this.tclAc.error)this.tclAcError=this.tclAc.error;}
+    catch(error){this.tclAcError=normalizeError(error).message;}
+    finally{this.tclAcBusy=false;this.render();}
+  }
+  private async tclAcControl(id:string,patch:{power?:boolean;mode?:string;target?:number}):Promise<void>{
+    if(this.tclAcBusy)return;
+    this.tclAcBusy=true;this.tclAcError=undefined;this.render();
+    try{this.tclAc=await tclAcControlApi(id,patch);if(this.tclAc.error)this.tclAcError=this.tclAc.error;}
+    catch(error){this.tclAcError=normalizeError(error).message;}
+    finally{this.tclAcBusy=false;this.render();}
+  }
+  private tclAcHost(){
+    return {
+      snapshot:()=>this.tclAc,loading:()=>this.tclAcLoading,busy:()=>this.tclAcBusy,error:()=>this.tclAcError,
+      discovered:()=>this.tclAcDiscovered,refresh:()=>this.tclAcRefresh(),discover:()=>this.tclAcDiscover(),
+      add:(host:string,name:string,port?:number)=>this.tclAcAdd(host,name,port),
+      remove:(id:string)=>this.tclAcRemove(id),control:(id:string,patch:{power?:boolean;mode?:string;target?:number})=>this.tclAcControl(id,patch),
+    };
+  }
+  /** 第三方智能 · 云鲸扫地机器人：读取电量/状态并下发暂停、回充等本地命令。 */
+  private async loadNarwal(_force=false):Promise<void>{
+    if(!isTauri()||this.narwalLoading||this.disposed)return;
+    this.narwalLoading=true;
+    try{
+      const next=await narwalSnapshotApi();
+      const changed=JSON.stringify(next)!==JSON.stringify(this.narwal);
+      this.narwal=next;
+      if(changed&&this.roomId==='@third-party'&&!this.context&&!this.settingsOpen&&!this.accountOpen&&!this.arrangement)this.render();
+    }catch{/* 云鲸读取失败不影响米家首页。 */}
+    finally{this.narwalLoading=false;}
+  }
+  private async narwalRefresh():Promise<void>{
+    if(this.narwalBusy)return;
+    this.narwalBusy=true;this.narwalError=undefined;this.render();
+    try{const next=await narwalRefreshApi();this.narwal=next;if(next.error)this.narwalError=next.error;}
+    catch(error){this.narwalError=normalizeError(error).message;}
+    finally{this.narwalBusy=false;this.render();}
+  }
+  private async narwalAdd(host:string,name:string,port?:number):Promise<void>{
+    if(this.narwalBusy)return;
+    if(!host.trim()){this.narwalError='请输入云鲸机器人的 IP 地址。';this.render();return;}
+    this.narwalBusy=true;this.narwalError=undefined;this.render();
+    try{this.narwal=await narwalAddApi({host:host.trim(),name:name.trim(),port});if(this.narwal.error)this.narwalError=this.narwal.error;}
+    catch(error){this.narwalError=normalizeError(error).message;}
+    finally{this.narwalBusy=false;this.render();}
+  }
+  private async narwalRemove(id:string):Promise<void>{
+    if(this.narwalBusy)return;
+    this.narwalBusy=true;this.narwalError=undefined;this.render();
+    try{this.narwal=await narwalRemoveApi(id);if(this.narwal.error)this.narwalError=this.narwal.error;}
+    catch(error){this.narwalError=normalizeError(error).message;}
+    finally{this.narwalBusy=false;this.render();}
+  }
+  private async narwalControl(id:string,action:'start'|'pause'|'resume'|'dock'|'locate'|'stop'):Promise<void>{
+    if(this.narwalBusy)return;
+    this.narwalBusy=true;this.narwalError=undefined;this.render();
+    try{this.narwal=await narwalControlApi(id,action);if(this.narwal.error)this.narwalError=this.narwal.error;}
+    catch(error){this.narwalError=normalizeError(error).message;}
+    finally{this.narwalBusy=false;this.render();}
+  }
+  private narwalHost(){
+    return {
+      snapshot:()=>this.narwal,loading:()=>this.narwalLoading,busy:()=>this.narwalBusy,error:()=>this.narwalError,
+      refresh:()=>this.narwalRefresh(),add:(host:string,name:string,port?:number)=>this.narwalAdd(host,name,port),
+      remove:(id:string)=>this.narwalRemove(id),control:(id:string,action:'start'|'pause'|'resume'|'dock'|'locate'|'stop')=>this.narwalControl(id,action),
+    };
+  }
+  /** 第三方智能 · 松下电视（VIERA）：读取音量/在线状态并发送本地 SOAP 控制。 */
+  private async loadPanasonicTv(_force=false):Promise<void>{
+    if(!isTauri()||this.panasonicTvLoading||this.disposed)return;
+    this.panasonicTvLoading=true;
+    try{
+      const next=await panasonicTvSnapshotApi();
+      const changed=JSON.stringify(next)!==JSON.stringify(this.panasonicTv);
+      this.panasonicTv=next;
+      if(changed&&this.roomId==='@third-party'&&!this.context&&!this.settingsOpen&&!this.accountOpen&&!this.arrangement)this.render();
+    }catch{/* 松下电视读取失败不影响米家首页。 */}
+    finally{this.panasonicTvLoading=false;}
+  }
+  private async panasonicTvRefresh():Promise<void>{
+    if(this.panasonicTvBusy)return;
+    this.panasonicTvBusy=true;this.panasonicTvError=undefined;this.render();
+    try{const next=await panasonicTvRefreshApi();this.panasonicTv=next;if(next.error)this.panasonicTvError=next.error;}
+    catch(error){this.panasonicTvError=normalizeError(error).message;}
+    finally{this.panasonicTvBusy=false;this.render();}
+  }
+  private async panasonicTvAdd(host:string,name:string,port?:number):Promise<void>{
+    if(this.panasonicTvBusy)return;
+    if(!host.trim()){this.panasonicTvError='请输入松下电视的 IP 地址。';this.render();return;}
+    this.panasonicTvBusy=true;this.panasonicTvError=undefined;this.render();
+    try{this.panasonicTv=await panasonicTvAddApi({host:host.trim(),name:name.trim(),port});if(this.panasonicTv.error)this.panasonicTvError=this.panasonicTv.error;}
+    catch(error){this.panasonicTvError=normalizeError(error).message;}
+    finally{this.panasonicTvBusy=false;this.render();}
+  }
+  private async panasonicTvRemove(id:string):Promise<void>{
+    if(this.panasonicTvBusy)return;
+    this.panasonicTvBusy=true;this.panasonicTvError=undefined;this.render();
+    try{this.panasonicTv=await panasonicTvRemoveApi(id);if(this.panasonicTv.error)this.panasonicTvError=this.panasonicTv.error;}
+    catch(error){this.panasonicTvError=normalizeError(error).message;}
+    finally{this.panasonicTvBusy=false;this.render();}
+  }
+  private async panasonicTvControl(id:string,action:PanasonicTvAction,value?:number):Promise<void>{
+    if(this.panasonicTvBusy)return;
+    this.panasonicTvBusy=true;this.panasonicTvError=undefined;this.render();
+    try{this.panasonicTv=await panasonicTvControlApi(id,action,value);if(this.panasonicTv.error)this.panasonicTvError=this.panasonicTv.error;}
+    catch(error){this.panasonicTvError=normalizeError(error).message;}
+    finally{this.panasonicTvBusy=false;this.render();}
+  }
+  private panasonicTvHost(){
+    return {
+      snapshot:()=>this.panasonicTv,loading:()=>this.panasonicTvLoading,busy:()=>this.panasonicTvBusy,error:()=>this.panasonicTvError,
+      refresh:()=>this.panasonicTvRefresh(),add:(host:string,name:string,port?:number)=>this.panasonicTvAdd(host,name,port),
+      remove:(id:string)=>this.panasonicTvRemove(id),control:(id:string,action:PanasonicTvAction,value?:number)=>this.panasonicTvControl(id,action,value),
+    };
+  }
   /** 第三方智能 · 美的美居：读取快照、登录/退出、刷新与控制。 */
   private async loadMidea(force=false):Promise<void>{
     if(!isTauri()||this.mideaLoading||this.disposed)return;
@@ -1920,7 +2098,7 @@ export class App {
       if(this.thirdPartyProvider==='ezviz')return ezvizDevicePage(this.ezvizHost(),this.thirdPartyDeviceId);
       return thirdPartyDevicePage(this.thirdPartyHost(),this.thirdPartyDeviceId);
     }
-    return thirdPartyRoom(this.thirdPartyHost(),this.mideaHost(),this.ezvizHost(),this.lanCameraHost(),this.daikinHost(),this.greeHost());
+    return thirdPartyRoom(this.thirdPartyHost(),this.mideaHost(),this.ezvizHost(),this.lanCameraHost(),this.daikinHost(),this.greeHost(),this.tclAcHost(),this.narwalHost(),this.panasonicTvHost());
   }
   private renderAccount(): HTMLElement {
     const box = element('section', 'account-dialog'); box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', '小米账号');
