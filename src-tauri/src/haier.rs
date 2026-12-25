@@ -547,15 +547,14 @@ async fn gateway_loop(app: AppHandle, state: Arc<HaierState>) {
             *state.commands.lock().await = Some(sender);
         }
         emit(&app);
+        // 每次连接/重连后先拉取一次最新设备快照，确保订阅前设备列表不为空（否则网关收不到任何推送）。
+        refresh_all(&app, &state).await;
         let device_ids: Vec<String> = { state.inner.lock().await.devices.iter().map(|device| device.id.clone()).collect() };
         let subscribe = json!({"agClientId": ag_client_id, "topic": "BoundDevs", "content": {"devs": device_ids}}).to_string();
         if ws.send(tokio_tungstenite::tungstenite::Message::Text(subscribe.into())).await.is_err() {
             mark_disconnected(&app, &state, None).await;
             tokio::time::sleep(Duration::from_secs(5)).await;
             continue;
-        }
-        if state.inner.lock().await.devices.is_empty() {
-            refresh_all(&app, &state).await;
         }
         let mut heartbeat = tokio::time::interval(Duration::from_secs(60));
         heartbeat.tick().await;
@@ -616,8 +615,23 @@ pub fn install(app: &AppHandle) {
         wake: Notify::new(),
     });
     app.manage(state.clone());
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move { gateway_loop(app, state).await });
+    let gateway_state = state.clone();
+    let gateway_app = app.clone();
+    tauri::async_runtime::spawn(async move { gateway_loop(gateway_app, gateway_state).await });
+    // 部分海尔设备不会主动推送温度等变化，定时向云端拉一次快照，避免界面停留在旧读数。
+    let poll_app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut ticker = tokio::time::interval(Duration::from_secs(20));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        ticker.tick().await;
+        loop {
+            ticker.tick().await;
+            let active = { state.inner.lock().await.account.is_some() };
+            if active {
+                refresh_all(&poll_app, &state).await;
+            }
+        }
+    });
 }
 
 #[tauri::command]
