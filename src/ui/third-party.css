@@ -4,7 +4,21 @@
 .third-party-loading, .third-party-empty { margin:8px 0; font-size:13px; color:var(--text-secondary,#adb5bb); }
 .third-party-error { margin:0; font-size:12.5px; color:var(--status-error,#ff8c85); }
 
-.third-party-login { display:flex; flex-direction:column; gap:12px; max-width:420px; padding:20px; border-radius:16px; border:1px solid var(--border-subtle,#363c40); background:var(--surface-card,#202427); }
+.third-party-login-fold { display:flex; flex-direction:column; width:fit-content; min-width:196px; max-width:100%; border-radius:11px; border:1px solid var(--border-subtle,#363c40); background:var(--surface-card,#202427); overflow:hidden; }
+.third-party-login-fold.is-open { width:100%; max-width:420px; border-radius:14px; }
+.third-party-login-toggle { display:flex; align-items:center; gap:6px; width:100%; padding:8px 11px; border:0; background:transparent; color:var(--text-primary,#edf0f2); font:inherit; font-size:12.5px; font-weight:600; text-align:left; cursor:pointer; }
+.third-party-login-toggle .third-party-brand-dot { width:8px; height:8px; }
+.third-party-login-toggle:hover { background:var(--surface-hover,#2c3338); }
+.third-party-login-toggle:focus-visible { outline:2px solid var(--focus-ring,#50c0df); outline-offset:-2px; }
+.third-party-login-toggle .icon { width:10px; height:10px; flex:none; fill:currentColor; opacity:.68; transition:transform .15s ease; }
+.third-party-login-toggle[aria-expanded="true"] .icon { transform:rotate(180deg); }
+.third-party-login-brand { flex:none; }
+.third-party-login-action { margin-left:6px; font-size:11px; font-weight:500; color:var(--text-muted,#8a939b); white-space:nowrap; }
+.third-party-login-fold .third-party-login { display:flex; flex-direction:column; gap:10px; max-width:none; padding:2px 14px 14px; border:0; border-radius:0; background:transparent; }
+.third-party-login-fold .third-party-login .third-party-input { height:34px; font-size:13px; }
+.third-party-login-fold .third-party-login .third-party-hint { font-size:11.5px; line-height:1.6; }
+.third-party-login-fold .third-party-login .third-party-submit { padding:6px 18px; font-size:13px; }
+.third-party-login-fold .third-party-login[hidden] { display:none; }
 .third-party-login-title { display:flex; align-items:center; gap:8px; font-size:16px; font-weight:600; }
 .third-party-brand-dot { width:10px; height:10px; border-radius:50%; background:linear-gradient(135deg,#2f7cf6,#38b6ff); }
 .third-party-hint { margin:0; font-size:12px; line-height:1.7; color:var(--text-secondary,#adb5bb); }

@@ -93,6 +93,9 @@ export function thirdPartyRoom(host: ThirdPartyHost, midea?: MideaHost): HTMLEle
   return room;
 }
 
+/** 登录框默认收起，按品牌记住展开状态，避免重新渲染后又弹开占地方。 */
+const expandedLoginForms = new Set<string>();
+
 function loginForm(options: {
   brand: string; dot: string; hint: string; usernamePlaceholder: string; passwordPlaceholder: string;
   busy: boolean; failure?: string; onSubmit: (username: string, password: string) => void;
@@ -105,7 +108,6 @@ function loginForm(options: {
   submit.type = 'submit'; submit.disabled = options.busy;
   const message = element('p', 'third-party-error', options.failure ?? ''); message.hidden = !options.failure;
   const form = element('form', 'third-party-login',
-    element('div', 'third-party-login-title', element('span', `third-party-brand-dot${options.dot ? ` ${options.dot}` : ''}`), options.brand),
     element('p', 'third-party-hint', options.hint),
     element('label', 'third-party-field', element('span', '', '账号'), username),
     element('label', 'third-party-field', element('span', '', '密码'), password),
@@ -115,7 +117,32 @@ function loginForm(options: {
     if (options.busy) return;
     options.onSubmit(username.value.trim(), password.value);
   });
-  return form;
+  // 初始收起；有登录错误时自动展开，方便直接看到提示。
+  const key = options.brand;
+  if (options.failure) expandedLoginForms.add(key);
+  const expanded = expandedLoginForms.has(key);
+  form.hidden = !expanded;
+  const toggle = element('button', 'third-party-login-toggle',
+    element('span', `third-party-brand-dot${options.dot ? ` ${options.dot}` : ''}`),
+    element('span', 'third-party-login-brand', options.brand),
+    element('span', 'third-party-login-action', expanded ? '收起' : '点击登录'),
+    icon('chevron'));
+  toggle.type = 'button';
+  toggle.setAttribute('aria-expanded', String(expanded));
+  toggle.setAttribute('aria-controls', `third-party-login-${key}`);
+  form.id = `third-party-login-${key}`;
+  const fold = element('section', `third-party-login-fold${expanded ? ' is-open' : ''}`, toggle, form);
+  toggle.addEventListener('click', () => {
+    const next = form.hidden;
+    form.hidden = !next;
+    fold.classList.toggle('is-open', next);
+    toggle.setAttribute('aria-expanded', String(next));
+    const action = toggle.querySelector<HTMLElement>('.third-party-login-action');
+    if (action) action.textContent = next ? '收起' : '点击登录';
+    if (next) { expandedLoginForms.add(key); username.focus({preventScroll: true}); }
+    else expandedLoginForms.delete(key);
+  });
+  return fold;
 }
 
 function providerToolbar(account: string, status: HTMLElement, busy: boolean, onRefresh: () => void, onLogout: () => void): HTMLElement {
