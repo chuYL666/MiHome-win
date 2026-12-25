@@ -1526,7 +1526,7 @@ export class App {
     );
     top.append(picker,greeting,actions);main.append(top);
     // 桌面端：头像放在首页欢迎语右侧（紧跟问候语，不再放到标题栏）。
-    if(titleHomeBar){account.classList.add('home-greeting-account');greeting.insertAdjacentElement('afterend',account);}
+    if(titleHomeBar){account.classList.add('home-greeting-account');const welcome=greeting.querySelector('.home-greeting-welcome');(welcome??greeting).insertAdjacentElement('afterend',account);}
     if(this.accountMenuOpen)main.append(dropdownMenu({label:'账号菜单',className:'account-menu',id:'account-actions-menu',items:[{value:'widgets',label:'桌面小组件',className:'account-menu-item',focusKey:'account-menu-widgets'},{value:'settings',label:'设置',className:'account-menu-item',focusKey:'account-menu-settings'},{value:'profile',label:'个人信息',className:'account-menu-item',focusKey:'account-menu-profile'}],choose:value=>{this.accountMenuOpen=false;if(value==='widgets'){void this.showWidgetGallery();}else if(value==='settings'){this.settingsView=createSettingsViewState();this.monitorSettingsReturn=undefined;this.settingsOpen=true;}else this.accountOpen=true;this.render();},dismiss:()=>{this.accountMenuOpen=false;this.render();this.root.querySelector<HTMLButtonElement>('.home-account')?.focus({preventScroll:true});}}));
     if(this.homeMenuOpen){
       // 家庭列表还没回来或加载失败时也给一条可点的项，避免下拉框打开是空的（下拉失败也能重试）。
