@@ -140,6 +140,7 @@ export const api = {
    };
   },
   speakerPlayer:(c:DeviceContext)=>call<import('./speaker').SpeakerPlayer>('speaker_player',{...c}),
+  speakerLyrics:(c:DeviceContext)=>call<import('./speaker').SpeakerLyrics|null>('speaker_lyrics',{...c}),
   changeSpeaker:(c:DeviceContext,change:import('./speaker').SpeakerChange)=>call<void>('change_speaker',{...c,change}),
   cameraFeatures:(c:DeviceContext)=>call<import('./camera-types').CameraFeatures>('camera_features',{...c}),
   cameraCommand:(c:DeviceContext,sessionId:string,operation:import('./camera-types').CameraOperation)=>call<import('./camera-types').CameraReply>('camera_command',{...c,sessionId,operation}),

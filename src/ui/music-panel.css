@@ -48,3 +48,31 @@
 .music-error { margin:0; font-size:11.5px; color:var(--status-error,#ff8c85); }
 /* 标题栏里音乐入口固定在通知铃铛左侧 */
 .desktop-window-actions .desktop-music-action{order:-1;width:40px;height:40px;margin-right:0;border-radius:0;align-self:stretch;}
+
+/* 播放中标题栏音乐图标冒音符；暂停/未播放只保留静态图标 */
+.desktop-music-action { position:relative; }
+.music-notes { position:absolute; inset:0; pointer-events:none; display:none; z-index:1; overflow:visible; }
+.desktop-music-action.is-playing .music-notes { display:block; }
+.music-note { position:absolute; left:60%; top:46%; width:10px; height:10px; color:currentColor; opacity:0; transform:translate(-50%,0) scale(.55); }
+.music-note svg.music-note-glyph { display:block; width:10px; height:10px; }
+.music-notes .music-note:nth-child(1) { animation:music-note-rise 2.4s ease-out infinite; }
+.music-notes .music-note:nth-child(2) { animation:music-note-rise 2.4s ease-out .8s infinite; }
+.music-notes .music-note:nth-child(3) { animation:music-note-rise 2.4s ease-out 1.6s infinite; }
+@keyframes music-note-rise {
+  0% { opacity:0; transform:translate(-50%,4px) scale(.55); }
+  16% { opacity:.95; }
+  72% { opacity:.8; }
+  100% { opacity:0; transform:translate(calc(-50% + 5px),-14px) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .music-notes .music-note { animation:none; opacity:.75; }
+  .music-notes .music-note:nth-child(2), .music-notes .music-note:nth-child(3) { display:none; }
+}
+
+/* 音乐面板歌词区 */
+.music-lyrics { position:relative; height:156px; padding:6px; border-radius:14px; border:1px solid var(--border-subtle,#2f3539); background:var(--surface-card,#1c2125); overflow:hidden; }
+.music-lyrics-list { position:relative; height:100%; padding:24px 0; box-sizing:border-box; overflow-y:auto; scrollbar-width:none; text-align:center; }
+.music-lyrics-list::-webkit-scrollbar { display:none; }
+.music-lyric-line { margin:0; padding:5px 8px; border-radius:8px; color:var(--text-muted,#8a939b); font-size:12.5px; line-height:1.55; transition:color .2s ease, transform .2s ease; }
+.music-lyric-line.is-current { color:var(--text-primary,#edf0f2); font-weight:600; transform:scale(1.03); }
+.music-lyrics-empty { display:grid; place-items:center; height:100%; margin:0; font-size:12px; color:var(--text-muted,#8a939b); text-align:center; }

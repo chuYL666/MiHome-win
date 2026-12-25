@@ -816,8 +816,9 @@ function heroCard(host: ControlHost, deviceId: string, online: boolean, power?: 
   const on = power ? haierSwitchOn(power.value) : false;
   const raw = currentTemp ? Number(currentTemp.value) : NaN;
   const showTemp = currentTemp && Number.isFinite(raw);
-  const toggle = element('button', `third-party-power${on ? ' is-on' : ''}`, element('span', 'third-party-power-dot'), element('span', 'third-party-power-label', on ? '已开机' : '已关机'));
+  const toggle = element('button', `third-party-power${on ? ' is-on' : ''}`, element('span', 'third-party-power-dot', on ? '开' : '关'));
   toggle.type = 'button'; toggle.setAttribute('role', 'switch'); toggle.setAttribute('aria-checked', String(on));
+  toggle.setAttribute('aria-label', on ? '已开机，点击关机' : '已关机，点击开机');
   toggle.disabled = !online || host.busy();
   if (power) toggle.addEventListener('click', () => { void host.control(deviceId, {[power.name]: !on}); });
   const temp = showTemp
@@ -1078,8 +1079,11 @@ export function thirdPartyDevicePage(host: ThirdPartyHost, deviceId: string): HT
 
   const reservationAttrs = attrs.filter(a => a !== power && a !== currentTemp && a !== targetTemp && !isHidden(a) && isSchedule(a));
   const claimed = new Set<HaierAttribute>([power, currentTemp, targetTemp, ...reservationAttrs].filter((x): x is HaierAttribute => !!x));
-  const featureAttrs = attrs.filter(a => !claimed.has(a) && !isHidden(a));
-  const used = new Set<HaierAttribute>([...claimed, ...featureAttrs]);
+  // 「立即加热 / 剩余热水 / 抑菌提醒」信息重复且不可靠，详情页直接不展示（也不落到下方读数网格）。
+  const isRemovedFeature = (a: HaierAttribute) => /立即加热|剩余热水|抑菌提醒/.test(`${a.desc} ${a.name}`);
+  const removedFeatures = attrs.filter(isRemovedFeature);
+  const featureAttrs = attrs.filter(a => !claimed.has(a) && !isHidden(a) && !isRemovedFeature(a));
+  const used = new Set<HaierAttribute>([...claimed, ...featureAttrs, ...removedFeatures]);
 
   page.append(heroCard(host, device.id, device.online, power, currentTemp));
   if (targetTemp) page.append(tempDial(host, device.id, device.online, targetTemp));
