@@ -58,7 +58,9 @@ import { renderCategoryPage } from './ui/category-page';
 import {speakerPage} from './ui/speaker-page';
 import {mountMusicPanel} from './ui/music-panel';
 import {haierLogin as haierLoginApi,haierLogout as haierLogoutApi,haierRefresh as haierRefreshApi,haierSet as haierSetApi,haierSnapshot as haierSnapshotApi,listenHaierChanged,type HaierSnapshot} from './haier';
-import {thirdPartyRoom,thirdPartyDevicePage,mideaDevicePage} from './ui/third-party-panel';
+import {thirdPartyRoom,thirdPartyDevicePage,mideaDevicePage,ezvizDevicePage} from './ui/third-party-panel';
+import {lanCameraDiscover as lanCameraDiscoverApi,lanCameraProbe as lanCameraProbeApi,lanCameraRemove as lanCameraRemoveApi,lanCameraSave as lanCameraSaveApi,lanCameraSnapshot as lanCameraSnapshotApi,listenLanCameraChanged,type DiscoveredCamera,type LanCameraSnapshot} from './lan-camera';
+import {ezvizLogin as ezvizLoginApi,ezvizLogout as ezvizLogoutApi,ezvizRefresh as ezvizRefreshApi,ezvizSendCode as ezvizSendCodeApi,ezvizSnapshot as ezvizSnapshotApi,listenEzvizChanged,type EzvizSnapshot} from './ezviz';
 import {mideaLogin as mideaLoginApi,mideaLogout as mideaLogoutApi,mideaRefresh as mideaRefreshApi,mideaSet as mideaSetApi,mideaSnapshot as mideaSnapshotApi,listenMideaChanged,type MideaSnapshot} from './midea';
 import {audioBindings,audioDetailEligible,playbackBinding,speakerMetadataSupported,speakerPlayback,speakerStatusLabel,SpeakerState,type SpeakerPlayer} from './speaker';
 import {BathHeaterState,bathHeaterModel} from './bath-heater';
@@ -662,13 +664,24 @@ export class App {
   private haierBusy=false;
   private haierError?:string;
   private thirdPartyDeviceId?:string;
-  private thirdPartyProvider?:'haier'|'midea';
+  private thirdPartyProvider?:'haier'|'midea'|'ezviz';
   // 第三方智能 · 美的美居：账号快照、登录/控制忙态与局域网轮询。
   private midea?:MideaSnapshot;
   private mideaLoading=false;
   private mideaBusy=false;
   private mideaError?:string;
   private mideaTimer?:ReturnType<typeof setInterval>;
+  // 第三方智能 · 萤石 EZVIZ：账号快照、登录/验证码忙态。
+  private ezviz?:EzvizSnapshot;
+  private ezvizLoading=false;
+  private ezvizBusy=false;
+  private ezvizError?:string;
+  // 第三方智能 · 萤石/海康局域网摄像头。
+  private lanCameras?:LanCameraSnapshot;
+  private lanCameraLoading=false;
+  private lanCameraBusy=false;
+  private lanCameraError?:string;
+  private lanCameraDiscovered:DiscoveredCamera[]=[];
   // 路由器网速常显：首页每 6 秒只读 device_list 一个接口，失败保留上次读数。
   private routerCards=new Map<string,{at:number;down:number|null;up:number|null}>();
   private routerFailures=new Map<string,number>();
@@ -811,6 +824,8 @@ export class App {
         listen<import('./application-settings').AppUpdateStatus>('desktop-update-state',event=>{this.application.acceptUpdate(event.payload,this.settingsOpen);}),
         listenHaierChanged(()=>{void this.loadHaier(false);}),
         listenMideaChanged(()=>{void this.loadMidea(false);}),
+        listenEzvizChanged(()=>{void this.loadEzviz(false);}),
+        listenLanCameraChanged(()=>{void this.loadLanCameras(false);}),
       ]);
       const cleanup=()=>{for(const result of registered)if(result.status==='fulfilled')result.value();};
       if(this.disposed){cleanup();return;}
@@ -822,6 +837,8 @@ export class App {
       this.startSpeakerCardPolling();
       void this.loadHaier(true);
       void this.loadMidea(true);
+      void this.loadEzviz(true);
+      void this.loadLanCameras(true);
       this.mideaTimer=setInterval(()=>{if(this.roomId==='@third-party'&&this.midea?.loggedIn&&!this.mideaBusy&&!this.disposed)void this.refreshMideaQuiet();},20000);
       this.mountMusicPanel();
       this.musicTimer=setInterval(()=>{void this.pollMusic();},10000);
@@ -1490,7 +1507,7 @@ export class App {
     rooms.append(button('场景',`room-tab${this.roomId==='@scenes'?' active':''}`,()=>{this.roomId='@scenes';this.render();void this.scenes.load();void this.scenes.loadEnvironment(this.sceneDevices());}));
     rooms.append(button('全屋', `room-tab${this.roomId === '*' ? ' active' : ''}`, () => { this.roomId = '*'; this.render(); }));
     // 第三方智能（海尔智家、美的美居等）紧跟「全屋」之后，和房间标签放在同一排，不用横向滚动就能看到。
-    rooms.append(button('第三方智能', `room-tab${this.roomId === '@third-party' ? ' active' : ''}`, () => { this.roomId = '@third-party'; this.thirdPartyDeviceId=undefined; this.thirdPartyProvider=undefined; void this.loadHaier(true); void this.loadMidea(true); this.render(); }));
+    rooms.append(button('第三方智能', `room-tab${this.roomId === '@third-party' ? ' active' : ''}`, () => { this.roomId = '@third-party'; this.thirdPartyDeviceId=undefined; this.thirdPartyProvider=undefined; void this.loadHaier(true); void this.loadMidea(true); void this.loadEzviz(true); void this.loadLanCameras(true); this.render(); }));
     for (const room of orderedRooms(this.currentHome()?.rooms ?? [], this.snapshot?.order)) rooms.append(button(room.name, `room-tab${this.roomId === room.id ? ' active' : ''}`, () => { this.roomId = room.id; this.render(); }));
     if (devices.some(device => !device.roomId || !this.currentHome()?.rooms.some(room => room.id === device.roomId))) rooms.append(button('未分配', `room-tab${this.roomId === '?' ? ' active' : ''}`, () => { this.roomId = '?'; this.render(); }));
     // 共享设备作为独立标签放在房间栏末尾，和房间标签同款样式。
@@ -1591,6 +1608,114 @@ export class App {
       closeDevice:()=>{this.thirdPartyDeviceId=undefined;this.thirdPartyProvider=undefined;this.render();},
     };
   }
+  /** 第三方智能 · 萤石 EZVIZ：读取快照、登录/验证码、退出与刷新。 */
+  private async loadEzviz(force=false):Promise<void>{
+    if(!isTauri()||this.ezvizLoading||this.disposed)return;
+    this.ezvizLoading=true;
+    try{
+      const next=await ezvizSnapshotApi();
+      const changed=JSON.stringify(next)!==JSON.stringify(this.ezviz);
+      this.ezviz=next;
+      if(changed&&this.roomId==='@third-party'&&!this.context&&!this.settingsOpen&&!this.accountOpen&&!this.arrangement)this.render();
+    }catch{/* 萤石账号读取失败不影响其他设备。 */}
+    finally{this.ezvizLoading=false;}
+    if(force&&this.roomId==='@third-party'&&!this.ezviz&&!this.context)this.render();
+  }
+  private async ezvizLogin(account:string,password:string,code?:string):Promise<void>{
+    if(this.ezvizBusy)return;
+    if(!account||!password){this.ezvizError='请输入萤石账号和密码。';this.render();return;}
+    this.ezvizBusy=true;this.ezvizError=undefined;this.render();
+    try{
+      const next=await ezvizLoginApi(account,password,code);
+      this.ezviz=next;if(next.error)this.ezvizError=next.error;
+    }catch(error){
+      this.ezvizError=normalizeError(error).message;
+      try{this.ezviz=await ezvizSnapshotApi();}catch{/* 保留错误提示。 */}
+    }
+    finally{this.ezvizBusy=false;this.render();}
+  }
+  private async ezvizSendCode():Promise<void>{
+    if(this.ezvizBusy)return;
+    this.ezvizBusy=true;this.ezvizError=undefined;this.render();
+    try{this.ezviz=await ezvizSendCodeApi();if(this.ezviz.error)this.ezvizError=this.ezviz.error;}
+    catch(error){this.ezvizError=normalizeError(error).message;}
+    finally{this.ezvizBusy=false;this.render();}
+  }
+  private async ezvizLogout():Promise<void>{
+    if(this.ezvizBusy)return;
+    this.ezvizBusy=true;this.ezvizError=undefined;
+    if(this.thirdPartyProvider==='ezviz'){this.thirdPartyDeviceId=undefined;this.thirdPartyProvider=undefined;}
+    this.render();
+    try{this.ezviz=await ezvizLogoutApi();}
+    catch(error){this.ezvizError=normalizeError(error).message;}
+    finally{this.ezvizBusy=false;this.render();}
+  }
+  private ezvizRefresh():void{
+    if(this.ezvizBusy)return;
+    this.ezvizBusy=true;this.ezvizError=undefined;this.render();
+    void ezvizRefreshApi().then(next=>{this.ezviz=next;if(next.error)this.ezvizError=next.error;})
+      .catch(error=>{this.ezvizError=normalizeError(error).message;})
+      .finally(()=>{this.ezvizBusy=false;this.render();});
+  }
+  private ezvizHost(){
+    return {
+      snapshot:()=>this.ezviz,loading:()=>this.ezvizLoading,busy:()=>this.ezvizBusy,error:()=>this.ezvizError,
+      login:(account:string,password:string,code?:string)=>this.ezvizLogin(account,password,code),
+      sendCode:()=>this.ezvizSendCode(),logout:()=>this.ezvizLogout(),refresh:()=>this.ezvizRefresh(),
+      openDevice:(id:string)=>{this.thirdPartyDeviceId=id;this.thirdPartyProvider='ezviz';this.render();},
+      closeDevice:()=>{this.thirdPartyDeviceId=undefined;this.thirdPartyProvider=undefined;this.render();},
+    };
+  }
+  /** 第三方智能 · 萤石/海康局域网摄像头：读取列表、添加、检测、删除与 ONVIF 发现。 */
+  private async loadLanCameras(force=false):Promise<void>{
+    if(!isTauri()||this.lanCameraLoading||this.disposed)return;
+    this.lanCameraLoading=true;
+    try{
+      const next=await lanCameraSnapshotApi();
+      const changed=JSON.stringify(next)!==JSON.stringify(this.lanCameras);
+      this.lanCameras=next;
+      if(changed&&this.roomId==='@third-party'&&!this.context&&!this.settingsOpen&&!this.accountOpen&&!this.arrangement)this.render();
+    }catch{/* 局域网摄像头读取失败不影响其他设备。 */}
+    finally{this.lanCameraLoading=false;}
+    if(force&&this.roomId==='@third-party'&&!this.lanCameras&&!this.context)this.render();
+  }
+  private async lanCameraSave(input:{name:string;host:string;port:number;username:string;password:string;streamPath:string;vendor:string}):Promise<void>{
+    if(this.lanCameraBusy)return;
+    this.lanCameraBusy=true;this.lanCameraError=undefined;this.render();
+    try{this.lanCameras=await lanCameraSaveApi(input);if(this.lanCameras.error)this.lanCameraError=this.lanCameras.error;}
+    catch(error){this.lanCameraError=normalizeError(error).message;}
+    finally{this.lanCameraBusy=false;this.render();}
+  }
+  private async lanCameraRemove(id:string):Promise<void>{
+    if(this.lanCameraBusy)return;
+    this.lanCameraBusy=true;this.lanCameraError=undefined;this.render();
+    try{this.lanCameras=await lanCameraRemoveApi(id);if(this.lanCameras.error)this.lanCameraError=this.lanCameras.error;}
+    catch(error){this.lanCameraError=normalizeError(error).message;}
+    finally{this.lanCameraBusy=false;this.render();}
+  }
+  private async lanCameraProbe(id:string):Promise<void>{
+    if(this.lanCameraBusy)return;
+    this.lanCameraBusy=true;this.lanCameraError=undefined;this.render();
+    try{this.lanCameras=await lanCameraProbeApi(id);if(this.lanCameras.error)this.lanCameraError=this.lanCameras.error;}
+    catch(error){this.lanCameraError=normalizeError(error).message;}
+    finally{this.lanCameraBusy=false;this.render();}
+  }
+  private async lanCameraDiscover():Promise<void>{
+    if(this.lanCameraBusy)return;
+    this.lanCameraBusy=true;this.lanCameraError=undefined;this.render();
+    try{this.lanCameraDiscovered=await lanCameraDiscoverApi();if(!this.lanCameraDiscovered.length)this.lanCameraError='未发现局域网内的 ONVIF 设备，可手动填写 IP 添加。';}
+    catch(error){this.lanCameraError=normalizeError(error).message;}
+    finally{this.lanCameraBusy=false;this.render();}
+  }
+  private lanCameraHost(){
+    return {
+      snapshot:()=>this.lanCameras,loading:()=>this.lanCameraLoading,busy:()=>this.lanCameraBusy,error:()=>this.lanCameraError,
+      discovered:()=>this.lanCameraDiscovered,
+      save:(input:{name:string;host:string;port:number;username:string;password:string;streamPath:string;vendor:string})=>this.lanCameraSave(input),
+      remove:(id:string)=>this.lanCameraRemove(id),probe:(id:string)=>this.lanCameraProbe(id),
+      discover:()=>this.lanCameraDiscover(),
+    };
+  }
   /** 第三方智能 · 美的美居：读取快照、登录/退出、刷新与控制。 */
   private async loadMidea(force=false):Promise<void>{
     if(!isTauri()||this.mideaLoading||this.disposed)return;
@@ -1656,9 +1781,10 @@ export class App {
   private renderThirdParty():HTMLElement{
     if(this.thirdPartyDeviceId){
       if(this.thirdPartyProvider==='midea')return mideaDevicePage(this.mideaHost(),this.thirdPartyDeviceId);
+      if(this.thirdPartyProvider==='ezviz')return ezvizDevicePage(this.ezvizHost(),this.thirdPartyDeviceId);
       return thirdPartyDevicePage(this.thirdPartyHost(),this.thirdPartyDeviceId);
     }
-    return thirdPartyRoom(this.thirdPartyHost(),this.mideaHost());
+    return thirdPartyRoom(this.thirdPartyHost(),this.mideaHost(),this.ezvizHost(),this.lanCameraHost());
   }
   private renderAccount(): HTMLElement {
     const box = element('section', 'account-dialog'); box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', '小米账号');

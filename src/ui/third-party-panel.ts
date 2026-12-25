@@ -1,5 +1,7 @@
 import {haierSwitchOn, haierValueText, type HaierAttribute, type HaierDevice, type HaierSnapshot} from '../haier';
 import type {MideaControl, MideaDevice, MideaSnapshot} from '../midea';
+import type {EzvizSnapshot} from '../ezviz';
+import type {DiscoveredCamera, LanCameraSnapshot} from '../lan-camera';
 import {element} from './dom';
 import {icon, type IconName} from '../icons';
 import './third-party.css';
@@ -25,6 +27,31 @@ export interface MideaHost extends ControlHost {
   loading: () => boolean;
   error: () => string | undefined;
   login: (username: string, password: string) => Promise<void>;
+  logout: () => Promise<void>;
+  refresh: () => void;
+  openDevice: (id: string) => void;
+  closeDevice: () => void;
+}
+
+export interface LanCameraHost {
+  snapshot: () => LanCameraSnapshot | undefined;
+  loading: () => boolean;
+  busy: () => boolean;
+  error: () => string | undefined;
+  discovered: () => DiscoveredCamera[];
+  save: (input: {name: string; host: string; port: number; username: string; password: string; streamPath: string; vendor: string}) => Promise<void>;
+  remove: (id: string) => Promise<void>;
+  probe: (id: string) => Promise<void>;
+  discover: () => Promise<void>;
+}
+
+export interface EzvizHost {
+  snapshot: () => EzvizSnapshot | undefined;
+  loading: () => boolean;
+  busy: () => boolean;
+  error: () => string | undefined;
+  login: (account: string, password: string, code?: string) => Promise<void>;
+  sendCode: () => Promise<void>;
   logout: () => Promise<void>;
   refresh: () => void;
   openDevice: (id: string) => void;
@@ -79,17 +106,20 @@ function mideaSummary(device: MideaDevice): string {
   return device.readings.slice(0, 3).map(reading => `${reading.label} ${reading.value}`).join(' · ') || (device.model || '美的设备');
 }
 
-/** 「第三方智能」房间页：海尔智家 + 美的美居（放在房间栏末尾，和共享设备并列）。 */
-export function thirdPartyRoom(host: ThirdPartyHost, midea?: MideaHost): HTMLElement {
+/** 「第三方智能」房间页：海尔智家 + 美的美居 + 萤石云（放在房间栏末尾，和共享设备并列）。 */
+export function thirdPartyRoom(host: ThirdPartyHost, midea?: MideaHost, ezviz?: EzvizHost, lanCamera?: LanCameraHost): HTMLElement {
   const room = element('section', 'third-party-room');
+  const brands = ['海尔智家', ...(midea ? ['美的美居'] : []), ...(ezviz ? ['萤石 EZVIZ'] : []), ...(lanCamera ? ['萤石/海康局域网摄像头'] : [])].join('、');
   room.append(
     element('header', 'third-party-heading',
       element('div', 'third-party-heading-text',
         element('h2', '', '第三方智能'),
-        element('p', '', `已接入：${midea ? '海尔智家、美的美居' : '海尔智家'}。登录对应品牌账号后，设备会显示在这里。`))),
+        element('p', '', `已接入：${brands}。登录对应品牌账号后，设备会显示在这里。`))),
   );
   room.append(haierSection(host));
   if (midea) room.append(mideaSection(midea));
+  if (ezviz) room.append(ezvizSection(ezviz));
+  if (lanCamera) room.append(lanCameraSection(lanCamera));
   return room;
 }
 
@@ -98,28 +128,50 @@ const expandedLoginForms = new Set<string>();
 
 function loginForm(options: {
   brand: string; dot: string; hint: string; usernamePlaceholder: string; passwordPlaceholder: string;
-  busy: boolean; failure?: string; onSubmit: (username: string, password: string) => void;
+  busy: boolean; failure?: string; initiallyOpen?: boolean;
+  verification?: {label: string; placeholder: string; sendLabel?: string; onSend?: () => void};
+  onSubmit: (username: string, password: string, code?: string) => void;
 }): HTMLElement {
   const username = document.createElement('input');
   username.type = 'text'; username.autocomplete = 'username'; username.placeholder = options.usernamePlaceholder; username.className = 'third-party-input';
   const password = document.createElement('input');
   password.type = 'password'; password.autocomplete = 'current-password'; password.placeholder = options.passwordPlaceholder; password.className = 'third-party-input';
+  let verificationInput: HTMLInputElement | undefined;
+  if (options.verification) {
+    verificationInput = document.createElement('input');
+    verificationInput.type = 'text'; verificationInput.inputMode = 'numeric'; verificationInput.autocomplete = 'one-time-code';
+    verificationInput.placeholder = options.verification.placeholder; verificationInput.className = 'third-party-input';
+  }
   const submit = element('button', 'button button-primary third-party-submit', options.busy ? '正在登录…' : '登录');
   submit.type = 'submit'; submit.disabled = options.busy;
   const message = element('p', 'third-party-error', options.failure ?? ''); message.hidden = !options.failure;
+  const verificationField = options.verification && verificationInput
+    ? element('label', 'third-party-field', element('span', '', options.verification.label), verificationInput,
+        options.verification.onSend
+          ? element('button', 'third-party-link', options.verification.sendLabel ?? '发送验证码')
+          : null)
+    : null;
+  if (verificationField) {
+    const send = verificationField.querySelector<HTMLButtonElement>('.third-party-link');
+    if (send) {
+      send.type = 'button'; send.disabled = options.busy;
+      send.addEventListener('click', () => { if (!options.busy) options.verification?.onSend?.(); });
+    }
+  }
   const form = element('form', 'third-party-login',
     element('p', 'third-party-hint', options.hint),
     element('label', 'third-party-field', element('span', '', '账号'), username),
     element('label', 'third-party-field', element('span', '', '密码'), password),
+    verificationField,
     message, submit);
   form.addEventListener('submit', event => {
     event.preventDefault();
     if (options.busy) return;
-    options.onSubmit(username.value.trim(), password.value);
+    options.onSubmit(username.value.trim(), password.value, verificationInput?.value.trim());
   });
-  // 初始收起；有登录错误时自动展开，方便直接看到提示。
+  // 初始收起；有登录错误或需要验证码时自动展开，方便直接看到提示。
   const key = options.brand;
-  if (options.failure) expandedLoginForms.add(key);
+  if (options.failure || options.initiallyOpen) expandedLoginForms.add(key);
   const expanded = expandedLoginForms.has(key);
   form.hidden = !expanded;
   const toggle = element('button', 'third-party-login-toggle',
@@ -225,6 +277,192 @@ function mideaSection(host: MideaHost): HTMLElement {
   }
   section.append(grid);
   return section;
+}
+
+let lanCameraFormOpen = false;
+
+function lanCameraSection(host: LanCameraHost): HTMLElement {
+  const section = element('section', 'third-party-provider third-party-lan');
+  const snapshot = host.snapshot();
+  const state = snapshot ?? {cameras: [], error: null};
+  const failure = host.error() ?? state.error ?? undefined;
+
+  const nameInput = document.createElement('input'); nameInput.type = 'text'; nameInput.placeholder = '名称（可选）'; nameInput.className = 'third-party-input';
+  const hostInput = document.createElement('input'); hostInput.type = 'text'; hostInput.placeholder = '摄像头 IP（如 192.168.1.64）'; hostInput.className = 'third-party-input';
+  const portInput = document.createElement('input'); portInput.type = 'number'; portInput.min = '1'; portInput.max = '65535'; portInput.value = '554'; portInput.placeholder = '554'; portInput.className = 'third-party-input';
+  const userInput = document.createElement('input'); userInput.type = 'text'; userInput.autocomplete = 'username'; userInput.placeholder = '摄像头用户名（可选）'; userInput.className = 'third-party-input';
+  const passInput = document.createElement('input'); passInput.type = 'password'; passInput.autocomplete = 'current-password'; passInput.placeholder = '摄像头密码（可选）'; passInput.className = 'third-party-input';
+  const pathInput = document.createElement('input'); pathInput.type = 'text'; pathInput.value = '/Streaming/Channels/101'; pathInput.placeholder = '/Streaming/Channels/101'; pathInput.className = 'third-party-input';
+  const submit = element('button', 'button button-primary third-party-submit', host.busy() ? '正在保存…' : '保存摄像头'); submit.type = 'submit'; submit.disabled = host.busy();
+  const form = element('form', 'third-party-login third-party-lan-form',
+    element('p', 'third-party-hint', '填写萤石或海康摄像头的局域网 IP、账号密码和 RTSP 码流路径；海康默认路径为 /Streaming/Channels/101。密码只保存在本机。'),
+    element('div', 'third-party-lan-fields',
+      element('label', 'third-party-field', element('span', '', '名称'), nameInput),
+      element('label', 'third-party-field', element('span', '', 'IP / 主机'), hostInput),
+      element('label', 'third-party-field', element('span', '', '端口'), portInput),
+      element('label', 'third-party-field', element('span', '', '用户名'), userInput),
+      element('label', 'third-party-field', element('span', '', '密码'), passInput),
+      element('label', 'third-party-field third-party-lan-path', element('span', '', 'RTSP 路径'), pathInput)),
+    submit);
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    if (host.busy()) return;
+    const targetHost = hostInput.value.trim();
+    if (!targetHost) return;
+    lanCameraFormOpen = false;
+    void host.save({
+      name: nameInput.value.trim(), host: targetHost, port: Number(portInput.value) || 554,
+      username: userInput.value.trim(), password: passInput.value, streamPath: pathInput.value.trim(), vendor: 'auto',
+    });
+  });
+  form.hidden = !lanCameraFormOpen;
+  const toggle = element('button', 'third-party-login-toggle',
+    element('span', 'third-party-brand-dot is-ezviz'),
+    element('span', 'third-party-login-brand', '添加萤石 / 海康摄像头'),
+    element('span', 'third-party-login-action', lanCameraFormOpen ? '收起' : '点击添加'),
+    icon('chevron'));
+  toggle.type = 'button';
+  toggle.setAttribute('aria-expanded', String(lanCameraFormOpen));
+  toggle.setAttribute('aria-controls', 'lan-camera-add-form');
+  form.id = 'lan-camera-add-form';
+  const fold = element('section', `third-party-login-fold${lanCameraFormOpen ? ' is-open' : ''}`, toggle, form);
+  toggle.addEventListener('click', () => {
+    const next = form.hidden;
+    lanCameraFormOpen = next;
+    form.hidden = !next;
+    fold.classList.toggle('is-open', next);
+    toggle.setAttribute('aria-expanded', String(next));
+    const action = toggle.querySelector<HTMLElement>('.third-party-login-action');
+    if (action) action.textContent = next ? '收起' : '点击添加';
+    if (next) hostInput.focus({preventScroll: true});
+  });
+
+  const discoverButton = element('button', 'button button-small button-secondary', host.busy() ? '正在扫描…' : '扫描局域网 ONVIF');
+  discoverButton.type = 'button'; discoverButton.disabled = host.busy();
+  discoverButton.addEventListener('click', () => { void host.discover(); });
+  section.append(
+    element('div', 'third-party-lan-head',
+      element('div', '', element('h3', 'third-party-lan-title', '局域网摄像头（萤石 / 海康）'),
+        element('span', 'third-party-lan-subtitle', 'RTSP / ONVIF · 适用于与电脑在同一局域网的摄像头')),
+      discoverButton),
+    fold);
+  if (failure) section.append(element('p', 'third-party-error', failure));
+
+  const discovered = host.discovered();
+  if (discovered.length) {
+    const list = element('div', 'third-party-discovered');
+    for (const item of discovered) {
+      const fill = element('button', 'button button-small button-secondary', '填入'); fill.type = 'button'; fill.disabled = host.busy();
+      fill.addEventListener('click', () => {
+        hostInput.value = item.host; portInput.value = String(item.port); nameInput.value = item.name;
+        lanCameraFormOpen = true; form.hidden = false; fold.classList.add('is-open');
+        toggle.setAttribute('aria-expanded', 'true');
+        const action = toggle.querySelector<HTMLElement>('.third-party-login-action'); if (action) action.textContent = '收起';
+        userInput.focus({preventScroll: true});
+      });
+      list.append(element('div', 'third-party-discovered-row',
+        element('span', 'third-party-discovered-name', item.name || item.host),
+        element('span', 'third-party-discovered-address', `${item.host}:${item.port}`), fill));
+    }
+    section.append(list);
+  }
+
+  if (!state.cameras.length) {
+    section.append(element('p', 'third-party-empty', host.loading() ? '正在读取局域网摄像头…' : '还没有添加局域网摄像头。'));
+    return section;
+  }
+  const grid = element('div', 'third-party-grid');
+  for (const camera of state.cameras) {
+    const probe = element('button', 'button button-small button-secondary', host.busy() ? '检测中…' : '检测'); probe.type = 'button'; probe.disabled = host.busy();
+    probe.addEventListener('click', () => { void host.probe(camera.id); });
+    const remove = element('button', 'button button-small button-quiet', '删除'); remove.type = 'button'; remove.disabled = host.busy();
+    remove.addEventListener('click', () => { void host.remove(camera.id); });
+    grid.append(element('article', `third-party-card third-party-lan-card${camera.online ? '' : ' is-offline'}`,
+      element('div', 'third-party-card-body',
+        element('span', 'third-party-card-top', element('strong', 'third-party-card-name', camera.name), onlineBadge(camera.online)),
+        element('span', 'third-party-card-model', `${camera.host}:${camera.port}`),
+        element('span', 'third-party-card-summary', `${camera.status} · ${camera.streamPath}`),
+        element('span', 'third-party-lan-actions', probe, remove))));
+  }
+  section.append(grid);
+  return section;
+}
+
+function ezvizSection(host: EzvizHost): HTMLElement {
+  const section = element('section', 'third-party-provider');
+  const snapshot = host.snapshot();
+  if (!snapshot && host.loading()) {
+    section.append(element('p', 'third-party-loading', '正在读取萤石设备…'));
+    return section;
+  }
+  const state = snapshot ?? {loggedIn: false, account: null, connected: false, error: null, devices: [], codeRequired: false};
+  const failure = host.error() ?? state.error ?? undefined;
+  if (!state.loggedIn) {
+    section.append(loginForm({
+      brand: '萤石 EZVIZ', dot: 'is-ezviz', busy: host.busy(), failure,
+      usernamePlaceholder: '萤石账号（手机号/邮箱）', passwordPlaceholder: '萤石密码',
+      hint: state.codeRequired
+        ? '已向账号绑定的手机或设备发送安全验证码，请填写验证码继续登录。'
+        : '用萤石云 App 的账号和密码登录。账号只保存在本机；异地摄像头通过萤石云读取状态。',
+      initiallyOpen: state.codeRequired,
+      verification: state.codeRequired ? {
+        label: '验证码', placeholder: '萤石安全验证码', sendLabel: '重新发送验证码',
+        onSend: () => { void host.sendCode(); },
+      } : undefined,
+      onSubmit: (account, password, code) => { void host.login(account, password, code); },
+    }));
+    return section;
+  }
+  const gateway = element('span', `third-party-gateway${state.connected ? ' is-online' : ''}`, state.connected ? '已连接萤石云' : '萤石云连接未建立');
+  section.append(providerToolbar(`萤石 EZVIZ · ${state.account ?? '已登录'}`, gateway, host.busy(), () => host.refresh(), () => { void host.logout(); }));
+  if (failure) section.append(element('p', 'third-party-error', failure));
+  if (!state.devices.length) {
+    section.append(element('p', 'third-party-empty', host.loading() ? '正在读取萤石设备…' : '萤石账号下暂无设备。'));
+    return section;
+  }
+  const grid = element('div', 'third-party-grid');
+  for (const device of state.devices) {
+    const top = element('span', 'third-party-card-top', element('strong', 'third-party-card-name', device.name), onlineBadge(device.online));
+    const summary = `${device.categoryLabel} · ${device.online ? '在线' : '离线'}`;
+    grid.append(cardShell(device, top, device.model || device.firmware || '萤石设备', summary, false, () => host.openDevice(device.id)));
+  }
+  section.append(grid);
+  return section;
+}
+
+/** 萤石设备详情页：显示设备身份与云端状态。 */
+export function ezvizDevicePage(host: EzvizHost, deviceId: string): HTMLElement {
+  const page = element('section', 'third-party-device-page');
+  const snapshot = host.snapshot();
+  const device = snapshot?.devices.find(item => item.id === deviceId);
+  const back = element('button', 'third-party-back', '返回第三方智能'); back.type = 'button';
+  back.addEventListener('click', () => host.closeDevice());
+  if (!device) {
+    page.append(back, element('p', 'third-party-empty', '没有找到这台萤石设备，可能已被移除。'));
+    return page;
+  }
+  page.append(
+    element('header', 'third-party-device-head',
+      back,
+      element('div', 'third-party-device-title', element('h2', '', device.name), onlineBadge(device.online), element('span', 'third-party-device-model', device.model || device.categoryLabel))),
+  );
+  const failure = host.error() ?? snapshot?.error ?? undefined;
+  if (failure) page.append(element('p', 'third-party-error', failure));
+  const rows: [string, string][] = [
+    ['类型', device.categoryLabel],
+    ['型号', device.model || '--'],
+    ['序列号', device.id],
+    ['在线状态', device.online ? '在线' : '离线'],
+    ['固件版本', device.firmware || '--'],
+    ['接入方式', '萤石云账号'],
+  ];
+  const box = element('div', 'third-party-section');
+  box.append(element('h3', '', '设备信息'));
+  for (const [label, value] of rows) {
+    box.append(element('div', 'third-party-attr third-party-reading', element('span', 'third-party-attr-label', label), element('span', 'third-party-attr-value', value)));
+  }
+  page.append(box);
+  return page;
 }
 
 function mideaToAttribute(control: MideaControl): HaierAttribute {
