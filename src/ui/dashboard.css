@@ -1,7 +1,7 @@
 /* 首页数据看板：只用已有读数，界面颜色沿用主题变量。 */
 .dashboard { display:flex; flex-direction:column; gap:10px; padding:0 2px 4px; }
 .dashboard-head { display:flex; align-items:baseline; gap:8px; position:relative; }
-.dashboard-title { margin:0 auto 0 0; font-size:15px; font-weight:600; color:var(--text,#171717); }
+.dashboard-title { margin:0; font-size:15px; font-weight:600; color:var(--text,#171717); }
 /* 「卡片」开关：勾掉哪张，看板上就不显示哪张。 */
 .dashboard-cards {
   flex:none; padding:4px 10px; border-radius:999px; cursor:pointer;
@@ -9,9 +9,18 @@
   background:transparent; border:1px solid var(--border,#e8e8e8);
 }
 .dashboard-cards:hover,.dashboard-cards.is-open { color:var(--text,#171717); border-color:var(--accent,#7aa7ff); }
+/* 浅色模式下首页是蓝色渐变背景，原先的浅灰字和透明底对比度太低，「卡片」两个字看不清。 */
+:root:not([data-theme="dark"]) .dashboard-cards {
+  color:#3f4a54; border-color:#ffffffc7; background:#ffffff66;
+}
+:root:not([data-theme="dark"]) .dashboard-cards:hover,
+:root:not([data-theme="dark"]) .dashboard-cards.is-open {
+  color:#171717; border-color:#4f8cff; background:#ffffffb3;
+}
+
 .dashboard-cards:focus-visible { outline:2px solid var(--accent,#7aa7ff); outline-offset:1px; }
 .dashboard-cards-menu {
-  position:absolute; right:0; top:calc(100% + 6px); z-index:30; min-width:132px;
+  position:absolute; left:0; top:calc(100% + 6px); z-index:30; min-width:132px;
   padding:5px; border-radius:10px; background:var(--home-card,#fff);
   border:1px solid var(--border,#e8e8e8); box-shadow:0 8px 22px #0002;
 }
@@ -25,13 +34,6 @@
 .dashboard-cards-tick { width:12px; flex:none; text-align:center; color:var(--accent,#7aa7ff); }
 .dashboard-cards-empty { margin:0; padding:10px 2px; font-size:12.5px; color:var(--text-secondary,#8c959c); }
 .dashboard-cards-empty[hidden] { display:none; }
-.dashboard-refresh {
-  flex:none; padding:4px 10px; border-radius:999px; cursor:pointer;
-  font-size:12px; line-height:18px; color:var(--text-secondary,#8c959c);
-  background:transparent; border:1px solid var(--border,#e8e8e8);
-}
-.dashboard-refresh:hover { color:var(--text,#171717); border-color:var(--accent,#7aa7ff); }
-.dashboard-refresh:focus-visible { outline:2px solid var(--accent,#7aa7ff); outline-offset:1px; }
 .dashboard-overview { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:8px; }
 .dashboard-chip {
   display:flex; align-items:baseline; gap:6px; flex-wrap:wrap;

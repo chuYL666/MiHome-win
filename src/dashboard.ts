@@ -606,7 +606,7 @@ function powerField(status:HomeCardStatus|undefined){
 }
 /** 与首页图标卡片、九宫格摄像头共用同一份在线/离线筛选偏好。 */
 export type DashboardStatusFilter=DeviceStatusFilter;
-export interface DashboardOptions{onRefresh?:()=>void;/** 云端历史读取失败时四张统计卡统一用示例数据兜底并标注「示例」。 */historyUnavailable?:boolean;/** 从统计清单里点设备，直接打开它的卡片页。 */onOpenDevice?:(did:string)=>void;/** 在清单里直接开关设备（看板上的灯光/空调/插座）。 */onToggleDevice?:(did:string,on:boolean)=>void;/** 卡片显示偏好按 账号 + 家庭 存，和分屏档位一致。 */account?:string;homeId?:string;/** 「在线设备」清单里的勾选：同时控制首页设备图标卡片。 */statusFilter?:DashboardStatusFilter;onDeviceStatusFilter?:(show:DashboardStatusFilter)=>void;/** 每台摄像头的看家助手气泡通知开关。 */alertSwitches?:CameraAlertSwitches;onAlertSwitch?:(did:string,on:boolean)=>void;/** 气泡停留时长（7/25 秒），在监控清单头部切换。 */alertDuration?:CameraAlertDuration;onAlertDuration?:(value:CameraAlertDuration)=>void;
+export interface DashboardOptions{/** 云端历史读取失败时四张统计卡统一用示例数据兜底并标注「示例」。 */historyUnavailable?:boolean;/** 从统计清单里点设备，直接打开它的卡片页。 */onOpenDevice?:(did:string)=>void;/** 在清单里直接开关设备（看板上的灯光/空调/插座）。 */onToggleDevice?:(did:string,on:boolean)=>void;/** 卡片显示偏好按 账号 + 家庭 存，和分屏档位一致。 */account?:string;homeId?:string;/** 「在线设备」清单里的勾选：同时控制首页设备图标卡片。 */statusFilter?:DashboardStatusFilter;onDeviceStatusFilter?:(show:DashboardStatusFilter)=>void;/** 每台摄像头的看家助手气泡通知开关。 */alertSwitches?:CameraAlertSwitches;onAlertSwitch?:(did:string,on:boolean)=>void;/** 气泡停留时长（7/25 秒），在监控清单头部切换。 */alertDuration?:CameraAlertDuration;onAlertDuration?:(value:CameraAlertDuration)=>void;
  /** 洗衣机/电饭锅等工作完成气泡：每台家电一个开关，默认关闭。 */applianceAlertSwitches?:ApplianceAlertSwitches;onApplianceAlertSwitch?:(did:string,on:boolean)=>void;/** 只能盯本家庭设备的完成气泡：共享设备没有可轮询的上下文，不显示铃铛。 */applianceAlertDids?:ReadonlySet<string>;
  /** 数据看板固定到桌面的状态：四张统计卡各自可固定/取消。 */widgetPins?:{supported:boolean;enabled:boolean;pinned:ReadonlySet<DashboardCard>;toggle:(card:DashboardCard)=>void}
  /** 电网卡片：账号与缓存的逐日用电；在卡片里添加/移除账号后回传新状态。 */
@@ -1012,13 +1012,6 @@ export function dashboardSection(model:DashboardModel,options:DashboardOptions={
   closeCardsMenu=dismissOutsideMenu(cardsButton,menu,cardsMenuClosed);
   menu.querySelector<HTMLButtonElement>('.dashboard-cards-item')?.focus({preventScroll:true});
  });
- if(options.onRefresh){
-  const refresh=element('button','dashboard-refresh','立即刷新');
-  refresh.type='button';
-  refresh.dataset.focusKey='dashboard-refresh';
-  refresh.addEventListener('click',()=>options.onRefresh!());
-  head.append(refresh);
- }
  section.append(head);
  const counts=overviewCounts(model.devices,model.monitors.length);
  // 概览数字只报「正在工作」的台数；点开清单时列该品类下的全部设备，

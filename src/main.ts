@@ -57,6 +57,7 @@ import { capabilityCategory,resolveDeviceCapabilities,hasCapabilityCategory,vali
 import { renderCategoryPage } from './ui/category-page';
 import {speakerPage} from './ui/speaker-page';
 import {mountMusicPanel} from './ui/music-panel';
+import {titlebarIcon} from './ui/titlebar-icon';
 import {haierLogin as haierLoginApi,haierLogout as haierLogoutApi,haierRefresh as haierRefreshApi,haierSet as haierSetApi,haierSnapshot as haierSnapshotApi,listenHaierChanged,type HaierSnapshot} from './haier';
 import {thirdPartyRoom,thirdPartyDevicePage,mideaDevicePage,ezvizDevicePage} from './ui/third-party-panel';
 import {lanCameraDiscover as lanCameraDiscoverApi,lanCameraProbe as lanCameraProbeApi,lanCameraRemove as lanCameraRemoveApi,lanCameraSave as lanCameraSaveApi,lanCameraSnapshot as lanCameraSnapshotApi,listenLanCameraChanged,type DiscoveredCamera,type LanCameraSnapshot} from './lan-camera';
@@ -655,6 +656,7 @@ export class App {
   private speakerCardTimer?:ReturnType<typeof setInterval>;
   // 标题栏音乐入口：只盯当前选中音箱的播放详情，面板打开/操作后立刻刷新。
   private musicPanel?:ReturnType<typeof mountMusicPanel>;
+  private titlebarRefresh?:HTMLButtonElement;
   private musicSpeakerDid?:string;
   private musicTimer?:ReturnType<typeof setInterval>;
   private musicReports=new Map<string,SpeakerPlayer>();
@@ -859,6 +861,7 @@ export class App {
       void this.loadGree(true);
       this.mideaTimer=setInterval(()=>{if(this.roomId==='@third-party'&&this.midea?.loggedIn&&!this.mideaBusy&&!this.disposed)void this.refreshMideaQuiet();},20000);
       this.mountMusicPanel();
+      this.mountTitlebarRefresh();
       this.musicTimer=setInterval(()=>{void this.pollMusic();},10000);
       void this.pollMusic();
       this.startRouterCardPolling();
@@ -2716,7 +2719,7 @@ export class App {
     }
     const selectedSource=climateSelected?climateSources.find(source=>source.did===climateSelected):undefined;
     const climateView=climateSelected?{device:selectedSource?.name??this.dashboardClimate?.device??'已移除的设备',manual:true}:this.dashboardClimate;
-    return dashboardSection({points:this.dashboardPoints,devices,monitors,alertDevices,energy:this.dashboardEnergy,water:this.dashboardWater,climate:climateView,deviceStates,sharedIds:new Set(sharedByDid.keys())},{account:this.session?.userId,homeId:snapshot.homeId,grid:this.gridState,gridSelected:this.gridSelectedId,onGridSelect:id=>{this.gridSelectedId=id;try{localStorage.setItem('mijia.desktop.grid.v1',id);}catch{/* 存不下也不影响这次切换 */}this.patchDashboard();},onGridChanged:state=>{this.gridState=state;this.gridSelectedId=pickAccount(state.accounts??[],this.gridSelectedId)?.id;this.patchDashboard();},onGridRefresh:()=>this.refreshDashboard(),climateSources,climateSelected,onClimateDevice:did=>this.changePreferences({operation:'setClimateDevice',did}),historyUnavailable:this.dashboardHistoryUnavailable,onRefresh:()=>this.refreshDashboard(),onOpenDevice:did=>{const entry=sharedByDid.get(did);if(entry){void this.openPanel(entry.device,entry.home.id);return;}void this.openDesktopWidget(snapshot.homeId,did);},onToggleDevice:(did,on)=>void this.toggleDashboardSwitch(did,on,sharedByDid),statusFilter:this.homeStatusFilter,onDeviceStatusFilter:show=>{this.setDeviceStatusFilter(show);},alertSwitches:this.cameraAlertSwitches,onAlertSwitch:(did,on)=>this.cameraAlerts.setOn(did,on),alertDuration:this.cameraAlertDuration,onAlertDuration:value=>this.setCameraAlertDuration(value),applianceAlertSwitches:this.applianceAlertSwitches,onApplianceAlertSwitch:(did,on)=>this.applianceAlerts.setOn(did,on),applianceAlertDids:new Set(snapshot.devices.filter(device=>applianceAlertSupported(device)).map(device=>device.did)),
+    return dashboardSection({points:this.dashboardPoints,devices,monitors,alertDevices,energy:this.dashboardEnergy,water:this.dashboardWater,climate:climateView,deviceStates,sharedIds:new Set(sharedByDid.keys())},{account:this.session?.userId,homeId:snapshot.homeId,grid:this.gridState,gridSelected:this.gridSelectedId,onGridSelect:id=>{this.gridSelectedId=id;try{localStorage.setItem('mijia.desktop.grid.v1',id);}catch{/* 存不下也不影响这次切换 */}this.patchDashboard();},onGridChanged:state=>{this.gridState=state;this.gridSelectedId=pickAccount(state.accounts??[],this.gridSelectedId)?.id;this.patchDashboard();},onGridRefresh:()=>this.refreshDashboard(),climateSources,climateSelected,onClimateDevice:did=>this.changePreferences({operation:'setClimateDevice',did}),historyUnavailable:this.dashboardHistoryUnavailable,onOpenDevice:did=>{const entry=sharedByDid.get(did);if(entry){void this.openPanel(entry.device,entry.home.id);return;}void this.openDesktopWidget(snapshot.homeId,did);},onToggleDevice:(did,on)=>void this.toggleDashboardSwitch(did,on,sharedByDid),statusFilter:this.homeStatusFilter,onDeviceStatusFilter:show=>{this.setDeviceStatusFilter(show);},alertSwitches:this.cameraAlertSwitches,onAlertSwitch:(did,on)=>this.cameraAlerts.setOn(did,on),alertDuration:this.cameraAlertDuration,onAlertDuration:value=>this.setCameraAlertDuration(value),applianceAlertSwitches:this.applianceAlertSwitches,onApplianceAlertSwitch:(did,on)=>this.applianceAlerts.setOn(did,on),applianceAlertDids:new Set(snapshot.devices.filter(device=>applianceAlertSupported(device)).map(device=>device.did)),
     widgetPins:{
      supported:this.widgetSupport.supported,
      enabled:(this.widgetSupport.enabledDisplays??0)>0,
@@ -3092,6 +3095,18 @@ export class App {
     // 音乐胶囊放在标题栏右侧按钮组的最前面（铃铛左侧）。
     const bell=container.querySelector('.desktop-bell-action');
     if(bell)container.insertBefore(this.musicPanel.button,bell);
+  }
+  /** 标题栏「立即刷新」图标：放在音乐图标旁边，点击刷新看板与设备读数。 */
+  private mountTitlebarRefresh():void{
+    if(this.titlebarRefresh)return;
+    const container=document.querySelector<HTMLElement>('.desktop-window-actions');
+    if(!container)return;
+    const button=element('button','desktop-window-button desktop-title-action titlebar-refresh-action',titlebarIcon('refresh'));
+    button.type='button';button.title='立即刷新';button.setAttribute('aria-label','立即刷新');
+    button.addEventListener('click',()=>{if(button.classList.contains('is-refreshing'))return;button.classList.add('is-refreshing');void this.refreshDashboardAll().finally(()=>button.classList.remove('is-refreshing'));});
+    const music=container.querySelector('.desktop-music-action');
+    if(music?.nextSibling)container.insertBefore(button,music.nextSibling);else container.append(button);
+    this.titlebarRefresh=button;
   }
   private async pollMusic(force=false):Promise<void>{
     if(!this.musicPanel||this.disposed)return;

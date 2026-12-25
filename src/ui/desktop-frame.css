@@ -9,7 +9,7 @@
 .desktop-monitor-action{border:0;background:#ffffff15;color:var(--on-color,#fff);border-radius:5px;padding:5px 12px;font-size:12px;}
 .desktop-monitor-action:hover{background:#ffffff30;}
 .desktop-window-button{display:grid;place-items:center;width:46px;height:var(--desktop-title-height);min-width:0;padding:0;border:0;background:transparent;color:var(--text-primary,#222);border-radius:0;}
-.desktop-window-button>.icon{width:16px;height:16px;pointer-events:none;}
+.desktop-window-button>.icon{width:17px;height:17px;pointer-events:none;}
 .desktop-window-button:hover{background:var(--surface-hover,#e5e5e5);}
 .desktop-window-close:hover{background:#e84141;color:var(--on-color,white);}
 .desktop-window-button:focus-visible{outline:2px solid var(--focus-ring,#50c0df);outline-offset:-4px;}
@@ -51,3 +51,7 @@
 .desktop-framed .home-greeting-hello{justify-content:flex-start;}
 .desktop-framed .home-greeting-clock{justify-content:flex-start;}
 .desktop-framed .home-greeting-extra{justify-content:flex-start;}
+
+/* 标题栏「立即刷新」图标：与音乐图标并排，刷新中旋转提示。 */
+.titlebar-refresh-action.is-refreshing>.icon { animation:titlebar-refresh-spin .7s linear infinite; }
+@keyframes titlebar-refresh-spin { to { transform:rotate(360deg); } }

@@ -1,9 +1,8 @@
 /* 标题栏音乐入口：只有图标，无文字 */
-.desktop-music-action { align-self:center; display:inline-flex; align-items:center; justify-content:center; width:26px; height:26px; margin-right:2px; padding:0; border:0; border-radius:6px; background:transparent; color:var(--text-primary,#edf0f2); font-size:13px; font-weight:500; cursor:pointer; }
+.desktop-music-action { align-self:center; display:inline-flex; align-items:center; justify-content:center; width:26px; height:26px; margin-right:2px; padding:0; border:0; border-radius:6px; background:transparent; color:var(--text-primary,#222); font-size:13px; font-weight:500; cursor:pointer; }
 .desktop-music-action[hidden] { display:none; }
-.desktop-music-action:hover { background:var(--surface-hover,#ffffff14); }
-.desktop-music-action .icon { width:16px; height:16px; color:currentColor; }
-.desktop-music-action.is-playing { background:#ffffff10; }
+.desktop-music-action:hover { background:var(--surface-hover,#e5e5e5); }
+.desktop-music-action .icon { width:17px; height:17px; color:currentColor; }
 .desktop-music-action.is-open { box-shadow:none; }
 
 .music-panel { position:fixed; z-index:225; top:calc(var(--desktop-title-height,40px) + 6px); right:10px; width:344px; max-width:calc(100vw - 20px); display:flex; flex-direction:column; gap:12px; padding:14px; border-radius:16px; border:1px solid var(--border-subtle,#2f3539); background:var(--surface-raised,#23282c); color:var(--text-primary,#edf0f2); box-shadow:0 18px 48px #0007; }
@@ -48,4 +47,4 @@
 .music-volume-range { width:100%; accent-color:#7766ff; cursor:pointer; }
 .music-error { margin:0; font-size:11.5px; color:var(--status-error,#ff8c85); }
 /* 标题栏里音乐入口固定在通知铃铛左侧 */
-.desktop-window-actions .desktop-music-action{order:-1;}
+.desktop-window-actions .desktop-music-action{order:-1;width:40px;height:40px;margin-right:0;border-radius:0;align-self:stretch;}

@@ -1,20 +1,11 @@
 import {dismissCameraInbox, clearCameraInbox, inboxClock, inboxDay, listenCameraInbox, listCameraInbox, markCameraInboxRead, type CameraInboxItem} from '../camera-inbox';
 import {element} from './dom';
 import './alert-inbox-panel.css';
+import {titlebarIcon} from './titlebar-icon';
 
 type InboxFilter = 'unread' | 'read' | 'all';
 
-const bellSvg = (): SVGSVGElement => {
-  const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('class', 'icon'); svg.setAttribute('aria-hidden', 'true');
-  svg.dataset.iconName = 'desktop:bell'; svg.dataset.iconSource = 'desktop-window';
-  svg.setAttribute('fill', 'none'); svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '1.7'); svg.setAttribute('stroke-linecap', 'round'); svg.setAttribute('stroke-linejoin', 'round');
-  const path = document.createElementNS(ns, 'path');
-  path.setAttribute('d', 'M18 8a6 6 0 0 0-12 0c0 7-3 8-3 8h18s-3-1-3-8M13.7 20a2 2 0 0 1-3.4 0');
-  svg.append(path);
-  return svg;
-};
+const bellSvg = (): SVGSVGElement => titlebarIcon('bell');
 
 /**
  * 标题栏铃铛 + 消息面板：汇总 Rust 后台记录的所有摄像头看家报警，

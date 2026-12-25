@@ -1,6 +1,7 @@
 import {speakerPlayback, speakerProgress, type SpeakerPlayer} from '../speaker';
 import {element} from './dom';
 import {dropdownSelect} from './dropdown';
+import {titlebarIcon} from './titlebar-icon';
 import './music-panel.css';
 
 export interface MusicDeviceView { did: string; name: string; room: string; online: boolean; }
@@ -44,7 +45,7 @@ export function mountMusicPanel(container: HTMLElement, options: MusicPanelOptio
   let open = false, sliding = false, pendingVolume: number | undefined, ticker: ReturnType<typeof setInterval> | undefined;
 
   // 标题栏只保留音乐图标，文字放到悬停提示和无障碍标签里。
-  const button = element('button', 'desktop-music-action', svgIcon('music'));
+  const button = element('button', 'desktop-music-action', titlebarIcon('music'));
   button.type = 'button'; button.hidden = true;
   button.setAttribute('aria-label', '音乐播放控制'); button.setAttribute('aria-haspopup', 'dialog'); button.setAttribute('aria-expanded', 'false');
   button.title = '音乐';
@@ -93,6 +94,8 @@ export function mountMusicPanel(container: HTMLElement, options: MusicPanelOptio
     button.title = playing ? `音乐：${player?.title?.trim() || '正在播放'}` : '音乐';
     if (!open) return;
     if (sliding) return;
+    // 设备下拉或音量浮层展开期间不重建面板，否则每秒刷新或状态更新会把浮层移除，用户来不及选择。
+    if (panel.querySelector('.music-device-select.is-open') || volumePop.isConnected) return;
 
     // 头部：音乐徽标 + 在线状态 + 设备下拉
     const statusDot = element('span', `music-status-dot${selected.online ? ' is-online' : ''}`);
@@ -101,7 +104,7 @@ export function mountMusicPanel(container: HTMLElement, options: MusicPanelOptio
       className: 'music-device-select',
       value: selected.did,
       options: view.devices.map(device => ({ value: device.did, label: device.room ? `${device.name} · ${device.room}` : device.name })),
-      change: value => options.select(value),
+      change: value => { closeVolumePop(); options.select(value); },
     });
     const head = element('header', 'music-head',
       element('span', 'music-badge', svgIcon('music')),
@@ -175,6 +178,10 @@ export function mountMusicPanel(container: HTMLElement, options: MusicPanelOptio
   document.addEventListener('click', event => {
     if (!open) return;
     const target = event.target as Node;
+    // 设备下拉的选项浮层挂在 body 上，不在 panel 内；点它时不要把音乐面板一起收掉。
+    if (target instanceof Element && target.closest('.dropdown-popup')) return;
+    // 音量浮层打开时，点面板里其他位置只收起音量浮层，音乐面板继续保持打开。
+    if (volumePop.isConnected && !volumePop.contains(target) && !(target instanceof Element && target.closest('.music-vol'))) closeVolumePop();
     if (panel.contains(target) || button.contains(target) || volumePop.contains(target)) return;
     closeVolumePop(); close();
   });
