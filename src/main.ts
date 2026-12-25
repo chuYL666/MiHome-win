@@ -61,6 +61,7 @@ import {haierLogin as haierLoginApi,haierLogout as haierLogoutApi,haierRefresh a
 import {thirdPartyRoom,thirdPartyDevicePage,mideaDevicePage,ezvizDevicePage} from './ui/third-party-panel';
 import {lanCameraDiscover as lanCameraDiscoverApi,lanCameraProbe as lanCameraProbeApi,lanCameraRemove as lanCameraRemoveApi,lanCameraSave as lanCameraSaveApi,lanCameraSnapshot as lanCameraSnapshotApi,listenLanCameraChanged,type DiscoveredCamera,type LanCameraSnapshot} from './lan-camera';
 import {daikinAdd as daikinAddApi,daikinControl as daikinControlApi,daikinDiscover as daikinDiscoverApi,daikinRefresh as daikinRefreshApi,daikinRemove as daikinRemoveApi,daikinSnapshot as daikinSnapshotApi,listenDaikinChanged,type DaikinSnapshot,type DiscoveredDaikin} from './daikin';
+import {greeAdd as greeAddApi,greeControl as greeControlApi,greeDiscover as greeDiscoverApi,greeRefresh as greeRefreshApi,greeRemove as greeRemoveApi,greeSnapshot as greeSnapshotApi,listenGreeChanged,type GreeSnapshot,type DiscoveredGree} from './gree';
 import {ezvizLogin as ezvizLoginApi,ezvizLogout as ezvizLogoutApi,ezvizRefresh as ezvizRefreshApi,ezvizSendCode as ezvizSendCodeApi,ezvizSnapshot as ezvizSnapshotApi,listenEzvizChanged,type EzvizSnapshot} from './ezviz';
 import {mideaLogin as mideaLoginApi,mideaLogout as mideaLogoutApi,mideaRefresh as mideaRefreshApi,mideaSet as mideaSetApi,mideaSnapshot as mideaSnapshotApi,listenMideaChanged,type MideaSnapshot} from './midea';
 import {audioBindings,audioDetailEligible,playbackBinding,speakerMetadataSupported,speakerPlayback,speakerStatusLabel,SpeakerState,type SpeakerPlayer} from './speaker';
@@ -689,6 +690,12 @@ export class App {
   private daikinBusy=false;
   private daikinError?:string;
   private daikinDiscovered:DiscoveredDaikin[]=[];
+  // 第三方智能 · 格力空调局域网直连。
+  private gree?:GreeSnapshot;
+  private greeLoading=false;
+  private greeBusy=false;
+  private greeError?:string;
+  private greeDiscovered:DiscoveredGree[]=[];
   // 路由器网速常显：首页每 6 秒只读 device_list 一个接口，失败保留上次读数。
   private routerCards=new Map<string,{at:number;down:number|null;up:number|null}>();
   private routerFailures=new Map<string,number>();
@@ -834,6 +841,7 @@ export class App {
         listenEzvizChanged(()=>{void this.loadEzviz(false);}),
         listenLanCameraChanged(()=>{void this.loadLanCameras(false);}),
         listenDaikinChanged(()=>{void this.loadDaikin(false);}),
+        listenGreeChanged(()=>{void this.loadGree(false);}),
       ]);
       const cleanup=()=>{for(const result of registered)if(result.status==='fulfilled')result.value();};
       if(this.disposed){cleanup();return;}
@@ -848,6 +856,7 @@ export class App {
       void this.loadEzviz(true);
       void this.loadLanCameras(true);
       void this.loadDaikin(true);
+      void this.loadGree(true);
       this.mideaTimer=setInterval(()=>{if(this.roomId==='@third-party'&&this.midea?.loggedIn&&!this.mideaBusy&&!this.disposed)void this.refreshMideaQuiet();},20000);
       this.mountMusicPanel();
       this.musicTimer=setInterval(()=>{void this.pollMusic();},10000);
@@ -1516,7 +1525,7 @@ export class App {
     rooms.append(button('场景',`room-tab${this.roomId==='@scenes'?' active':''}`,()=>{this.roomId='@scenes';this.render();void this.scenes.load();void this.scenes.loadEnvironment(this.sceneDevices());}));
     rooms.append(button('全屋', `room-tab${this.roomId === '*' ? ' active' : ''}`, () => { this.roomId = '*'; this.render(); }));
     // 第三方智能（海尔智家、美的美居等）紧跟「全屋」之后，和房间标签放在同一排，不用横向滚动就能看到。
-    rooms.append(button('第三方智能', `room-tab${this.roomId === '@third-party' ? ' active' : ''}`, () => { this.roomId = '@third-party'; this.thirdPartyDeviceId=undefined; this.thirdPartyProvider=undefined; void this.loadHaier(true); void this.loadMidea(true); void this.loadEzviz(true); void this.loadLanCameras(true); void this.loadDaikin(true); this.render(); }));
+    rooms.append(button('第三方智能', `room-tab${this.roomId === '@third-party' ? ' active' : ''}`, () => { this.roomId = '@third-party'; this.thirdPartyDeviceId=undefined; this.thirdPartyProvider=undefined; void this.loadHaier(true); void this.loadMidea(true); void this.loadEzviz(true); void this.loadLanCameras(true); void this.loadDaikin(true); void this.loadGree(true); this.render(); }));
     for (const room of orderedRooms(this.currentHome()?.rooms ?? [], this.snapshot?.order)) rooms.append(button(room.name, `room-tab${this.roomId === room.id ? ' active' : ''}`, () => { this.roomId = room.id; this.render(); }));
     if (devices.some(device => !device.roomId || !this.currentHome()?.rooms.some(room => room.id === device.roomId))) rooms.append(button('未分配', `room-tab${this.roomId === '?' ? ' active' : ''}`, () => { this.roomId = '?'; this.render(); }));
     // 共享设备作为独立标签放在房间栏末尾，和房间标签同款样式。
@@ -1782,6 +1791,63 @@ export class App {
       remove:(id:string)=>this.daikinRemove(id),control:(id:string,patch:{power?:boolean;mode?:string;target?:number})=>this.daikinControl(id,patch),
     };
   }
+  /** 第三方智能 · 格力空调：局域网直连的状态读取与控制。 */
+  private async loadGree(force=false):Promise<void>{
+    if(!isTauri()||this.greeLoading||this.disposed)return;
+    this.greeLoading=true;
+    try{
+      const next=await greeSnapshotApi();
+      const changed=JSON.stringify(next)!==JSON.stringify(this.gree);
+      this.gree=next;
+      if(changed&&this.roomId==='@third-party'&&!this.context&&!this.settingsOpen&&!this.accountOpen&&!this.arrangement)this.render();
+    }catch{/* 格力空调读取失败不影响米家首页。 */}
+    finally{this.greeLoading=false;}
+    if(force&&this.roomId==='@third-party'&&!this.gree&&!this.context)this.render();
+  }
+  private async greeRefresh():Promise<void>{
+    if(this.greeBusy)return;
+    this.greeBusy=true;this.greeError=undefined;this.render();
+    try{const next=await greeRefreshApi();this.gree=next;if(next.error)this.greeError=next.error;}
+    catch(error){this.greeError=normalizeError(error).message;}
+    finally{this.greeBusy=false;this.render();}
+  }
+  private async greeDiscover():Promise<void>{
+    if(this.greeBusy)return;
+    this.greeBusy=true;this.greeError=undefined;this.render();
+    try{this.greeDiscovered=await greeDiscoverApi();if(!this.greeDiscovered.length)this.greeError='未发现局域网内的格力空调，可手动填写 IP 添加。';}
+    catch(error){this.greeError=normalizeError(error).message;}
+    finally{this.greeBusy=false;this.render();}
+  }
+  private async greeAdd(host:string,name:string,port?:number):Promise<void>{
+    if(this.greeBusy)return;
+    if(!host.trim()){this.greeError='请输入格力空调的 IP 地址。';this.render();return;}
+    this.greeBusy=true;this.greeError=undefined;this.render();
+    try{this.gree=await greeAddApi({host:host.trim(),name:name.trim(),port});this.greeDiscovered=[];if(this.gree.error)this.greeError=this.gree.error;}
+    catch(error){this.greeError=normalizeError(error).message;}
+    finally{this.greeBusy=false;this.render();}
+  }
+  private async greeRemove(id:string):Promise<void>{
+    if(this.greeBusy)return;
+    this.greeBusy=true;this.greeError=undefined;this.render();
+    try{this.gree=await greeRemoveApi(id);if(this.gree.error)this.greeError=this.gree.error;}
+    catch(error){this.greeError=normalizeError(error).message;}
+    finally{this.greeBusy=false;this.render();}
+  }
+  private async greeControl(id:string,patch:{power?:boolean;mode?:string;target?:number}):Promise<void>{
+    if(this.greeBusy)return;
+    this.greeBusy=true;this.greeError=undefined;this.render();
+    try{this.gree=await greeControlApi(id,patch);if(this.gree.error)this.greeError=this.gree.error;}
+    catch(error){this.greeError=normalizeError(error).message;}
+    finally{this.greeBusy=false;this.render();}
+  }
+  private greeHost(){
+    return {
+      snapshot:()=>this.gree,loading:()=>this.greeLoading,busy:()=>this.greeBusy,error:()=>this.greeError,
+      discovered:()=>this.greeDiscovered,refresh:()=>this.greeRefresh(),discover:()=>this.greeDiscover(),
+      add:(host:string,name:string,port?:number)=>this.greeAdd(host,name,port),
+      remove:(id:string)=>this.greeRemove(id),control:(id:string,patch:{power?:boolean;mode?:string;target?:number})=>this.greeControl(id,patch),
+    };
+  }
   /** 第三方智能 · 美的美居：读取快照、登录/退出、刷新与控制。 */
   private async loadMidea(force=false):Promise<void>{
     if(!isTauri()||this.mideaLoading||this.disposed)return;
@@ -1850,7 +1916,7 @@ export class App {
       if(this.thirdPartyProvider==='ezviz')return ezvizDevicePage(this.ezvizHost(),this.thirdPartyDeviceId);
       return thirdPartyDevicePage(this.thirdPartyHost(),this.thirdPartyDeviceId);
     }
-    return thirdPartyRoom(this.thirdPartyHost(),this.mideaHost(),this.ezvizHost(),this.lanCameraHost(),this.daikinHost());
+    return thirdPartyRoom(this.thirdPartyHost(),this.mideaHost(),this.ezvizHost(),this.lanCameraHost(),this.daikinHost(),this.greeHost());
   }
   private renderAccount(): HTMLElement {
     const box = element('section', 'account-dialog'); box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', '小米账号');

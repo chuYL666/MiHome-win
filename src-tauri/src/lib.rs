@@ -18,6 +18,7 @@ mod appliance_alert;
 mod camera_alert;
 mod daikin;
 mod ezviz;
+mod gree;
 mod haier;
 mod lan_camera;
 mod midea;
@@ -1496,6 +1497,7 @@ mod desktop {
                 crate::camera_alert::install(app.handle());
                 crate::daikin::install(app.handle());
                 crate::ezviz::install(app.handle());
+                crate::gree::install(app.handle());
                 crate::lan_camera::install(app.handle());
                 crate::haier::install(app.handle());
                 crate::midea::install(app.handle());
@@ -1657,6 +1659,12 @@ mod desktop {
                 crate::ezviz::ezviz_send_code,
                 crate::ezviz::ezviz_logout,
                 crate::ezviz::ezviz_refresh,
+                crate::gree::gree_snapshot,
+                crate::gree::gree_refresh,
+                crate::gree::gree_discover,
+                crate::gree::gree_add,
+                crate::gree::gree_remove,
+                crate::gree::gree_control,
                 crate::haier::haier_snapshot,
                 crate::haier::haier_login,
                 crate::haier::haier_logout,
