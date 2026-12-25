@@ -9,3 +9,5 @@
 .dropdown-popup{position:fixed;z-index:150;inset:auto;margin:0;width:max-content;max-height:320px;overflow:auto;overscroll-behavior:contain;scrollbar-width:none;animation:dropdown-enter .14s ease-out;transform-origin:top}.dropdown-popup::-webkit-scrollbar{display:none}.dropdown-popup[data-placement=above]{transform-origin:bottom}
 @keyframes dropdown-enter{from{opacity:0;scale:.98}to{opacity:1;scale:1}}
 @media(prefers-reduced-motion:reduce){.dropdown-popup{animation:none}.dropdown-select,.dropdown-item,.dropdown-chevron{transition:none}}
+
+.dropdown-divider{height:1px;margin:2px 6px;background:var(--border-subtle,#d8e1e8);opacity:.9}

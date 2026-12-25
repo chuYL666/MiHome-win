@@ -1471,7 +1471,20 @@ export class App {
       const homeChoices=this.homes.length
         ? this.homes.map(home=>({value:home.id,label:`${home.name}${home.shared?' · 共享':''}`,selected:home.id===this.selectedHomeId,className:'home-choice',focusKey:`home-choice-${home.id}`}))
         : [{value:'@retry',label:this.homesLoading?'正在加载家庭…':this.homeError?'家庭列表加载失败，点击重试':'暂无可用家庭',className:'home-choice',focusKey:'home-choice-retry'}];
-      main.append(dropdownMenu({label:'切换家庭',className:'home-menu',id:'home-switcher-menu',selection:true,items:homeChoices,choose:value=>{if(value==='@retry'){void this.loadHomes();return;}this.homeMenuOpen=false;void this.selectHome(value,true);},dismiss:()=>{this.homeMenuOpen=false;this.render();(document.querySelector<HTMLButtonElement>('.desktop-title-home .home-account')??this.root.querySelector<HTMLButtonElement>('.home-title'))?.focus({preventScroll:true});}}));
+      // 除了切换家庭，同一菜单里也保留账号入口：个人信息 / 登录其他账号。
+      const accountEntries=[
+        {value:'@profile',label:'个人信息',className:'home-menu-account',focusKey:'home-account-profile'},
+        {value:'@login',label:'登录其他账号',className:'home-menu-account',focusKey:'home-account-login'},
+      ];
+      const homeMenu=dropdownMenu({label:'切换家庭与账号',className:'home-menu',id:'home-switcher-menu',selection:true,items:[...homeChoices,...accountEntries],choose:value=>{
+        if(value==='@retry'){void this.loadHomes();return;}
+        if(value==='@profile'){this.homeMenuOpen=false;this.accountOpen=true;this.render();return;}
+        if(value==='@login'){this.homeMenuOpen=false;void this.logout();return;}
+        this.homeMenuOpen=false;void this.selectHome(value,true);
+      },dismiss:()=>{this.homeMenuOpen=false;this.render();(document.querySelector<HTMLButtonElement>('.desktop-title-home .home-account')??this.root.querySelector<HTMLButtonElement>('.home-title'))?.focus({preventScroll:true});}});
+      const firstAccount=homeMenu.querySelector('.dropdown-item.home-menu-account');
+      if(firstAccount)homeMenu.insertBefore(element('div','dropdown-divider'),firstAccount);
+      main.append(homeMenu);
     }
     const rooms = element('nav', 'room-tabs'); rooms.setAttribute('aria-label', '房间');
     rooms.append(button('场景',`room-tab${this.roomId==='@scenes'?' active':''}`,()=>{this.roomId='@scenes';this.render();void this.scenes.load();void this.scenes.loadEnvironment(this.sceneDevices());}));

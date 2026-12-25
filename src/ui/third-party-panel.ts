@@ -1,7 +1,7 @@
 import {haierSwitchOn, haierValueText, type HaierAttribute, type HaierDevice, type HaierSnapshot} from '../haier';
 import type {MideaControl, MideaDevice, MideaSnapshot} from '../midea';
 import {element} from './dom';
-import {icon} from '../icons';
+import {icon, type IconName} from '../icons';
 import './third-party.css';
 
 interface ControlHost {
@@ -288,49 +288,212 @@ function heroCard(host: ControlHost, deviceId: string, online: boolean, power?: 
   return element('div', 'third-party-hero', temp, toggle);
 }
 
+function attrKey(a: HaierAttribute): string {
+  return `${a.name} ${a.desc}`.toLowerCase();
+}
+
+function attrNumber(a: HaierAttribute): number | undefined {
+  const raw = typeof a.value === 'number' ? a.value : Number(String(a.value ?? '').trim());
+  return Number.isFinite(raw) ? raw : undefined;
+}
+
+function attrWritable(a: HaierAttribute): boolean {
+  return a.writable && a.kind !== 'sensor';
+}
+
+function attrOn(a: HaierAttribute): boolean {
+  if (a.kind === 'switch') return haierSwitchOn(a.value);
+  const text = haierValueText(a);
+  if (/关|停止|关闭|不支持|未开启|否/.test(text)) return false;
+  if (/开|启动|开始|开启|是/.test(text)) return true;
+  return haierSwitchOn(a.value) || a.options.length >= 2;
+}
+
+/** 点击只写属性：布尔取反、多选项轮换、单向按钮发选项值。 */
+function toggleAttribute(host: ControlHost, deviceId: string, online: boolean, a: HaierAttribute): void {
+  if (!online || host.busy() || !attrWritable(a)) return;
+  const opts = a.options;
+  if (opts.length >= 2) {
+    const idx = opts.findIndex(option => String(option.value) === String(a.value));
+    const next = opts[(idx + 1) % opts.length] ?? opts[0];
+    void host.control(deviceId, {[a.name]: next.value});
+    return;
+  }
+  if (opts.length === 1) {
+    void host.control(deviceId, {[a.name]: opts[0].value});
+    return;
+  }
+  void host.control(deviceId, {[a.name]: !attrOn(a)});
+}
+
+function switchControl(host: ControlHost, deviceId: string, online: boolean, a: HaierAttribute): HTMLButtonElement {
+  const on = attrOn(a);
+  const toggle = element('button', `third-party-switch${on ? ' is-on' : ''}`);
+  toggle.type = 'button';
+  toggle.setAttribute('role', 'switch');
+  toggle.setAttribute('aria-checked', String(on));
+  toggle.setAttribute('aria-label', a.desc);
+  toggle.disabled = !online || host.busy() || !attrWritable(a);
+  toggle.addEventListener('click', () => {
+    const opts = a.options;
+    if (opts.length === 2) {
+      const next = opts.find(option => String(option.value) !== String(a.value)) ?? opts[0];
+      void host.control(deviceId, {[a.name]: next.value});
+    } else {
+      toggleAttribute(host, deviceId, online, a);
+    }
+  });
+  return toggle;
+}
+
 function tempDial(host: ControlHost, deviceId: string, online: boolean, attribute: HaierAttribute): HTMLElement {
-  const disabled = !online || host.busy();
-  const step = typeof attribute.step === 'number' ? attribute.step : 1;
-  const current = Number(attribute.value);
-  const value = Number.isFinite(current) ? Math.round(current) : 0;
-  const min = typeof attribute.min === 'number' ? attribute.min : value - 20;
-  const max = typeof attribute.max === 'number' ? attribute.max : value + 20;
-  const minus = element('button', 'third-party-dial-btn', '−'); minus.type = 'button'; minus.disabled = disabled;
-  const plus = element('button', 'third-party-dial-btn', '＋'); plus.type = 'button'; plus.disabled = disabled;
+  const writable = attrWritable(attribute) && online && !host.busy();
+  const numeric = attrNumber(attribute);
+  const value = numeric !== undefined ? Math.round(numeric) : 0;
+  const step = typeof attribute.step === 'number' && attribute.step > 0 ? attribute.step : 1;
+  const min = Math.min(typeof attribute.min === 'number' ? attribute.min : 35, value);
+  const max = Math.max(typeof attribute.max === 'number' ? attribute.max : 75, value);
+  const minus = element('button', 'third-party-dial-btn', '−'); minus.type = 'button'; minus.disabled = !writable || value <= min;
+  const plus = element('button', 'third-party-dial-btn', '＋'); plus.type = 'button'; plus.disabled = !writable || value >= max;
   const readout = element('strong', 'third-party-dial-value', String(value));
   const set = (next: number) => { void host.control(deviceId, {[attribute.name]: Math.min(max, Math.max(min, next))}); };
   minus.addEventListener('click', () => set(value - step));
   plus.addEventListener('click', () => set(value + step));
-  return element('div', 'third-party-dial',
-    element('div', 'third-party-dial-head', element('span', '', attribute.desc)),
+  const pct = max > min ? Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100)) : 0;
+  const fill = element('div', 'third-party-dial-fill'); fill.style.width = `${pct}%`;
+  const hint = attrWritable(attribute) ? '' : ' · 当前仅显示';
+  return element('div', `third-party-dial${writable ? '' : ' is-readonly'}`,
+    element('div', 'third-party-dial-head', element('span', '', attribute.desc), hint ? element('span', 'third-party-dial-hint', hint.replace(' · ', '')) : null),
     element('div', 'third-party-dial-body', minus, element('div', 'third-party-dial-readout', readout, element('span', '', '°C')), plus),
+    element('div', 'third-party-dial-track', fill),
     element('div', 'third-party-dial-range', element('span', '', `${min}°`), element('span', '', `${max}°`)));
 }
 
-function actionChips(host: ControlHost, deviceId: string, online: boolean, attributes: HaierAttribute[]): HTMLElement {
-  const disabled = !online || host.busy();
-  const box = element('div', 'third-party-chips');
-  for (const attribute of attributes) {
-    if (attribute.kind === 'button') {
-      const chip = element('button', 'third-party-chip', attribute.desc);
-      chip.type = 'button'; chip.disabled = disabled;
-      chip.addEventListener('click', () => { void host.control(deviceId, {[attribute.name]: attribute.options[0]?.value ?? true}); });
-      box.append(chip);
-    } else if (attribute.kind === 'select') {
-      const current = haierValueText(attribute);
-      const chip = element('button', `third-party-chip${attribute.options.length ? ' has-options' : ''}`,
-        element('span', 'third-party-chip-label', attribute.desc), element('span', 'third-party-chip-value', current));
-      chip.type = 'button'; chip.disabled = disabled;
-      chip.addEventListener('click', () => {
-        const opts = attribute.options; if (!opts.length) return;
-        const idx = opts.findIndex(option => String(option.value) === String(attribute.value));
-        const next = opts[(idx + 1) % opts.length];
-        void host.control(deviceId, {[attribute.name]: next.value});
-      });
-      box.append(chip);
-    }
+function stripSuffix(desc: string): string {
+  return desc.replace(/预约\d*/g, '').replace(/(功能状态|状态|模式|设定)$/g, '').trim();
+}
+
+function featureIcon(a: HaierAttribute): IconName {
+  const k = attrKey(a);
+  if (/大量用水|剩余热水|水量/.test(k)) return 'droplet';
+  if (/抑菌提醒/.test(k)) return 'warning';
+  if (/抑菌/.test(k)) return 'shield';
+  if (/功率/.test(k)) return 'plug';
+  if (/立即加热|速热|循环/.test(k)) return 'refresh';
+  if (/保温|加热/.test(k)) return 'sun';
+  if (/预约|定时|时间/.test(k)) return 'clock';
+  return 'device';
+}
+
+function featureLabel(a: HaierAttribute): string {
+  const d = a.desc;
+  if (/保温.*加热|加热.*保温/.test(d)) return '保温 / 加热';
+  if (/立即加热/.test(d)) return '立即加热';
+  if (/大量用水/.test(d)) return '大量用水';
+  if (/抑菌提醒/.test(d)) return '抑菌提醒';
+  if (/抑菌/.test(d)) return '抑菌';
+  if (/剩余热水/.test(d)) return '剩余热水';
+  if (/功率/.test(d)) return '功率设定';
+  return stripSuffix(d) || d;
+}
+
+function featureTile(host: ControlHost, device: HaierDevice, a: HaierAttribute): HTMLElement {
+  const writable = attrWritable(a) && device.online && !host.busy();
+  const interactive = attrWritable(a);
+  const label = featureLabel(a);
+  const value = haierValueText(a);
+  const on = interactive ? attrOn(a) : !/关|停止|不支持|未开启|^0$|^off$|^false$/i.test(value.trim());
+  const cls = `third-party-tile${on ? ' is-on' : ''}${interactive ? '' : ' is-static'}`;
+  if (!interactive) {
+    return element('div', cls,
+      element('span', 'third-party-tile-icon', icon(featureIcon(a))),
+      element('span', 'third-party-tile-label', label),
+      element('strong', 'third-party-tile-value', value));
   }
-  return box;
+  const tile = element('button', cls,
+    element('span', 'third-party-tile-icon', icon(featureIcon(a))),
+    element('span', 'third-party-tile-label', label),
+    element('strong', 'third-party-tile-value', value));
+  tile.type = 'button';
+  tile.disabled = !writable;
+  tile.setAttribute('aria-label', `${label} ${value}`);
+  tile.addEventListener('click', () => toggleAttribute(host, device.id, device.online, a));
+  return tile;
+}
+
+function reserveTimeField(host: ControlHost, device: HaierDevice, a: HaierAttribute, unit: string): HTMLElement {
+  const writable = attrWritable(a) && device.online && !host.busy();
+  const n = attrNumber(a);
+  const value = n !== undefined ? Math.round(n) : 0;
+  const min = typeof a.min === 'number' ? a.min : 0;
+  const max = typeof a.max === 'number' ? a.max : (unit === '分钟' ? 59 : 23);
+  const minus = element('button', 'third-party-time-btn', '−'); minus.type = 'button'; minus.disabled = !writable;
+  const plus = element('button', 'third-party-time-btn', '＋'); plus.type = 'button'; plus.disabled = !writable;
+  minus.addEventListener('click', () => { void host.control(device.id, {[a.name]: value <= min ? max : value - 1}); });
+  plus.addEventListener('click', () => { void host.control(device.id, {[a.name]: value >= max ? min : value + 1}); });
+  const row = element('div', 'third-party-time-row');
+  if (writable) row.append(minus);
+  row.append(element('strong', 'third-party-time-value', String(value).padStart(2, '0')));
+  if (writable) row.append(plus);
+  return element('div', 'third-party-time-field',
+    element('span', 'third-party-time-unit', unit),
+    row);
+}
+
+const staticPill = (label: string, value: string): HTMLElement =>
+  element('span', 'third-party-pill', element('span', 'third-party-pill-label', label), element('strong', 'third-party-pill-value', value));
+
+function reservationCard(host: ControlHost, device: HaierDevice, attrs: HaierAttribute[]): HTMLElement {
+  const online = device.online;
+  const find = (re: RegExp) => attrs.find(a => re.test(attrKey(a)));
+  const hour = find(/小时/);
+  const minute = find(/分钟/);
+  const enable = attrs.find(a => /启停|预约.*开关|reserve.*switch|reservation.*switch/i.test(attrKey(a)))
+    ?? attrs.find(a => a.kind === 'switch' || a.kind === 'button');
+  const cycle = find(/循环/);
+  const resvTemps = attrs.filter(a => /温度/.test(attrKey(a)));
+  const setTime = attrs.find(a => /设定时间|设置时间/.test(attrKey(a)) && !/小时|分钟/.test(attrKey(a)));
+  const claimed = new Set<HaierAttribute>([hour, minute, enable, cycle, setTime, ...resvTemps].filter((x): x is HaierAttribute => !!x));
+  const extras = attrs.filter(a => !claimed.has(a));
+
+  const card = element('section', 'third-party-reserve');
+  const head = element('div', 'third-party-reserve-head',
+    element('span', 'third-party-reserve-title', icon('clock'), element('span', '', '预约用水')));
+  if (enable) {
+    const on = attrOn(enable);
+    head.append(element('span', 'third-party-reserve-toggle',
+      element('span', `third-party-reserve-state${on ? ' is-on' : ''}`, haierValueText(enable)),
+      switchControl(host, device.id, online, enable)));
+  }
+  card.append(head);
+
+  if (hour || minute) {
+    const time = element('div', 'third-party-reserve-time');
+    if (hour) time.append(reserveTimeField(host, device, hour, '小时'));
+    if (hour && minute) time.append(element('span', 'third-party-time-colon', ':'));
+    if (minute) time.append(reserveTimeField(host, device, minute, '分钟'));
+    card.append(time);
+  }
+
+  const meta = element('div', 'third-party-reserve-meta');
+  if (cycle) {
+    const label = stripSuffix(cycle.desc) || '循环';
+    const value = haierValueText(cycle);
+    if (attrWritable(cycle)) {
+      const chip = element('button', 'third-party-pill is-clickable', element('span', 'third-party-pill-label', label), element('strong', 'third-party-pill-value', value));
+      chip.type = 'button'; chip.disabled = !online || host.busy();
+      chip.addEventListener('click', () => toggleAttribute(host, device.id, online, cycle));
+      meta.append(chip);
+    } else meta.append(staticPill(label, value));
+  }
+  for (const temp of resvTemps) {
+    const n = attrNumber(temp);
+    meta.append(staticPill(`预约${stripSuffix(temp.desc).replace(/^预约/, '') || '温度'}`, n !== undefined ? `${Math.round(n)}°C` : haierValueText(temp)));
+  }
+  if (setTime) meta.append(staticPill('设定时间', haierValueText(setTime)));
+  for (const extra of extras) meta.append(staticPill(extra.desc, haierValueText(extra)));
+  if (meta.childElementCount) card.append(meta);
+  return card;
 }
 
 function readingGrid(readings: HaierAttribute[]): HTMLElement {
@@ -362,27 +525,36 @@ export function thirdPartyDevicePage(host: ThirdPartyHost, deviceId: string): HT
   if (failure) page.append(element('p', 'third-party-error', failure));
 
   const attrs = device.attributes;
-  const key = (a: HaierAttribute) => `${a.name} ${a.desc}`.toLowerCase();
-  const isTemp = (a: HaierAttribute) => /温度|水温|temp/.test(key(a));
-  const isPower = (a: HaierAttribute) => a.kind === 'switch' && /电源|开关|power/.test(key(a));
-  const isSchedule = (a: HaierAttribute) => /预约|定时|时间|schedule|timer/.test(key(a));
+  const isTemp = (a: HaierAttribute) => /温度|水温|temp/.test(attrKey(a));
+  const isSchedule = (a: HaierAttribute) => /预约|定时|设定时间|schedule|timer/.test(attrKey(a));
+  const isHidden = (a: HaierAttribute) => /是否支持|是否.*支持|support/i.test(attrKey(a));
 
-  const power = attrs.find(isPower) ?? attrs.find(a => a.kind === 'switch');
-  const currentTemp = attrs.find(a => (a.kind === 'sensor' || a.kind === 'other') && isTemp(a) && !a.writable)
-    ?? attrs.find(a => (a.kind === 'sensor' || a.kind === 'other') && isTemp(a));
-  const targetTemp = attrs.find(a => a.kind === 'number' && isTemp(a) && a.writable)
-    ?? attrs.find(a => a.kind === 'number' && isTemp(a));
-  const chips = attrs.filter(a => (a.kind === 'button' || a.kind === 'select') && (isSchedule(a) || a.kind === 'button'));
-  const otherSwitches = attrs.filter(a => a.kind === 'switch' && a !== power);
-  const otherNumbers = attrs.filter(a => a.kind === 'number' && a !== targetTemp);
-  const otherReadings = attrs.filter(a => (a.kind === 'sensor' || a.kind === 'other') && a !== currentTemp);
+  const power = haierPowerAttribute(device);
+  const currentTemp = attrs.find(a => !attrWritable(a) && isTemp(a) && !isSchedule(a) && /当前|水温/.test(attrKey(a)))
+    ?? attrs.find(a => !attrWritable(a) && isTemp(a) && !isSchedule(a) && /当前温度|当前水温/.test(a.desc))
+    ?? attrs.find(a => (a.kind === 'sensor' || a.kind === 'other') && !a.writable && isTemp(a) && !isSchedule(a));
+  const tempCandidates = attrs.filter(a => a !== currentTemp && a !== power && isTemp(a) && !isSchedule(a));
+  const targetTemp = tempCandidates.find(a => attrWritable(a) && /目标温度|洗浴温度|设定温度|目标水温/.test(attrKey(a)) && attrNumber(a) !== undefined)
+    ?? tempCandidates.find(a => /目标温度|洗浴温度|设定温度|目标水温/.test(attrKey(a)) && attrNumber(a) !== undefined)
+    ?? tempCandidates.find(a => attrWritable(a) && attrNumber(a) !== undefined);
+
+  const reservationAttrs = attrs.filter(a => a !== power && a !== currentTemp && a !== targetTemp && !isHidden(a) && isSchedule(a));
+  const claimed = new Set<HaierAttribute>([power, currentTemp, targetTemp, ...reservationAttrs].filter((x): x is HaierAttribute => !!x));
+  const featureAttrs = attrs.filter(a => !claimed.has(a) && !isHidden(a));
+  const used = new Set<HaierAttribute>([...claimed, ...featureAttrs]);
 
   page.append(heroCard(host, device.id, device.online, power, currentTemp));
   if (targetTemp) page.append(tempDial(host, device.id, device.online, targetTemp));
-  if (chips.length) page.append(actionChips(host, device.id, device.online, chips));
-  for (const attribute of otherSwitches) page.append(controlRow(host, device.id, device.online, attribute));
-  for (const attribute of otherNumbers) page.append(controlRow(host, device.id, device.online, attribute));
-  if (otherReadings.length) page.append(readingGrid(otherReadings));
+  if (reservationAttrs.length) page.append(reservationCard(host, device, reservationAttrs));
+  if (featureAttrs.length) {
+    const tiles = element('div', 'third-party-tiles');
+    for (const attribute of featureAttrs) tiles.append(featureTile(host, device, attribute));
+    page.append(element('section', 'third-party-block',
+      element('h3', 'third-party-block-title', '模式与功能'),
+      tiles));
+  }
+  const leftover = attrs.filter(a => !used.has(a) && !isHidden(a));
+  if (leftover.length) page.append(readingGrid(leftover));
   if (!attrs.length) page.append(element('p', 'third-party-empty', '这台设备暂时没有可显示的属性。'));
   return page;
 }

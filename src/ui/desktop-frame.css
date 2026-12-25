@@ -29,7 +29,7 @@
 /* 桌面端家庭名已合并进标题栏头像，首页顶栏那个 .home-title 虽然 hidden 了，但作者样式里的 display:inline-flex 会盖掉 [hidden]，这里显式隐藏。 */
 .desktop-framed .home-title[hidden]{display:none;}
 .desktop-title-spacer{flex:1;min-width:12px;padding:0;}
-.desktop-title-home{display:flex;align-items:center;gap:6px;flex:none;min-width:0;max-width:46vw;}
+.desktop-title-home{display:flex;align-items:center;gap:6px;flex:none;min-width:0;max-width:46vw;margin-left:16px;}
 .desktop-title-home[hidden]{display:none;}
 .desktop-title-home .home-account{display:inline-flex;align-items:center;gap:2px;flex:none;height:auto;max-width:none;padding:0;border-radius:0;background:transparent;color:var(--text-primary,#edf0f2);}
 .desktop-title-home .home-account:hover{background:transparent;}
